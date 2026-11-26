@@ -10,7 +10,7 @@ import 'support/helpers.dart';
 
 class _SlowStore extends MemoryPublishQueueStore {
   @override
-  Future<void> put(List<QueuedPublish> records) async {
+  Future<void> put(Map<String, Map<String, Object?>> records) async {
     await Future<void>.delayed(const Duration(milliseconds: 20));
     await super.put(records);
   }

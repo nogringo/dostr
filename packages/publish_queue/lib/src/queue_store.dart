@@ -27,7 +27,11 @@ enum Coverage {
 /// nothing.
 class QueueStore {
   final PublishQueueStore _backend;
+  final void Function(Object error, StackTrace stackTrace) _onUnreadable;
   final Map<String, QueuedPublish> _records = {};
+
+  /// Keys of the stored records that could not be read, left in the backend.
+  final Set<String> _unreadable = {};
 
   /// Keys of the records by replaceable or addressable address.
   final Map<String, Set<String>> _byAddress = {};
@@ -40,7 +44,13 @@ class QueueStore {
   Future<void>? _loading;
   Future<void> _writing = Future.value();
 
-  QueueStore(this._backend);
+  /// [onUnreadable] gets a [FormatException] for each stored record that
+  /// cannot be read. The record is skipped, but still deleted by the deletes
+  /// that match its key.
+  QueueStore(
+    this._backend, {
+    required void Function(Object error, StackTrace stackTrace) onUnreadable,
+  }) : _onUnreadable = onUnreadable;
 
   /// Completes once the writes started so far are done.
   Future<void> get idle => _writing;
@@ -116,20 +126,25 @@ class QueueStore {
     final reopened = <String, QueuedPublish>{};
     for (final relay in relays) {
       for (final key in _cutOff[relay] ?? const <String>{}) {
-        final record = reopened[key] ?? _records[key]!;
-        reopened[key] = record.copyWith(
-          terminalErrors: {...record.terminalErrors}..remove(relay),
-          inaccessibleAttempts: {...record.inaccessibleAttempts}..remove(relay),
-          onlineFailures: 0,
-          nextAttemptAt: now,
-          clearFailed: true,
-        );
+        reopened[key] = reopen(reopened[key] ?? _records[key]!, [relay], now);
       }
     }
     if (reopened.isEmpty) return const [];
     await _store(reopened.values.toList());
     return reopened.keys.toList();
   });
+
+  /// The keys of the records that cut each relay off, oldest first. Reads the
+  /// records in memory: call it once they are loaded.
+  Map<RelayUrl, List<String>> cutOff() => {
+    for (final MapEntry(key: relay, value: keys) in _cutOff.entries)
+      relay: [
+        for (final record in _inQueueOrder([
+          for (final key in keys) _records[key]!,
+        ]))
+          record.key,
+      ],
+  };
 
   /// A relay set still to resolve is only covered by a pending newer version
   /// that has the same set to resolve.
@@ -159,10 +174,11 @@ class QueueStore {
         : Coverage.none;
   }
 
-  /// Deletes the record at [key] and returns it, or null if there is none.
+  /// Deletes the record at [key] and returns it, or null if there is none or
+  /// it could not be read.
   Future<QueuedPublish?> delete(String key) => _serialized(() async {
     final record = _records[key];
-    if (record != null) await _remove([key]);
+    if (record != null || _unreadable.contains(key)) await _remove([key]);
     return record;
   });
 
@@ -180,15 +196,18 @@ class QueueStore {
 
   /// Deletes every record queued under [account]. Records with no account
   /// never match.
-  Future<void> deleteByAccount(String account) => _serialized(
-    () => _remove([
+  Future<void> deleteByAccount(String account) => _serialized(() {
+    final prefix = QueuedPublish.keyFor(eventId: '', account: account);
+    return _remove([
       for (final record in _records.values)
         if (record.account == account) record.key,
-    ]),
-  );
+      for (final key in _unreadable)
+        if (key.startsWith(prefix)) key,
+    ]);
+  });
 
   Future<void> deleteAll() =>
-      _serialized(() => _remove(_records.keys.toList()));
+      _serialized(() => _remove([..._records.keys, ..._unreadable]));
 
   /// Records eligible for an attempt right now: either still pending (relay
   /// set unresolved included), or terminal but carrying a
@@ -231,7 +250,11 @@ class QueueStore {
     );
   }
 
-  /// [read] once listened to, then after every write whose keys [concerns].
+  /// Ends the streams of [watch] and [watchPending].
+  Future<void> close() => _changes.close();
+
+  /// [read] once listened to, then after every write whose keys [concerns],
+  /// until [close].
   Stream<T> _watch<T>(
     bool Function(Set<String> written) concerns,
     T Function() read,
@@ -242,10 +265,14 @@ class QueueStore {
       onListen: () {
         changes = _changes.stream.listen((written) {
           if (concerns(written)) controller.add(read());
-        });
+        }, onDone: controller.close);
         _ensureLoaded().then(
-          (_) => controller.add(read()),
-          onError: controller.addError,
+          (_) {
+            if (!controller.isClosed) controller.add(read());
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (!controller.isClosed) controller.addError(error, stackTrace);
+          },
         );
       },
       onCancel: () => changes?.cancel(),
@@ -254,8 +281,19 @@ class QueueStore {
   }
 
   Future<void> _ensureLoaded() => _loading ??= _backend.readAll().then(
-    (records) {
-      for (final record in records) {
+    (stored) {
+      for (final MapEntry(:key, :value) in stored.entries) {
+        final QueuedPublish record;
+        try {
+          record = queuedPublishFromMap(value);
+        } catch (error, stackTrace) {
+          _unreadable.add(key);
+          _onUnreadable(
+            FormatException('cannot read the stored record $key: $error'),
+            stackTrace,
+          );
+          continue;
+        }
         _records[record.key] = record;
         _index(record);
       }
@@ -278,13 +316,16 @@ class QueueStore {
   }
 
   Future<void> _store(List<QueuedPublish> records) async {
-    await _backend.put(records);
+    await _backend.put({
+      for (final record in records) record.key: record.toMap(),
+    });
     for (final record in records) {
       if (_records[record.key] case final previous?) _unindex(previous);
       _records[record.key] = record;
+      _unreadable.remove(record.key);
       _index(record);
     }
-    _changes.add({for (final record in records) record.key});
+    _changed({for (final record in records) record.key});
   }
 
   Future<void> _remove(List<String> keys) async {
@@ -292,8 +333,13 @@ class QueueStore {
     await _backend.delete(keys);
     for (final key in keys) {
       if (_records.remove(key) case final record?) _unindex(record);
+      _unreadable.remove(key);
     }
-    _changes.add(keys.toSet());
+    _changed(keys.toSet());
+  }
+
+  void _changed(Set<String> keys) {
+    if (!_changes.isClosed) _changes.add(keys);
   }
 
   void _index(QueuedPublish record) {
@@ -321,13 +367,10 @@ class QueueStore {
     if (keys.isEmpty) index.remove(at);
   }
 
-  static Iterable<RelayUrl> _cutOffRelays(QueuedPublish record) =>
+  static List<RelayUrl> _cutOffRelays(QueuedPublish record) =>
       switch (record.status) {
-        QueuedPublishStatus.pending || QueuedPublishStatus.failed => [
-          for (final MapEntry(key: relay, :value)
-              in record.terminalErrors.entries)
-            if (isCutOff(value)) relay,
-        ],
+        QueuedPublishStatus.pending ||
+        QueuedPublishStatus.failed => cutOffRelays(record),
         _ => const [],
       };
 

@@ -89,7 +89,7 @@ void main() {
     await queue.publish(event, relaySet: UrlSet.explicit([relay.url]));
     final pending = await waitFor(queue, event.id, (r) => r.attempts >= 1);
     expect(pending.lastErrors, {relay.url: 'timed out'});
-    expect(pending.inaccessibleAttempts, {relay.url: 1});
+    expect(pending.unreachableRounds, {relay.url: 1});
 
     await queue.dispose();
   });

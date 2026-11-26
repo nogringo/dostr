@@ -3,10 +3,9 @@ import 'package:sembast/sembast.dart';
 
 /// A [PublishQueueStore] in the sembast store of [db] named `storeName`.
 ///
-/// Records are stored as [QueuedPublish.toMap] gives them, under their
-/// [QueuedPublish.key], as `broadcast_queue_shim_for_ndk` stored them: its
-/// queues load unchanged with the same database and store name. The other
-/// stores of [db] are left untouched.
+/// Records are stored under their keys, as `broadcast_queue_shim_for_ndk`
+/// stored them: its queues load unchanged with the same database and store
+/// name. The other stores of [db] are left untouched.
 ///
 /// Closing [db] is up to the caller, once the queue is disposed.
 class SembastPublishQueueStore implements PublishQueueStore {
@@ -18,17 +17,17 @@ class SembastPublishQueueStore implements PublishQueueStore {
       _store = stringMapStoreFactory.store(storeName);
 
   @override
-  Future<List<QueuedPublish>> readAll() async => [
-    for (final record in await _store.find(_db))
-      QueuedPublish.fromMap(Map<String, dynamic>.from(record.value)),
-  ];
+  Future<Map<String, Map<String, Object?>>> readAll() async => {
+    for (final record in await _store.find(_db)) record.key: record.value,
+  };
 
   @override
-  Future<void> put(List<QueuedPublish> records) => _db.transaction((txn) async {
-    for (final record in records) {
-      await _store.record(record.key).put(txn, record.toMap());
-    }
-  });
+  Future<void> put(Map<String, Map<String, Object?>> records) =>
+      _db.transaction((txn) async {
+        for (final MapEntry(:key, :value) in records.entries) {
+          await _store.record(key).put(txn, value);
+        }
+      });
 
   @override
   Future<void> delete(List<String> keys) => _store.records(keys).delete(_db);

@@ -36,7 +36,9 @@ class UnreachableRelays {
     return failures;
   }
 
-  void answered(RelayUrl relay) => _relays.remove(relay);
+  /// Forgets what was found about [relay]: it is tried at the next attempt,
+  /// from the first round.
+  void forget(RelayUrl relay) => _relays.remove(relay);
 
   void clear() => _relays.clear();
 }

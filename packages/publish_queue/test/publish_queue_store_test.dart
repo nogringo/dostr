@@ -16,13 +16,13 @@ class _FlakyStore extends MemoryPublishQueueStore {
   Duration writeDelay = Duration.zero;
 
   @override
-  Future<List<QueuedPublish>> readAll() async {
+  Future<Map<String, Map<String, Object?>>> readAll() async {
     if (refuseReads) throw StateError('read refused');
     return super.readAll();
   }
 
   @override
-  Future<void> put(List<QueuedPublish> records) async {
+  Future<void> put(Map<String, Map<String, Object?>> records) async {
     if (refuseWrites) throw StateError('write refused');
     await Future<void>.delayed(writeDelay);
     return super.put(records);
@@ -101,6 +101,68 @@ void main() {
     await queue.dispose();
   });
 
+  test(
+    'a stored record the queue cannot read is reported and skipped',
+    () async {
+      await store.put({
+        'broken': {'id': 'broken'},
+      });
+      final errors = <Object>[];
+      final queue = PublishQueue(
+        publishFn: fake.fn,
+        store: store,
+        onError: (error, _) => errors.add(error),
+      );
+      final event = makeEvent();
+      await queue.publish(event, relaySet: _relays);
+
+      expect([for (final r in await queue.listAll()) r.id], [event.id]);
+      expect(
+        errors.single,
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('broken'),
+        ),
+      );
+      expect((await store.readAll()).keys, contains('broken'));
+
+      await queue.clearAllLocalData();
+      expect(await store.readAll(), isEmpty);
+
+      await queue.dispose();
+    },
+  );
+
+  test('clearLocalAccountData removes the unreadable records of it', () async {
+    await store.put({
+      'alice|broken': {'id': 'broken'},
+      'bob|broken': {'id': 'broken'},
+    });
+    final queue = PublishQueue(
+      publishFn: fake.fn,
+      store: store,
+      onError: (_, _) {},
+    );
+
+    await queue.clearLocalAccountData(account: 'alice');
+    expect((await store.readAll()).keys, ['bob|broken']);
+
+    await queue.dispose();
+  });
+
+  test('watch and watchPending end once the queue is disposed', () async {
+    final queue = newQueue();
+    final watched = queue.watch('absent').toList();
+    final pending = queue.watchPending().toList();
+    await Future<void>.delayed(Duration.zero);
+
+    await queue.dispose();
+    expect(await watched, [null]);
+    expect(await pending, [isEmpty]);
+    await expectLater(queue.watch('absent'), emitsThrough(emitsDone));
+  });
+
   test('watch emits the record, then each write of it', () async {
     final queue = newQueue();
     final event = makeEvent();
@@ -149,7 +211,7 @@ void main() {
     unawaited(queue.cancel(event.id));
     await queue.dispose();
     expect(
-      (await store.readAll()).single.status,
+      (await storedRecords(store)).single.status,
       QueuedPublishStatus.cancelled,
     );
   });

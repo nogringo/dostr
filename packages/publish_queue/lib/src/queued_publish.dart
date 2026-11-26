@@ -5,12 +5,14 @@ import 'package:dostr_url_set/dostr_url_set.dart';
 
 /// Status of a queued publish.
 enum QueuedPublishStatus {
-  /// At least one targeted relay has not accepted the event yet.
+  /// The queue still sends the event to at least one relay, or still has to
+  /// find its relays.
   pending,
 
   /// Every relay has either accepted the event or refused it for good: a
   /// terminal NIP-01 OK prefix, an event too long for it, a relay the
-  /// `RelayManager` blocks, or too many online attempts while unreachable.
+  /// `RelayManager` blocks, too many online rounds while unreachable, or an
+  /// event past its NIP-40 expiration.
   failed,
 
   /// Every relay in `relays` has accepted the event at least once.
@@ -30,8 +32,8 @@ enum QueuedPublishStatus {
 
 /// A single publish tracked by `PublishQueue`.
 ///
-/// Immutable: its lists and maps cannot be changed, and every mutation goes
-/// through the store and yields a fresh instance.
+/// Immutable: its lists and maps cannot be changed, and only the queue makes
+/// new versions of it.
 class QueuedPublish {
   /// Nostr event id. Combined with [account] it forms the record [key].
   final String id;
@@ -62,7 +64,8 @@ class QueuedPublish {
   final int resolutionAttempts;
 
   /// Why the last resolution did not produce relays: a lookup was unavailable,
-  /// or the set resolved to no relay at all. `null` otherwise.
+  /// the set resolved to no relay at all, or the event expired first. `null`
+  /// otherwise.
   final String? resolutionError;
 
   /// Subset of [relays] that have accepted the event at least once across all
@@ -76,9 +79,9 @@ class QueuedPublish {
   /// retried automatically for this event.
   final Map<RelayUrl, String> terminalErrors;
 
-  /// Consecutive online attempts where a relay was unreachable. Reset when the
-  /// relay answers.
-  final Map<RelayUrl, int> inaccessibleAttempts;
+  /// Rounds in a row each relay was found unreachable while online, counted
+  /// across every event owed to it. Reset when the relay answers.
+  final Map<RelayUrl, int> unreachableRounds;
 
   /// Number of delivery attempts that have completed (success or failure)
   /// since the record was created.
@@ -132,39 +135,43 @@ class QueuedPublish {
   /// same record again.
   final int? cancelledAt;
 
-  /// Creates a record. Most callers should not invoke this directly; records
-  /// are produced by `PublishQueue`.
-  QueuedPublish({
+  /// Pushes `republish` queued in this run, so that an attempt consumes only
+  /// the push it sent. Not stored: no attempt outlives the process.
+  final int _pushes;
+
+  QueuedPublish._({
     required this.id,
-    this.account,
+    required this.account,
     required this.event,
     required List<RelayUrl> relays,
-    this.pendingRelaySet,
-    this.resolutionAttempts = 0,
-    this.resolutionError,
+    required this.pendingRelaySet,
+    required this.resolutionAttempts,
+    required this.resolutionError,
     required List<RelayUrl> ackedRelays,
     required Map<RelayUrl, String> lastErrors,
     required Map<RelayUrl, String> terminalErrors,
-    required Map<RelayUrl, int> inaccessibleAttempts,
+    required Map<RelayUrl, int> unreachableRounds,
     required this.attempts,
-    this.onlineFailures = 0,
+    required this.onlineFailures,
     required this.firstAttemptAt,
     required this.lastAttemptAt,
     required this.nextAttemptAt,
     required this.deliveredAt,
     required this.failedAt,
     required this.createdAt,
-    List<RelayUrl>? forcedRelays,
-    this.supersededBy,
-    this.cancelledAt,
+    required List<RelayUrl>? forcedRelays,
+    required this.supersededBy,
+    required this.cancelledAt,
+    required int pushes,
   }) : relays = _FrozenList.of(relays),
        ackedRelays = _FrozenList.of(ackedRelays),
        lastErrors = _FrozenMap.of(lastErrors),
        terminalErrors = _FrozenMap.of(terminalErrors),
-       inaccessibleAttempts = _FrozenMap.of(inaccessibleAttempts),
+       unreachableRounds = _FrozenMap.of(unreachableRounds),
        forcedRelays = forcedRelays == null
            ? null
-           : _FrozenList.of(forcedRelays);
+           : _FrozenList.of(forcedRelays),
+       _pushes = pushes;
 
   /// The key that identifies this record in its store.
   String get key => keyFor(eventId: id, account: account);
@@ -193,13 +200,97 @@ class QueuedPublish {
         .where((r) => !acked.contains(r) && !terminal.contains(r))
         .toList(growable: false);
   }
+}
+
+/// A record of [event] queued at [now] under [account], never attempted.
+QueuedPublish newQueuedPublish(
+  Nip01Event event, {
+  String? account,
+  required List<RelayUrl> relays,
+  UrlSet? pendingRelaySet,
+  required int now,
+}) => QueuedPublish._(
+  id: event.id,
+  account: account,
+  event: event,
+  relays: relays,
+  pendingRelaySet: pendingRelaySet,
+  resolutionAttempts: 0,
+  resolutionError: null,
+  ackedRelays: const [],
+  lastErrors: const {},
+  terminalErrors: const {},
+  unreachableRounds: const {},
+  attempts: 0,
+  onlineFailures: 0,
+  firstAttemptAt: null,
+  lastAttemptAt: null,
+  nextAttemptAt: now,
+  deliveredAt: null,
+  failedAt: null,
+  createdAt: now,
+  forcedRelays: null,
+  supersededBy: null,
+  cancelledAt: null,
+  pushes: 0,
+);
+
+/// Inverse of [QueuedPublishInternals.toMap]. Reads the records of
+/// `broadcast_queue_shim_for_ndk` too, and drops the relay urls that are not
+/// ws or wss urls.
+QueuedPublish queuedPublishFromMap(Map<String, Object?> map) {
+  return QueuedPublish._(
+    id: map['id'] as String,
+    account: map['pubkey'] as String?,
+    event: Nip01Event.fromJson(map['event'] as Map),
+    relays: _relayList(map['relays']),
+    pendingRelaySet: map['pendingRelaySet'] == null
+        ? null
+        : UrlSet.fromMap(map['pendingRelaySet'] as Map),
+    resolutionAttempts: (map['resolutionAttempts'] as int?) ?? 0,
+    resolutionError: map['resolutionError'] as String?,
+    ackedRelays: _relayList(map['ackedRelays']),
+    lastErrors: _relayMap<String>(map['lastErrors']),
+    terminalErrors: _relayMap<String>(map['terminalErrors']),
+    unreachableRounds: _relayMap<int>(map['inaccessibleAttempts']),
+    attempts: map['attempts'] as int,
+    onlineFailures: (map['onlineFailures'] as int?) ?? 0,
+    firstAttemptAt: map['firstAttemptAt'] as int?,
+    lastAttemptAt: map['lastAttemptAt'] as int?,
+    nextAttemptAt: map['nextAttemptAt'] as int,
+    deliveredAt: map['deliveredAt'] as int?,
+    failedAt: map['failedAt'] as int?,
+    createdAt: map['createdAt'] as int,
+    forcedRelays: map['forcedRelays'] == null
+        ? null
+        : _relayList(map['forcedRelays']),
+    supersededBy: map['supersededBy'] as String?,
+    cancelledAt: map['cancelledAt'] as int?,
+    pushes: 0,
+  );
+}
+
+List<RelayUrl> _relayList(Object? urls) => [
+  for (final url in (urls as List?) ?? const [])
+    ?RelayUrl.tryParse(url as String),
+];
+
+Map<RelayUrl, T> _relayMap<T>(Object? map) => {
+  for (final MapEntry(:key, :value) in ((map as Map?) ?? const {}).entries)
+    ?RelayUrl.tryParse(key as String): value as T,
+};
+
+/// What only the queue does with a record.
+extension QueuedPublishInternals on QueuedPublish {
+  /// Pushes `republish` queued on the record in this run.
+  int get pushes => _pushes;
 
   /// Returns a copy of this record with the given fields replaced.
   ///
-  /// Use `clearDelivered: true` to force-clear [deliveredAt] (`null` arg
-  /// alone is ambiguous with "leave as-is" for nullable fields). Same idea
-  /// for `clearForcedRelays`, `clearPendingRelaySet`, `clearResolutionError`,
-  /// `clearSuperseded` and `clearCancelled`.
+  /// Use `clearDelivered: true` to force-clear [QueuedPublish.deliveredAt]
+  /// (`null` arg alone is ambiguous with "leave as-is" for nullable fields).
+  /// Same idea for `clearFailed`, `clearForcedRelays`, `clearPendingRelaySet`,
+  /// `clearResolutionError`, `clearSuperseded` and `clearCancelled`.
   QueuedPublish copyWith({
     List<RelayUrl>? relays,
     UrlSet? pendingRelaySet,
@@ -208,7 +299,7 @@ class QueuedPublish {
     List<RelayUrl>? ackedRelays,
     Map<RelayUrl, String>? lastErrors,
     Map<RelayUrl, String>? terminalErrors,
-    Map<RelayUrl, int>? inaccessibleAttempts,
+    Map<RelayUrl, int>? unreachableRounds,
     int? attempts,
     int? onlineFailures,
     int? firstAttemptAt,
@@ -219,6 +310,7 @@ class QueuedPublish {
     List<RelayUrl>? forcedRelays,
     String? supersededBy,
     int? cancelledAt,
+    int? pushes,
     bool clearDelivered = false,
     bool clearFailed = false,
     bool clearForcedRelays = false,
@@ -227,7 +319,7 @@ class QueuedPublish {
     bool clearSuperseded = false,
     bool clearCancelled = false,
   }) {
-    return QueuedPublish(
+    return QueuedPublish._(
       id: id,
       account: account,
       event: event,
@@ -242,7 +334,7 @@ class QueuedPublish {
       ackedRelays: ackedRelays ?? this.ackedRelays,
       lastErrors: lastErrors ?? this.lastErrors,
       terminalErrors: terminalErrors ?? this.terminalErrors,
-      inaccessibleAttempts: inaccessibleAttempts ?? this.inaccessibleAttempts,
+      unreachableRounds: unreachableRounds ?? this.unreachableRounds,
       attempts: attempts ?? this.attempts,
       onlineFailures: onlineFailures ?? this.onlineFailures,
       firstAttemptAt: firstAttemptAt ?? this.firstAttemptAt,
@@ -258,11 +350,12 @@ class QueuedPublish {
           ? null
           : (supersededBy ?? this.supersededBy),
       cancelledAt: clearCancelled ? null : (cancelledAt ?? this.cancelledAt),
+      pushes: pushes ?? _pushes,
     );
   }
 
-  /// Serializes the record as JSON-compatible values.
-  Map<String, dynamic> toMap() {
+  /// The record as JSON-compatible values, as its store keeps it.
+  Map<String, Object?> toMap() {
     return {
       'id': id,
       'pubkey': account,
@@ -274,7 +367,7 @@ class QueuedPublish {
       'ackedRelays': ackedRelays,
       'lastErrors': lastErrors,
       'terminalErrors': terminalErrors,
-      'inaccessibleAttempts': inaccessibleAttempts,
+      'inaccessibleAttempts': unreachableRounds,
       'attempts': attempts,
       'onlineFailures': onlineFailures,
       'firstAttemptAt': firstAttemptAt,
@@ -288,53 +381,10 @@ class QueuedPublish {
       'cancelledAt': cancelledAt,
     };
   }
-
-  /// Inverse of [toMap]. Reads the records of `broadcast_queue_shim_for_ndk`
-  /// too, and drops the relay urls that are not ws or wss urls.
-  static QueuedPublish fromMap(Map<String, dynamic> map) {
-    return QueuedPublish(
-      id: map['id'] as String,
-      account: map['pubkey'] as String?,
-      event: Nip01Event.fromJson(map['event'] as Map),
-      relays: _relayList(map['relays']),
-      pendingRelaySet: map['pendingRelaySet'] == null
-          ? null
-          : UrlSet.fromMap(map['pendingRelaySet'] as Map),
-      resolutionAttempts: (map['resolutionAttempts'] as int?) ?? 0,
-      resolutionError: map['resolutionError'] as String?,
-      ackedRelays: _relayList(map['ackedRelays']),
-      lastErrors: _relayMap<String>(map['lastErrors']),
-      terminalErrors: _relayMap<String>(map['terminalErrors']),
-      inaccessibleAttempts: _relayMap<int>(map['inaccessibleAttempts']),
-      attempts: map['attempts'] as int,
-      onlineFailures: (map['onlineFailures'] as int?) ?? 0,
-      firstAttemptAt: map['firstAttemptAt'] as int?,
-      lastAttemptAt: map['lastAttemptAt'] as int?,
-      nextAttemptAt: map['nextAttemptAt'] as int,
-      deliveredAt: map['deliveredAt'] as int?,
-      failedAt: map['failedAt'] as int?,
-      createdAt: map['createdAt'] as int,
-      forcedRelays: map['forcedRelays'] == null
-          ? null
-          : _relayList(map['forcedRelays']),
-      supersededBy: map['supersededBy'] as String?,
-      cancelledAt: map['cancelledAt'] as int?,
-    );
-  }
-
-  static List<RelayUrl> _relayList(Object? urls) => [
-    for (final url in (urls as List?) ?? const [])
-      ?RelayUrl.tryParse(url as String),
-  ];
-
-  static Map<RelayUrl, T> _relayMap<T>(Object? map) => {
-    for (final MapEntry(:key, :value) in ((map as Map?) ?? const {}).entries)
-      ?RelayUrl.tryParse(key as String): value as T,
-  };
 }
 
 /// A list copied once and never changed. Passed again, it is kept as is, so
-/// an unchanged list keeps its identity through `copyWith`.
+/// an unchanged list is not copied again by `copyWith`.
 final class _FrozenList<E> extends UnmodifiableListView<E> {
   _FrozenList(Iterable<E> source) : super(List.of(source, growable: false));
 

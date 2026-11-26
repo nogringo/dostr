@@ -248,7 +248,7 @@ void main() {
         publishFn: fake.fn,
         store: store,
         initialBackoff: const Duration(milliseconds: 1),
-        maxInaccessibleAttemptsPerRelay: 2,
+        maxUnreachableRounds: 2,
         onlineSignal: Stream.value(true),
       )..start();
       await Future<void>.delayed(Duration.zero);
@@ -261,7 +261,7 @@ void main() {
 
       final pending = await waitFor(queue, event.id, (r) => r.attempts >= 1);
       expect(pending.status, QueuedPublishStatus.pending);
-      expect(pending.inaccessibleAttempts, {'wss://gone': 1});
+      expect(pending.unreachableRounds, {'wss://gone': 1});
       expect(pending.remainingRelays, ['wss://gone']);
 
       await Future.delayed(const Duration(milliseconds: 5));
@@ -272,7 +272,7 @@ void main() {
         (r) => r.status == QueuedPublishStatus.failed,
       );
       expect(failed.remainingRelays, isEmpty);
-      expect(failed.inaccessibleAttempts, {'wss://gone': 2});
+      expect(failed.unreachableRounds, {'wss://gone': 2});
       expect(
         failed.terminalErrors['wss://gone'],
         'max-inaccessible-attempts: no response',
@@ -294,7 +294,7 @@ void main() {
         publishFn: fake.fn,
         store: store,
         initialBackoff: const Duration(milliseconds: 1),
-        maxInaccessibleAttemptsPerRelay: 1,
+        maxUnreachableRounds: 1,
         onlineSignal: online.stream,
       );
       queue.start();
@@ -309,7 +309,7 @@ void main() {
 
       final pending = await waitFor(queue, event.id, (r) => r.attempts >= 1);
       expect(pending.status, QueuedPublishStatus.pending);
-      expect(pending.inaccessibleAttempts, isEmpty);
+      expect(pending.unreachableRounds, isEmpty);
       expect(pending.terminalErrors, isEmpty);
 
       await online.close();
@@ -325,14 +325,14 @@ void main() {
         publishFn: fake.fn,
         store: store,
         initialBackoff: const Duration(milliseconds: 1),
-        maxInaccessibleAttemptsPerRelay: 1,
+        maxUnreachableRounds: 1,
       );
 
       final event = makeEvent();
       await queue.publish(event, relaySet: const UrlSet.explicit(['wss://a']));
       final pending = await waitFor(queue, event.id, (r) => r.attempts >= 1);
       expect(pending.status, QueuedPublishStatus.pending);
-      expect(pending.inaccessibleAttempts, isEmpty);
+      expect(pending.unreachableRounds, isEmpty);
       expect(pending.terminalErrors, isEmpty);
       expect(pending.lastErrors['wss://a'], contains('no signer'));
 
@@ -347,14 +347,14 @@ void main() {
       publishFn: fake.fn,
       store: store,
       initialBackoff: const Duration(milliseconds: 1),
-      maxInaccessibleAttemptsPerRelay: 1,
+      maxUnreachableRounds: 1,
     );
 
     final event = makeEvent();
     await queue.publish(event, relaySet: const UrlSet.explicit(['wss://rate']));
     final pending = await waitFor(queue, event.id, (r) => r.attempts >= 1);
     expect(pending.status, QueuedPublishStatus.pending);
-    expect(pending.inaccessibleAttempts, isEmpty);
+    expect(pending.unreachableRounds, isEmpty);
     expect(pending.terminalErrors, isEmpty);
     expect(pending.lastErrors['wss://rate'], 'rate-limited: slow down');
 

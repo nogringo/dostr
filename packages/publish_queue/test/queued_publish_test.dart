@@ -1,5 +1,5 @@
 import 'package:dostr_core/dostr_core.dart';
-import 'package:dostr_publish_queue/dostr_publish_queue.dart';
+import 'package:dostr_publish_queue/src/queued_publish.dart';
 import 'package:test/test.dart';
 
 import 'support/helpers.dart';
@@ -13,31 +13,24 @@ QueuedPublish _record({
   List<String> ackedRelays = const [],
   Map<String, String> lastErrors = const {},
   Map<String, String> terminalErrors = const {},
-  Map<String, int> inaccessibleAttempts = const {},
+  Map<String, int> unreachableRounds = const {},
   int attempts = 0,
   int onlineFailures = 0,
   int? failedAt,
 }) {
-  event ??= makeEvent();
-  return QueuedPublish(
-    id: event.id,
+  return newQueuedPublish(
+    event ?? makeEvent(),
     account: account,
-    event: event,
     relays: relays.map(_relay).toList(),
+    now: 0,
+  ).copyWith(
     ackedRelays: ackedRelays.map(_relay).toList(),
     lastErrors: lastErrors.map((k, v) => MapEntry(_relay(k), v)),
     terminalErrors: terminalErrors.map((k, v) => MapEntry(_relay(k), v)),
-    inaccessibleAttempts: inaccessibleAttempts.map(
-      (k, v) => MapEntry(_relay(k), v),
-    ),
+    unreachableRounds: unreachableRounds.map((k, v) => MapEntry(_relay(k), v)),
     attempts: attempts,
     onlineFailures: onlineFailures,
-    firstAttemptAt: null,
-    lastAttemptAt: null,
-    nextAttemptAt: 0,
-    deliveredAt: null,
     failedAt: failedAt,
-    createdAt: 0,
   );
 }
 
@@ -68,7 +61,7 @@ void main() {
         base.copyWith(deliveredAt: 1, supersededBy: 'newer').status,
         QueuedPublishStatus.superseded,
       );
-      final restored = QueuedPublish.fromMap(
+      final restored = queuedPublishFromMap(
         base.copyWith(supersededBy: 'newer').toMap(),
       );
       expect(restored.supersededBy, 'newer');
@@ -77,9 +70,7 @@ void main() {
         QueuedPublishStatus.cancelled,
       );
       expect(
-        QueuedPublish.fromMap(
-          base.copyWith(cancelledAt: 1).toMap(),
-        ).cancelledAt,
+        queuedPublishFromMap(base.copyWith(cancelledAt: 1).toMap()).cancelledAt,
         1,
       );
     });
@@ -92,12 +83,6 @@ void main() {
       expect(() => acked.ackedRelays.clear(), throwsUnsupportedError);
     });
 
-    test('copyWith keeps the lists it does not replace', () {
-      final forced = _record().copyWith(forcedRelays: [_relay('wss://a')]);
-      final next = forced.copyWith(attempts: 1);
-      expect(identical(next.forcedRelays, forced.forcedRelays), isTrue);
-    });
-
     test('keyFor composes account and event id, bare when unattributed', () {
       expect(QueuedPublish.keyFor(eventId: 'evt'), 'evt');
       expect(QueuedPublish.keyFor(eventId: 'evt', account: null), 'evt');
@@ -106,7 +91,7 @@ void main() {
 
     test('toMap → fromMap roundtrip preserves the account', () {
       final original = _record(account: 'account-pubkey');
-      final restored = QueuedPublish.fromMap(original.toMap());
+      final restored = queuedPublishFromMap(original.toMap());
       expect(restored.account, 'account-pubkey');
       expect(restored.key, 'account-pubkey|${original.id}');
     });
@@ -116,19 +101,19 @@ void main() {
         relays: const ['wss://relay.example'],
         lastErrors: const {'wss://relay.example': 'timed out'},
         terminalErrors: const {'wss://other.example': 'blocked: banned'},
-        inaccessibleAttempts: const {'wss://relay.example': 2},
+        unreachableRounds: const {'wss://relay.example': 2},
         attempts: 2,
         onlineFailures: 1,
         failedAt: 400,
       );
-      final restored = QueuedPublish.fromMap(original.toMap());
+      final restored = queuedPublishFromMap(original.toMap());
       expect(restored.id, original.id);
       expect(restored.event.id, original.event.id);
       expect(restored.event.sig, original.event.sig);
       expect(restored.relays, original.relays);
       expect(restored.lastErrors, original.lastErrors);
       expect(restored.terminalErrors, original.terminalErrors);
-      expect(restored.inaccessibleAttempts, original.inaccessibleAttempts);
+      expect(restored.unreachableRounds, original.unreachableRounds);
       expect(restored.attempts, original.attempts);
       expect(restored.onlineFailures, original.onlineFailures);
       expect(restored.failedAt, original.failedAt);
@@ -136,7 +121,7 @@ void main() {
 
     test('fromMap reads a record of broadcast_queue_shim_for_ndk', () {
       final event = makeEvent();
-      final restored = QueuedPublish.fromMap({
+      final restored = queuedPublishFromMap({
         'id': event.id,
         'event': event.toJson(),
         'relays': const ['wss://relay.example', 'not a relay'],
@@ -155,7 +140,7 @@ void main() {
       expect(restored.relays, ['wss://relay.example']);
       expect(restored.lastErrors, isEmpty);
       expect(restored.terminalErrors, isEmpty);
-      expect(restored.inaccessibleAttempts, isEmpty);
+      expect(restored.unreachableRounds, isEmpty);
       expect(restored.onlineFailures, 0);
       expect(restored.failedAt, isNull);
     });

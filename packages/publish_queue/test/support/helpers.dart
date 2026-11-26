@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dostr_core/dostr_core.dart';
 import 'package:dostr_publish_queue/dostr_publish_queue.dart';
+import 'package:dostr_publish_queue/src/queued_publish.dart';
 
 /// A signature nothing checks: the queue only requires one.
 final String fakeSig = 'f' * 128;
@@ -27,6 +28,11 @@ Nip01Event makeEvent({
   content: content ?? 'hello $seed',
   sig: fakeSig,
 );
+
+/// The records [store] holds, as the queue reads them.
+Future<List<QueuedPublish>> storedRecords(PublishQueueStore store) async => [
+  for (final map in (await store.readAll()).values) queuedPublishFromMap(map),
+];
 
 /// Polls until [predicate] holds for the record at `(id, account)`, or throws.
 Future<QueuedPublish> waitFor(

@@ -208,7 +208,7 @@ void main() {
       }
       await queue.dispose().timeout(const Duration(seconds: 1));
 
-      final record = (await store.readAll()).single;
+      final record = (await storedRecords(store)).single;
       expect(record.pendingRelaySet, isA<PrivateUrls>());
       expect(record.resolutionAttempts, 0);
       lists.gate!.complete();

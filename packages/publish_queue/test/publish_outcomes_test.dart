@@ -19,7 +19,7 @@ void main() {
   });
 
   PublishQueue newQueue({
-    int maxInaccessibleAttemptsPerRelay = 12,
+    int maxUnreachableRounds = 12,
     Stream<bool>? onlineSignal,
     Duration initialBackoff = const Duration(milliseconds: 1),
     Duration maxBackoff = const Duration(minutes: 30),
@@ -29,7 +29,7 @@ void main() {
     store: store,
     initialBackoff: initialBackoff,
     maxBackoff: maxBackoff,
-    maxInaccessibleAttemptsPerRelay: maxInaccessibleAttemptsPerRelay,
+    maxUnreachableRounds: maxUnreachableRounds,
     onlineSignal: onlineSignal,
     random: random,
   );
@@ -44,6 +44,21 @@ void main() {
     );
     expect(await queue.listAll(), isEmpty);
     expect(fake.calls, isEmpty);
+
+    await queue.dispose();
+  });
+
+  test('publish rejects an ephemeral event', () async {
+    final queue = newQueue();
+
+    await expectLater(
+      queue.publish(
+        makeEvent(kind: 20001),
+        relaySet: const UrlSet.explicit(['wss://a']),
+      ),
+      throwsArgumentError,
+    );
+    expect(await queue.listAll(), isEmpty);
 
     await queue.dispose();
   });
@@ -129,7 +144,7 @@ void main() {
       (r) => r.status == QueuedPublishStatus.failed,
     );
     expect(failed.terminalErrors, {'wss://a': 'blocked: by the user'});
-    expect(failed.inaccessibleAttempts, isEmpty);
+    expect(failed.unreachableRounds, isEmpty);
     expect(fake.calls, hasLength(1));
 
     await queue.dispose();
@@ -138,7 +153,7 @@ void main() {
   test('a timed out relay counts as unreachable', () async {
     fake.timeOut('wss://a');
     final queue = newQueue(
-      maxInaccessibleAttemptsPerRelay: 1,
+      maxUnreachableRounds: 1,
       onlineSignal: Stream.value(true),
     )..start();
     await Future<void>.delayed(Duration.zero);
@@ -161,13 +176,13 @@ void main() {
     'an identity a relay cannot use does not count as unreachable',
     () async {
       fake.fail('wss://a', kind: RelayFailureKind.cannotSign, detail: 'no key');
-      final queue = newQueue(maxInaccessibleAttemptsPerRelay: 1);
+      final queue = newQueue(maxUnreachableRounds: 1);
       final event = makeEvent();
 
       await queue.publish(event, relaySet: const UrlSet.explicit(['wss://a']));
       final pending = await waitFor(queue, event.id, (r) => r.attempts >= 1);
       expect(pending.status, QueuedPublishStatus.pending);
-      expect(pending.inaccessibleAttempts, isEmpty);
+      expect(pending.unreachableRounds, isEmpty);
       expect(pending.lastErrors, {'wss://a': 'cannotSign: no key'});
 
       await queue.dispose();
@@ -181,14 +196,14 @@ void main() {
     final event = makeEvent();
 
     await queue.publish(event, relaySet: const UrlSet.explicit(['wss://a']));
-    await waitFor(queue, event.id, (r) => r.inaccessibleAttempts.isNotEmpty);
+    await waitFor(queue, event.id, (r) => r.unreachableRounds.isNotEmpty);
 
     fake.refuse('wss://a', message: 'rate-limited: slow down');
     await queue.republish(event.id);
     final answered = await waitFor(
       queue,
       event.id,
-      (r) => r.inaccessibleAttempts.isEmpty,
+      (r) => r.unreachableRounds.isEmpty,
     );
     expect(answered.lastErrors, {'wss://a': 'rate-limited: slow down'});
 
@@ -207,14 +222,14 @@ void main() {
         relaySet: const UrlSet.explicit(['wss://a', 'wss://gone']),
       );
       final record = await waitFor(queue, event.id, (r) => r.attempts >= 1);
-      expect(record.inaccessibleAttempts, {'wss://gone': 1});
+      expect(record.unreachableRounds, {'wss://gone': 1});
 
       await queue.dispose();
     });
 
     test('without a signal, a relay is cut off while others answer', () async {
       fake.refuse('wss://a', message: 'rate-limited: slow down');
-      final queue = newQueue(maxInaccessibleAttemptsPerRelay: 1);
+      final queue = newQueue(maxUnreachableRounds: 1);
       final lone = makeEvent(seed: 1);
       final paired = makeEvent(seed: 2);
 
@@ -223,7 +238,7 @@ void main() {
         relaySet: const UrlSet.explicit(['wss://gone']),
       );
       final pending = await waitFor(queue, lone.id, (r) => r.attempts >= 1);
-      expect(pending.inaccessibleAttempts, isEmpty);
+      expect(pending.unreachableRounds, isEmpty);
       expect(pending.onlineFailures, 1);
 
       await queue.publish(
@@ -247,7 +262,7 @@ void main() {
                   relay: const RelayPublishOutcome.accepted(),
               },
         store: store,
-        maxInaccessibleAttemptsPerRelay: 1,
+        maxUnreachableRounds: 1,
       );
       final lone = makeEvent(seed: 1);
       final other = makeEvent(seed: 2);
@@ -292,7 +307,7 @@ void main() {
       fake.gate!.complete(const {});
 
       final record = await waitFor(queue, event.id, (r) => r.attempts >= 1);
-      expect(record.inaccessibleAttempts, isEmpty);
+      expect(record.unreachableRounds, isEmpty);
       expect(record.lastErrors, {'wss://gone': 'no response'});
 
       await queue.dispose();

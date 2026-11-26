@@ -235,7 +235,7 @@ void main() {
 
     // An unattributed record keeps the bare event id as its key, so pre-0.4.0
     // databases stay readable.
-    expect((await store.readAll()).single.key, event.id);
+    expect((await store.readAll()).keys.single, event.id);
 
     await queue.dispose();
   });

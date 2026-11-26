@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dostr_core/dostr_core.dart';
 import 'package:dostr_publish_queue/dostr_publish_queue.dart';
+import 'package:dostr_publish_queue/src/queued_publish.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
 import 'package:test/test.dart';
 
@@ -15,22 +16,17 @@ QueuedPublish _stored(
   Nip01Event event, {
   required int createdAt,
   required int nextAttemptAt,
-}) => QueuedPublish(
-  id: event.id,
-  event: event,
-  relays: [RelayUrl.parse('wss://a')],
-  ackedRelays: const [],
-  lastErrors: const {},
-  terminalErrors: const {},
-  inaccessibleAttempts: const {},
-  attempts: 1,
-  firstAttemptAt: createdAt,
-  lastAttemptAt: createdAt,
-  nextAttemptAt: nextAttemptAt,
-  deliveredAt: null,
-  failedAt: null,
-  createdAt: createdAt,
-);
+}) =>
+    newQueuedPublish(
+      event,
+      relays: [RelayUrl.parse('wss://a')],
+      now: createdAt,
+    ).copyWith(
+      attempts: 1,
+      firstAttemptAt: createdAt,
+      lastAttemptAt: createdAt,
+      nextAttemptAt: nextAttemptAt,
+    );
 
 void main() {
   late MemoryPublishQueueStore store;
@@ -81,10 +77,14 @@ void main() {
     final events = [
       for (var seed = 1; seed <= 3; seed++) makeEvent(seed: seed),
     ];
-    await store.put([
+    await store.put({
       for (final (index, event) in events.indexed)
-        _stored(event, createdAt: index, nextAttemptAt: events.length - index),
-    ]);
+        event.id: _stored(
+          event,
+          createdAt: index,
+          nextAttemptAt: events.length - index,
+        ).toMap(),
+    });
 
     final queue = newQueue(maxConcurrentPublishes: 1)..start();
     for (final event in events) {

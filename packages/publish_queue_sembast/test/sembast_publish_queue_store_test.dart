@@ -15,26 +15,22 @@ Nip01Event _event(int seed) => Nip01Event(
   sig: 'f' * 128,
 );
 
-QueuedPublish _record(int seed, {String? account}) {
+/// A record as the queue stores it, under its key.
+MapEntry<String, Map<String, Object?>> _record(int seed, {String? account}) {
   final event = _event(seed);
-  return QueuedPublish(
-    id: event.id,
-    account: account,
-    event: event,
-    relays: [RelayUrl.parse('wss://a'), RelayUrl.parse('wss://b')],
-    pendingRelaySet: UrlSet.outbox(event.pubkey),
-    ackedRelays: [RelayUrl.parse('wss://a')],
-    lastErrors: {RelayUrl.parse('wss://b'): 'timed out'},
-    terminalErrors: const {},
-    inaccessibleAttempts: {RelayUrl.parse('wss://b'): 2},
-    attempts: 2,
-    firstAttemptAt: 1,
-    lastAttemptAt: 2,
-    nextAttemptAt: 3,
-    deliveredAt: null,
-    failedAt: null,
-    createdAt: seed,
-  );
+  return MapEntry(QueuedPublish.keyFor(eventId: event.id, account: account), {
+    'id': event.id,
+    'pubkey': account,
+    'event': event.toJson(),
+    'relays': ['wss://a', 'wss://b'],
+    'pendingRelaySet': UrlSet.outbox(event.pubkey).toMap(),
+    'ackedRelays': ['wss://a'],
+    'lastErrors': {'wss://b': 'timed out'},
+    'inaccessibleAttempts': {'wss://b': 2},
+    'attempts': 2,
+    'nextAttemptAt': 3,
+    'createdAt': seed,
+  });
 }
 
 /// Accepts every event once [online], leaves every relay silent before.
@@ -62,23 +58,24 @@ void main() {
 
   test('stores records and reads them back', () async {
     final store = SembastPublishQueueStore(db);
-    final records = [_record(1), _record(2, account: 'b' * 64)];
+    final records = Map.fromEntries([
+      _record(1),
+      _record(2, account: 'b' * 64),
+    ]);
     await store.put(records);
 
-    final read = await store.readAll();
-    expect(
-      read.map((r) => r.toMap()),
-      unorderedEquals(records.map((r) => r.toMap())),
-    );
+    expect(await store.readAll(), records);
   });
 
   test('put replaces the record with the same key', () async {
     final store = SembastPublishQueueStore(db);
     final record = _record(1);
-    await store.put([record]);
-    await store.put([record.copyWith(attempts: 3)]);
+    await store.put(Map.fromEntries([record]));
+    await store.put({
+      record.key: {...record.value, 'attempts': 3},
+    });
 
-    expect((await store.readAll()).single.attempts, 3);
+    expect((await store.readAll()).values.single['attempts'], 3);
   });
 
   test('delete leaves the other records and stores untouched', () async {
@@ -87,11 +84,11 @@ void main() {
     await other.record('keep').put(db, {'v': 1});
     final kept = _record(1);
     final dropped = _record(2, account: 'b' * 64);
-    await store.put([kept, dropped]);
+    await store.put(Map.fromEntries([kept, dropped]));
 
     await store.delete([dropped.key, 'absent']);
 
-    expect((await store.readAll()).single.key, kept.key);
+    expect((await store.readAll()).keys.single, kept.key);
     expect(await other.record('keep').get(db), {'v': 1});
   });
 

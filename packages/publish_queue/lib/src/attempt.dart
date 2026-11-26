@@ -10,6 +10,10 @@ final class Attempt {
   /// The push `PublishQueue.republish` queued, which this attempt consumes.
   final List<RelayUrl>? forced;
 
+  /// The [QueuedPublishInternals.pushes] of the record when this attempt took
+  /// [forced], or null when it took no push.
+  final int? push;
+
   /// The relays the record still owed when the attempt started.
   final List<RelayUrl> owed;
 
@@ -37,6 +41,7 @@ final class Attempt {
 
   const Attempt({
     required this.forced,
+    required this.push,
     required this.owed,
     required this.waiting,
     required this.sent,
@@ -61,7 +66,7 @@ QueuedPublish recordAttempt(
   final acked = {...current.ackedRelays};
   final errors = {...current.lastErrors};
   final terminalErrors = {...current.terminalErrors};
-  final unreachableRounds = {...current.inaccessibleAttempts};
+  final unreachableRounds = {...current.unreachableRounds};
 
   void unreachable(RelayUrl relay, int rounds, String error) {
     unreachableRounds[relay] = rounds;
@@ -138,7 +143,7 @@ QueuedPublish recordAttempt(
     ackedRelays: acked.toList(growable: false),
     lastErrors: errors,
     terminalErrors: terminalErrors,
-    inaccessibleAttempts: unreachableRounds,
+    unreachableRounds: unreachableRounds,
     attempts: tried ? current.attempts + 1 : null,
     onlineFailures: onlineFailures,
     firstAttemptAt: tried
@@ -149,13 +154,13 @@ QueuedPublish recordAttempt(
     deliveredAt: delivered ? (current.deliveredAt ?? now) : null,
     failedAt: failed ? (current.failedAt ?? now) : null,
     clearFailed: !failed,
-    clearForcedRelays: identical(current.forcedRelays, attempt.forced),
+    clearForcedRelays: attempt.push == current.pushes,
   );
 }
 
 /// [current] with the terminal timestamps its acks and refusals give, and
-/// the push [forced] consumed, or null when that changes nothing.
-QueuedPublish? settle(QueuedPublish current, List<RelayUrl>? forced, int now) {
+/// the push taken at [push] consumed, or null when that changes nothing.
+QueuedPublish? settle(QueuedPublish current, int? push, int now) {
   final status = settledStatus(
     current.relays,
     current.ackedRelays,
@@ -165,8 +170,7 @@ QueuedPublish? settle(QueuedPublish current, List<RelayUrl>? forced, int now) {
       status == QueuedPublishStatus.delivered && current.deliveredAt == null;
   final setFailed =
       status == QueuedPublishStatus.failed && current.failedAt == null;
-  final consumed =
-      current.forcedRelays != null && identical(current.forcedRelays, forced);
+  final consumed = current.forcedRelays != null && current.pushes == push;
   if (!setDelivered && !setFailed && !consumed) return null;
   return current.copyWith(
     deliveredAt: setDelivered ? now : null,
@@ -200,6 +204,80 @@ const _cutOffPrefix = 'max-inaccessible-attempts:';
 /// Whether [terminalError] cut its relay off for staying unreachable, as
 /// opposed to a refusal.
 bool isCutOff(String terminalError) => terminalError.startsWith(_cutOffPrefix);
+
+/// The relays [record] cut off for staying unreachable.
+List<RelayUrl> cutOffRelays(QueuedPublish record) => [
+  for (final MapEntry(key: relay, value: error)
+      in record.terminalErrors.entries)
+    if (isCutOff(error)) relay,
+];
+
+/// [record] with [relays] no longer cut off, retried at [now] from the first
+/// round.
+QueuedPublish reopen(QueuedPublish record, List<RelayUrl> relays, int now) =>
+    record.copyWith(
+      terminalErrors: {...record.terminalErrors}
+        ..removeWhere((relay, _) => relays.contains(relay)),
+      unreachableRounds: {...record.unreachableRounds}
+        ..removeWhere((relay, _) => relays.contains(relay)),
+      onlineFailures: 0,
+      nextAttemptAt: now,
+      clearFailed: true,
+    );
+
+/// Whether [event] is past its NIP-40 expiration at [now].
+bool hasExpired(Nip01Event event, int now) =>
+    switch (int.tryParse(event.getFirstTag('expiration') ?? '')) {
+      final expiration? => expiration * 1000 <= now,
+      null => false,
+    };
+
+/// [current] once its event expired: a pending or failed record is refused
+/// for good by the relays that did not accept it, a relay cut off included,
+/// and drops its relay set still to resolve. Any record drops the push
+/// `republish` queued. Null when that changes nothing.
+QueuedPublish? expire(QueuedPublish current, int now) {
+  final before = current.status;
+  if (before != QueuedPublishStatus.pending &&
+      before != QueuedPublishStatus.failed) {
+    return current.forcedRelays == null
+        ? null
+        : current.copyWith(clearForcedRelays: true);
+  }
+  if (before == QueuedPublishStatus.failed &&
+      current.forcedRelays == null &&
+      cutOffRelays(current).isEmpty) {
+    return null;
+  }
+  final acked = current.ackedRelays.toSet();
+  final terminalErrors = {
+    for (final relay in current.relays)
+      if (!acked.contains(relay))
+        relay: switch (current.terminalErrors[relay]) {
+          final refusal? when !isCutOff(refusal) => refusal,
+          _ => _expired,
+        },
+  };
+  final status = settledStatus(current.relays, acked, terminalErrors.keys);
+  return current.copyWith(
+    clearPendingRelaySet: true,
+    resolutionError: current.pendingRelaySet == null
+        ? null
+        : 'the event expired before its relay set resolved',
+    lastErrors: const {},
+    terminalErrors: terminalErrors,
+    unreachableRounds: const {},
+    deliveredAt: status == QueuedPublishStatus.delivered
+        ? (current.deliveredAt ?? now)
+        : null,
+    failedAt: status == QueuedPublishStatus.failed
+        ? (current.failedAt ?? now)
+        : null,
+    clearForcedRelays: true,
+  );
+}
+
+const _expired = 'expired: the event expired before this relay accepted it';
 
 /// Whether the relay answered, accepting the event or not.
 bool isAnswer(RelayPublishOutcome? outcome) => switch (outcome?.status) {

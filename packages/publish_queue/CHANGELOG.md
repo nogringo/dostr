@@ -4,17 +4,22 @@
  - `OfflineBroadcast` is `PublishQueue`, and `OfflineBroadcast.withNdk` is `PublishQueue.withDostr`, which publishes through a `RelayManager` and takes the `relayListFn` that `withNdk` built itself, such as `fetcherUrlListFn` of `dostr_fetchers`.
  - `broadcast` is `publish`, `rebroadcast` is `republish`, `QueuedBroadcast` is `QueuedPublish`, `BroadcastStatus` is `QueuedPublishStatus`, and `BroadcastFn` is `PublishFn`, passed as `publishFn`.
  - `PublishQueue` takes a `PublishQueueStore` as `store`, where it took a sembast `db` and `storeName`, and no longer depends on sembast. `SembastPublishQueueStore` of `dostr_publish_queue_sembast` keeps the queue in sembast in the same format, and `MemoryPublishQueueStore` keeps it in memory.
+ - A `PublishQueueStore` keeps maps of JSON-compatible values under string keys, which the queue reads and writes itself. `QueuedPublish` has no public constructor, `copyWith`, `toMap` or `fromMap`.
+ - A stored record the queue cannot read is reported to `onError` as a `FormatException` and skipped, where it made every call fail. It stays in the store, and `remove`, `clearLocalAccountData` and `clearAllLocalData` still delete it.
  - `pubkey` is `account` throughout the API. Stored records keep their `pubkey` field.
+ - `maxInaccessibleAttemptsPerRelay` is `maxUnreachableRounds`, and `inaccessibleAttempts` is `QueuedPublish.unreachableRounds`. Stored records keep their `inaccessibleAttempts` field.
  - `PublishFn` takes the relays as `RelayUrl`s and the `account` the event was queued under, and returns the `RelayPublishOutcome` of each relay. `perAttemptTimeout` is `publishTimeout` on `withDostr`.
  - `withDostr` takes `authPolicyOf`, the NIP-42 `AuthPolicy` of each publish.
  - `QueuedPublish` holds its relays as `RelayUrl`s, normalized by `RelayUrl.tryParse`, and drops urls that are not ws or wss urls.
  - `UrlSet` comes from `dostr_url_set`, which is no longer re-exported.
- - `publish` throws an `ArgumentError` on an unsigned event.
+ - `publish` throws an `ArgumentError` on an unsigned event, an ephemeral event and an event past its NIP-40 expiration.
+ - An event that expires while queued is no longer sent: the relays that did not accept it refuse it for good with an `expired:` error, and a push queued by `republish` is dropped.
  - An event too long for a relay, a `mute:` refusal and a relay the `RelayManager` blocks are refused for good. An `error:` refusal is retried.
  - An attempt counts as online when one of the queue's relays answered while it ran, or when `onlineSignal` said so when it started and when it ended. Without `onlineSignal`, a relay that does not answer is only cut off while other relays answer.
  - An attempt made offline is retried after `initialBackoff` without growing the backoff. `QueuedPublish.onlineFailures` drives the backoff, and starts over when `publish` queues the entry again or `republish` gives it a new relay.
  - A relay found unreachable while online is tried once a round for every event owed to it: the other events skip it until its backoff runs out and take its count. The `false -> true` edge of `onlineSignal` gives these relays a fresh try.
- - A relay cut off for staying unreachable is retried on the entries that cut it off once it answers again, for any event, after a restart too.
+ - A relay cut off for staying unreachable is tried again every `maxBackoff` on one of the entries that cut it off, unless the device is known offline, and right away when it comes back online or the queue starts. Once it answers, for any event, the entries that cut it off retry it, after a restart too.
+ - `publish` called again for an entry gives the relays it cut off a fresh start, where they stayed cut off.
  - An older version of a replaceable or addressable event waits while newer versions hold, or are headed to, every relay it owes, and is superseded only once they hold them all. It goes out if they do not reach one, cancelled, removed or refused for good. `publish` reopens a superseded record.
  - `publish` and `republish` made while an attempt is in flight are no longer undone by it: the acks it records are kept, and the push they ask for follows it. Calls take effect in the order they are made, so a `publish` called before `clearLocalAccountData` is cleared with it.
  - `remove` drops one record, and `removeSettled` the settled records queued before a date.
@@ -25,5 +30,5 @@
  - `maxConcurrentPublishes`, 10 by default, caps the publishes at once. Due entries take their turn in the order they were queued.
  - Without `onlineSignal`, `withDostr` reads the network from the connections of the `RelayManager` and never pauses the periodic retries, since `dostr_core` closes idle connections.
  - That connectivity also leaves out shared (CGNAT) addresses, `0.0.0.0`, IPv4-mapped IPv6 addresses of local hosts, and `.localhost`, `.internal` and `.home.arpa` hosts.
- - `dispose` abandons an attempt still waiting on the relays, and waits for the scans of due entries and the writes to the store before the database can be closed.
+ - `dispose` abandons an attempt still waiting on the relays, and waits for the scans of due entries and the writes to the store before the database can be closed. It ends the streams of `watch` and `watchPending`.
  - `listAll` and `watchPending` give the records in the order they were queued.
