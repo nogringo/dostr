@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:dostr_core/dostr_core.dart' show RelayUrl;
+
+import 'attempt.dart';
 import 'publish_queue_store.dart';
 import 'queued_publish.dart';
 import 'replaceable.dart';
@@ -25,6 +28,12 @@ enum Coverage {
 class QueueStore {
   final PublishQueueStore _backend;
   final Map<String, QueuedPublish> _records = {};
+
+  /// Keys of the records by replaceable or addressable address.
+  final Map<String, Set<String>> _byAddress = {};
+
+  /// Keys of the pending or failed records that cut each relay off.
+  final Map<RelayUrl, Set<String>> _cutOff = {};
   final StreamController<Set<String>> _changes = StreamController.broadcast(
     sync: true,
   );
@@ -91,12 +100,36 @@ class QueueStore {
     final address = replaceableAddress(record.event);
     if (address == null) return const [];
     return [
-      for (final other in _records.values)
-        if (replaceableAddress(other.event) == address &&
-            replaces(other.event, record.event))
+      for (final key in _byAddress[address] ?? const <String>{})
+        if (_records[key] case final other?
+            when replaces(other.event, record.event))
           other,
     ];
   }
+
+  /// Retries [relays] at [now] on the records that cut them off as
+  /// unreachable. Returns the keys of the records reopened.
+  Future<List<String>> reopenCutOff(
+    Iterable<RelayUrl> relays, {
+    required int now,
+  }) => _serialized(() async {
+    final reopened = <String, QueuedPublish>{};
+    for (final relay in relays) {
+      for (final key in _cutOff[relay] ?? const <String>{}) {
+        final record = reopened[key] ?? _records[key]!;
+        reopened[key] = record.copyWith(
+          terminalErrors: {...record.terminalErrors}..remove(relay),
+          inaccessibleAttempts: {...record.inaccessibleAttempts}..remove(relay),
+          onlineFailures: 0,
+          nextAttemptAt: now,
+          clearFailed: true,
+        );
+      }
+    }
+    if (reopened.isEmpty) return const [];
+    await _store(reopened.values.toList());
+    return reopened.keys.toList();
+  });
 
   /// A relay set still to resolve is only covered by a pending newer version
   /// that has the same set to resolve.
@@ -224,6 +257,7 @@ class QueueStore {
     (records) {
       for (final record in records) {
         _records[record.key] = record;
+        _index(record);
       }
     },
     onError: (Object error, StackTrace stackTrace) {
@@ -246,7 +280,9 @@ class QueueStore {
   Future<void> _store(List<QueuedPublish> records) async {
     await _backend.put(records);
     for (final record in records) {
+      if (_records[record.key] case final previous?) _unindex(previous);
       _records[record.key] = record;
+      _index(record);
     }
     _changes.add({for (final record in records) record.key});
   }
@@ -254,9 +290,46 @@ class QueueStore {
   Future<void> _remove(List<String> keys) async {
     if (keys.isEmpty) return;
     await _backend.delete(keys);
-    keys.forEach(_records.remove);
+    for (final key in keys) {
+      if (_records.remove(key) case final record?) _unindex(record);
+    }
     _changes.add(keys.toSet());
   }
+
+  void _index(QueuedPublish record) {
+    if (replaceableAddress(record.event) case final address?) {
+      (_byAddress[address] ??= {}).add(record.key);
+    }
+    for (final relay in _cutOffRelays(record)) {
+      (_cutOff[relay] ??= {}).add(record.key);
+    }
+  }
+
+  void _unindex(QueuedPublish record) {
+    if (replaceableAddress(record.event) case final address?) {
+      _drop(_byAddress, address, record.key);
+    }
+    for (final relay in _cutOffRelays(record)) {
+      _drop(_cutOff, relay, record.key);
+    }
+  }
+
+  static void _drop<K>(Map<K, Set<String>> index, K at, String key) {
+    final keys = index[at];
+    if (keys == null) return;
+    keys.remove(key);
+    if (keys.isEmpty) index.remove(at);
+  }
+
+  static Iterable<RelayUrl> _cutOffRelays(QueuedPublish record) =>
+      switch (record.status) {
+        QueuedPublishStatus.pending || QueuedPublishStatus.failed => [
+          for (final MapEntry(key: relay, :value)
+              in record.terminalErrors.entries)
+            if (isCutOff(value)) relay,
+        ],
+        _ => const [],
+      };
 
   /// [records] by [QueuedPublish.createdAt], and at the same time in the order
   /// they were read or first stored.

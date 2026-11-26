@@ -84,6 +84,20 @@ void main() {
       );
     });
 
+    test('its lists and maps cannot be changed', () {
+      final r = _record(lastErrors: const {'wss://relay.example': 'refused'});
+      expect(() => r.relays.add(_relay('wss://b')), throwsUnsupportedError);
+      expect(() => r.lastErrors.clear(), throwsUnsupportedError);
+      final acked = r.copyWith(ackedRelays: [_relay('wss://relay.example')]);
+      expect(() => acked.ackedRelays.clear(), throwsUnsupportedError);
+    });
+
+    test('copyWith keeps the lists it does not replace', () {
+      final forced = _record().copyWith(forcedRelays: [_relay('wss://a')]);
+      final next = forced.copyWith(attempts: 1);
+      expect(identical(next.forcedRelays, forced.forcedRelays), isTrue);
+    });
+
     test('keyFor composes account and event id, bare when unattributed', () {
       expect(QueuedPublish.keyFor(eventId: 'evt'), 'evt');
       expect(QueuedPublish.keyFor(eventId: 'evt', account: null), 'evt');

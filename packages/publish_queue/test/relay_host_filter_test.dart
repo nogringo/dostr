@@ -42,6 +42,29 @@ void main() {
       expect(isPublicRelayHost('ws://[fd12:3456::1]:7000'), isFalse);
     });
 
+    test('rejects shared, unspecified and local-name hosts', () {
+      expect(isPublicRelayHost('ws://100.64.0.1'), isFalse);
+      expect(isPublicRelayHost('ws://100.127.255.254'), isFalse);
+      expect(isPublicRelayHost('ws://0.0.0.0:7000'), isFalse);
+      expect(isPublicRelayHost('ws://relay.localhost'), isFalse);
+      expect(isPublicRelayHost('ws://relay.internal'), isFalse);
+      expect(isPublicRelayHost('ws://relay.home.arpa'), isFalse);
+    });
+
+    test('accepts the public neighbours of the shared range', () {
+      expect(isPublicRelayHost('ws://100.63.255.255'), isTrue);
+      expect(isPublicRelayHost('ws://100.128.0.1'), isTrue);
+    });
+
+    test('reads IPv6 addresses in any form', () {
+      expect(isPublicRelayHost('ws://[0:0::1]'), isFalse);
+      expect(isPublicRelayHost('ws://[::]'), isFalse);
+      expect(isPublicRelayHost('ws://[::ffff:127.0.0.1]'), isFalse);
+      expect(isPublicRelayHost('ws://[::ffff:c0a8:12a]'), isFalse);
+      expect(isPublicRelayHost('ws://[::ffff:8.8.8.8]'), isTrue);
+      expect(isPublicRelayHost('ws://[fe80::1%25eth0]'), isFalse);
+    });
+
     test('accepts public IPv6', () {
       expect(isPublicRelayHost('ws://[2001:4860:4860::8888]:443'), isTrue);
     });

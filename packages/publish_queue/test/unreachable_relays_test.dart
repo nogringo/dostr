@@ -19,12 +19,13 @@ void main() {
   });
 
   Future<PublishQueue> newQueue({
+    PublishQueueStore? store,
     int maxInaccessibleAttemptsPerRelay = 12,
     Stream<bool>? onlineSignal,
   }) async {
     final queue = PublishQueue(
       publishFn: fake.fn,
-      store: MemoryPublishQueueStore(),
+      store: store ?? MemoryPublishQueueStore(),
       tickInterval: const Duration(hours: 1),
       initialBackoff: const Duration(seconds: 10),
       maxBackoff: const Duration(seconds: 10),
@@ -88,6 +89,58 @@ void main() {
     expect(fake.calls, hasLength(2));
 
     await queue.dispose();
+  });
+
+  test('a relay cut off is retried once it answers again', () async {
+    final queue = await newQueue(maxInaccessibleAttemptsPerRelay: 1);
+    final first = makeEvent(seed: 1);
+    await queue.publish(first, relaySet: _gone);
+    await waitFor(
+      queue,
+      first.id,
+      (r) => r.status == QueuedPublishStatus.failed,
+    );
+
+    fake.ack('wss://gone');
+    clock += const Duration(seconds: 10).inMilliseconds;
+    await queue.publish(makeEvent(seed: 2), relaySet: _gone);
+    final reopened = await waitFor(
+      queue,
+      first.id,
+      (r) => r.status == QueuedPublishStatus.delivered,
+    );
+    expect(reopened.terminalErrors, isEmpty);
+    expect(reopened.inaccessibleAttempts, isEmpty);
+    expect(reopened.failedAt, isNull);
+
+    await queue.dispose();
+  });
+
+  test('a relay cut off before a restart is retried once it answers', () async {
+    final store = MemoryPublishQueueStore();
+    final before = await newQueue(
+      store: store,
+      maxInaccessibleAttemptsPerRelay: 1,
+    );
+    final first = makeEvent(seed: 1);
+    await before.publish(first, relaySet: _gone);
+    await waitFor(
+      before,
+      first.id,
+      (r) => r.status == QueuedPublishStatus.failed,
+    );
+    await before.dispose();
+
+    fake.ack('wss://gone');
+    final after = await newQueue(store: store);
+    await after.publish(makeEvent(seed: 2), relaySet: _gone);
+    await waitFor(
+      after,
+      first.id,
+      (r) => r.status == QueuedPublishStatus.delivered,
+    );
+
+    await after.dispose();
   });
 
   test('the waits end when the device comes back online', () async {

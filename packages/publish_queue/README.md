@@ -10,7 +10,7 @@ This queue stores the event first, in the [store](#storage) you give it, then ke
  - **Full delivery.** An entry is only `delivered` once *every* targeted relay has accepted the event. A partial success keeps it pending and retries the relays still owed.
  - **Monotonic ack history.** A relay that accepted the event never un-acks, so a delivered entry never flips back to pending on a transient outage.
  - **Terminal refusals.** An `OK false` with a `blocked`, `invalid`, `mute`, `pow` or `restricted` prefix, an event too long for the relay, or a relay the `RelayManager` blocks, stops the retries on that relay and shows as `QueuedPublishStatus.failed`.
- - **Dead relay cutoff.** A relay unreachable for 12 consecutive online attempts is stopped for that event. A relay found unreachable is tried once a round for every event owed to it, not once per event.
+ - **Dead relay cutoff.** A relay unreachable for 12 consecutive online attempts is stopped for that event, until it answers again. A relay found unreachable is tried once a round for every event owed to it, not once per event.
  - **Relay sets resolved offline.** Target an account's NIP-65 outbox, its recipients' inboxes, NIP-17 DM relays or NIP-37 private relays with a [`dostr_url_set`](https://pub.dev/packages/dostr_url_set) `UrlSet`, without knowing the URLs yet. The set is stored as is, resolved once online, then frozen.
  - **Superseded versions.** An older version of a replaceable or addressable event still pending waits while newer versions head to all its relays, and is superseded once they hold them. It goes out if a newer version does not reach them.
  - **Ordered, capped publishing.** At most `maxConcurrentPublishes` entries publish at once, taken in the order they were queued, so a backlog piled up offline goes out in order.
@@ -227,7 +227,7 @@ PublishQueue.withDostr(
 While its latest value is `false`, the periodic retries pause, and the `false -> true` edge replays everything due at once and gives the relays found unreachable a fresh try.
 
 Without `onlineSignal`, `withDostr` reads the network from the connections of the `RelayManager`: online once a public relay is connected, offline once every connection to one failed or dropped.
-Loopback, private IPv4 and IPv6, and mDNS `.local` hosts are left out, so a connected dev relay does not mask an outage.
+Loopback, private, link-local and shared (CGNAT) addresses, IPv4-mapped IPv6 included, and `localhost`, mDNS `.local`, `.internal` and `.home.arpa` hosts are left out, so a connected dev relay does not mask an outage.
 `dostr_core` closes idle connections, so having none tells nothing: this signal never pauses the periodic retries.
 In a process without other open connections, an unreachable relay then looks like an offline device: it is retried every tick and never cut off.
 Pass `onlineSignal` there too.
@@ -246,7 +246,7 @@ Use it as an explicit override (e.g. when the user pulls to refresh).
 It returns `null` if no such record exists.
 
  - `republish(id)`: schedules an immediate push to **every** relay in the entry's `relays` list, including those that already acked. Useful when you suspect a relay dropped your event. Acks and `deliveredAt` are kept regardless of the new attempt's outcome.
- - `republish(id, relay: r)`: pushes to that single relay. If `r` is new to the entry, it joins the target list, the entry goes back to pending until `r` acks and its backoff starts over. If `r` was already there, the historical state is kept. A `relay` that is not a ws or wss url throws an `ArgumentError`.
+ - `republish(id, relay: r)`: pushes to that relay, along with the relays the entry still owes if it is pending. If `r` is new to the entry, it joins the target list, the entry goes back to pending until `r` acks and its backoff starts over. If `r` was already there, the historical state is kept. A `relay` that is not a ws or wss url throws an `ArgumentError`.
 
 ### `cancel(id, {String? account})`
 
@@ -292,6 +292,7 @@ Other refusals, such as `rate-limited:`, `auth-required:` or `error:` (NIP-01's 
 A relay that could not be reached, dropped the connection or timed out stays retryable until it has been unreachable for `maxInaccessibleAttemptsPerRelay` (12) consecutive online attempts.
 Once found unreachable while online, a relay waits out its backoff before the queue tries it again, for every event owed to it: the others skip it meanwhile and take its count.
 So a dead relay is tried once a round rather than once per event, and a new event owed to it is cut off without trying it once that count is reached.
+A relay cut off is not lost for good: once it answers an attempt again, for any event, the entries that cut it off go back to pending and retry it right away, after a restart too.
 
 `republish` can still force another push.
 If a terminally refused relay later accepts the event, its terminal error is cleared and the entry can become `delivered`.
@@ -359,7 +360,7 @@ caller.publish(event, relaySet)
         ▼
   accepted into ackedRelays              ────►  delivered when ⊇ relays
   terminal refusal into terminalErrors   ────►  failed when all remaining are terminal
-  unreachable while online               ────►  terminal after 12 online attempts
+  unreachable while online               ────►  cut off after 12 online attempts, until it answers
   retryable error into lastErrors              (otherwise schedule backoff)
 ```
 
@@ -402,8 +403,13 @@ The rest of the API is the same, with these changes:
  - A relay found unreachable is tried once a round for every event owed to it, and a new event owed to it takes its count.
  - `publish` and `republish` made while an attempt is in flight are no longer undone by it, and calls take effect in the order they are made.
  - `remove`, `removeSettled` and `onError` are new.
+ - A relay cut off for staying unreachable is retried on the entries that cut it off once it answers again, for any event.
+ - `republish(id, relay: r)` on a pending entry also retries the relays it still owes.
+ - The lists and maps of `QueuedPublish` cannot be changed.
+ - `clearLocalAccountData` and `clearAllLocalData` throw a `StateError` once the queue is disposed, as the other calls that change it do.
  - An older version of a replaceable or addressable event waits while newer versions head to all its relays, and is superseded only once they hold them. `publish` reopens a superseded record.
  - At most `maxConcurrentPublishes` entries publish at once, oldest first. Without `onlineSignal`, `withDostr` no longer pauses the periodic retries, see [Connectivity](#connectivity).
+ - The connectivity read from the `RelayManager` also leaves out shared (CGNAT) addresses, `0.0.0.0`, IPv4-mapped IPv6 addresses of local hosts, and `.localhost`, `.internal` and `.home.arpa` hosts.
  - `dispose` abandons an attempt still waiting on the relays, where it waited for it.
  - `listAll` and `watchPending` give the records in the order they were queued.
 

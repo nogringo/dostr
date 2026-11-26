@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:dostr_core/dostr_core.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
 
@@ -28,8 +30,8 @@ enum QueuedPublishStatus {
 
 /// A single publish tracked by `PublishQueue`.
 ///
-/// Immutable from the caller's perspective: every mutation goes through the
-/// store and yields a fresh instance.
+/// Immutable: its lists and maps cannot be changed, and every mutation goes
+/// through the store and yields a fresh instance.
 class QueuedPublish {
   /// Nostr event id. Combined with [account] it forms the record [key].
   final String id;
@@ -136,14 +138,14 @@ class QueuedPublish {
     required this.id,
     this.account,
     required this.event,
-    required this.relays,
+    required List<RelayUrl> relays,
     this.pendingRelaySet,
     this.resolutionAttempts = 0,
     this.resolutionError,
-    required this.ackedRelays,
-    required this.lastErrors,
-    required this.terminalErrors,
-    required this.inaccessibleAttempts,
+    required List<RelayUrl> ackedRelays,
+    required Map<RelayUrl, String> lastErrors,
+    required Map<RelayUrl, String> terminalErrors,
+    required Map<RelayUrl, int> inaccessibleAttempts,
     required this.attempts,
     this.onlineFailures = 0,
     required this.firstAttemptAt,
@@ -152,10 +154,17 @@ class QueuedPublish {
     required this.deliveredAt,
     required this.failedAt,
     required this.createdAt,
-    this.forcedRelays,
+    List<RelayUrl>? forcedRelays,
     this.supersededBy,
     this.cancelledAt,
-  });
+  }) : relays = _FrozenList.of(relays),
+       ackedRelays = _FrozenList.of(ackedRelays),
+       lastErrors = _FrozenMap.of(lastErrors),
+       terminalErrors = _FrozenMap.of(terminalErrors),
+       inaccessibleAttempts = _FrozenMap.of(inaccessibleAttempts),
+       forcedRelays = forcedRelays == null
+           ? null
+           : _FrozenList.of(forcedRelays);
 
   /// The key that identifies this record in its store.
   String get key => keyFor(eventId: id, account: account);
@@ -322,4 +331,20 @@ class QueuedPublish {
     for (final MapEntry(:key, :value) in ((map as Map?) ?? const {}).entries)
       ?RelayUrl.tryParse(key as String): value as T,
   };
+}
+
+/// A list copied once and never changed. Passed again, it is kept as is, so
+/// an unchanged list keeps its identity through `copyWith`.
+final class _FrozenList<E> extends UnmodifiableListView<E> {
+  _FrozenList(Iterable<E> source) : super(List.of(source, growable: false));
+
+  static List<E> of<E>(List<E> list) =>
+      list is _FrozenList<E> ? list : _FrozenList(list);
+}
+
+final class _FrozenMap<K, V> extends UnmodifiableMapView<K, V> {
+  _FrozenMap(Map<K, V> source) : super(Map.of(source));
+
+  static Map<K, V> of<K, V>(Map<K, V> map) =>
+      map is _FrozenMap<K, V> ? map : _FrozenMap(map);
 }

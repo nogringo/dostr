@@ -601,6 +601,39 @@ void main() {
   );
 
   test(
+    'republish(id, relay:) on a pending entry retries the relays it owes',
+    () async {
+      final fake = FakePublisher()
+        ..ack('wss://b')
+        ..refuse('wss://a', message: 'rate-limited: slow down');
+      final queue = PublishQueue(
+        publishFn: fake.fn,
+        store: store,
+        initialBackoff: const Duration(hours: 1),
+        maxBackoff: const Duration(hours: 1),
+      );
+
+      final event = makeEvent();
+      await queue.publish(
+        event,
+        relaySet: const UrlSet.explicit(['wss://a', 'wss://b']),
+      );
+      await waitFor(queue, event.id, (r) => r.attempts >= 1);
+
+      fake.ack('wss://a');
+      await queue.republish(event.id, relay: 'wss://b');
+      await waitFor(
+        queue,
+        event.id,
+        (r) => r.status == QueuedPublishStatus.delivered,
+      );
+      expect(fake.calls.last.relays, ['wss://b', 'wss://a']);
+
+      await queue.dispose();
+    },
+  );
+
+  test(
     'republish(id, relay:) on an already-acked relay re-pushes without losing the ack',
     () async {
       final fake = FakePublisher();
@@ -722,6 +755,11 @@ void main() {
         makeEvent(),
         relaySet: const UrlSet.explicit(['wss://a']),
       ),
+      throwsStateError,
+    );
+    expect(() => queue.clearAllLocalData(), throwsStateError);
+    expect(
+      () => queue.clearLocalAccountData(account: 'a' * 64),
       throwsStateError,
     );
   });

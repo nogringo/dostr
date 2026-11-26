@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:dostr_core/dostr_core.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
 
+import 'attempt.dart';
 import 'backoff.dart';
 import 'publish_queue_store.dart';
 import 'publish_slots.dart';
@@ -124,13 +125,15 @@ class PublishQueue {
   /// always runs regardless of this signal.
   ///
   /// [maxInaccessibleAttemptsPerRelay] caps consecutive online attempts where
-  /// a relay is unreachable for one event. Once reached, that relay is treated
-  /// as terminally failed for the event. An attempt counts as online when one
-  /// of the queue's relays answered while it ran, or when [onlineSignal] said
-  /// so both when it started and when it ended: without [onlineSignal], a
-  /// relay is only cut off while other relays answer. Exceptions thrown by
-  /// [publishFn] never count. An attempt [onlineSignal] shows offline is
-  /// retried after [initialBackoff] without growing the backoff.
+  /// a relay is unreachable for one event. Once reached, that relay is cut
+  /// off: treated as terminally failed for the event, until it answers an
+  /// attempt of any event again, which reopens it. An attempt counts as
+  /// online when one of the queue's relays answered while it ran, or when
+  /// [onlineSignal] said so both when it started and when it ended: without
+  /// [onlineSignal], a relay is only cut off while other relays answer.
+  /// Exceptions thrown by [publishFn] never count. An attempt [onlineSignal]
+  /// shows offline is retried after [initialBackoff] without growing the
+  /// backoff.
   ///
   /// A relay found unreachable while online is not tried again before its
   /// backoff runs out, whatever the event: the other events owed to it skip
@@ -188,9 +191,10 @@ class PublishQueue {
   ///
   /// Without [onlineSignal], the queue reads the network from the connections
   /// of [relayManager]: online once a public relay is connected, offline once
-  /// every connection to one failed or dropped. Loopback, private IPv4 and
-  /// IPv6, and `.local` hosts are left out, so a connected dev relay does not
-  /// mask an outage. Since dostr_core closes idle connections, having none
+  /// every connection to one failed or dropped. Loopback, private, link-local
+  /// and shared (CGNAT) addresses, and `localhost`, `.local`, `.internal` and
+  /// `.home.arpa` hosts are left out, so a connected dev relay does not mask
+  /// an outage. Since dostr_core closes idle connections, having none
   /// tells nothing, so this signal never pauses the periodic retries: it only
   /// keeps offline attempts from counting towards
   /// [maxInaccessibleAttemptsPerRelay]. Pass the platform's connectivity as
@@ -388,6 +392,9 @@ class PublishQueue {
   ///   otherwise both are preserved. Throws an [ArgumentError] when it is not
   ///   a ws or wss url.
   ///
+  /// The attempt also retries the relays a pending record still owes, as any
+  /// attempt does.
+  ///
   /// A superseded or cancelled record still gets this one push, but keeps its
   /// status.
   ///
@@ -516,12 +523,14 @@ class PublishQueue {
   /// entry. Calls take effect in the order they are made: a [publish] called
   /// before the clear is cleared with it.
   Future<void> clearLocalAccountData({required String account}) async {
+    _ensureNotDisposed();
     await _store.deleteByAccount(account);
   }
 
   /// Removes every entry, all accounts and unattributed entries
   /// included.
   Future<void> clearAllLocalData() async {
+    _ensureNotDisposed();
     await _store.deleteAll();
   }
 
@@ -646,58 +655,33 @@ class PublishQueue {
     }
   }
 
-  /// Pushes the record at [key] to the relays it is owed, then records what
-  /// each relay did.
+  /// Pushes the record at [key] to the relays it is owed and to those
+  /// `republish` forced, records what each relay did, then reopens the
+  /// records cut off on the relays that answered.
   Future<void> _push(String key) async {
     final record = await _store.get(key);
     if (record == null) return;
-    // A terminal entry only re-enters _attempt if a force-push is queued.
-    if (record.status != QueuedPublishStatus.pending &&
-        record.forcedRelays == null) {
-      return;
-    }
-
     final forced = record.forcedRelays;
-    final targets = forced ?? record.remainingRelays;
-    if (targets.isEmpty) {
-      // Nothing to push. Sync terminal timestamps if we somehow got here
-      // with stale nulls.
-      await _store.update(key, (current) {
-        final terminal = _terminalState(
-          current.relays,
-          current.ackedRelays,
-          current.terminalErrors.keys,
-        );
-        final setDelivered =
-            terminal == _AttemptTerminalState.delivered &&
-            current.deliveredAt == null;
-        final setFailed =
-            terminal == _AttemptTerminalState.failed &&
-            current.failedAt == null;
-        final consumed =
-            current.forcedRelays != null &&
-            identical(current.forcedRelays, forced);
-        if (!setDelivered && !setFailed && !consumed) return null;
-        return current.copyWith(
-          deliveredAt: setDelivered ? _now() : null,
-          failedAt: setFailed ? _now() : null,
-          clearFailed: setDelivered,
-          clearForcedRelays: consumed,
-        );
-      });
+    final pending = record.status == QueuedPublishStatus.pending;
+    if (!pending && forced == null) return;
+
+    final owed = pending ? record.remainingRelays : const <RelayUrl>[];
+    final startedAt = _now();
+    final waiting = <RelayUrl, UnreachableRelay>{
+      for (final relay in owed)
+        if (forced == null || !forced.contains(relay))
+          relay: ?_unreachable.waiting(relay, startedAt),
+    };
+    final sent = {
+      ...?forced,
+      for (final relay in owed)
+        if (!waiting.containsKey(relay)) relay,
+    }.toList(growable: false);
+    if (sent.isEmpty && waiting.isEmpty) {
+      await _store.update(key, (current) => settle(current, forced, _now()));
       return;
     }
 
-    final attemptStart = _now();
-    final waiting = <RelayUrl, UnreachableRelay>{
-      if (forced == null)
-        for (final relay in targets)
-          relay: ?_unreachable.waiting(relay, attemptStart),
-    };
-    final sent = [
-      for (final relay in targets)
-        if (!waiting.containsKey(relay)) relay,
-    ];
     final startedOnline = _isOnline;
     var outcomes = const <RelayUrl, RelayPublishOutcome>{};
     String? publishError;
@@ -717,137 +701,56 @@ class PublishQueue {
       }
     }
     final answeredAt = _now();
-    if (sent.any((relay) => _answered(outcomes[relay]))) {
-      _lastAnswerAt = answeredAt;
-    }
+    final answered = [
+      for (final relay in sent)
+        if (isAnswer(outcomes[relay])) relay,
+    ];
+    if (answered.isNotEmpty) _lastAnswerAt = answeredAt;
     final online =
-        (_lastAnswerAt ?? -1) >= attemptStart ||
+        (_lastAnswerAt ?? -1) >= startedAt ||
         (startedOnline == true && _isOnline == true);
     final offline = !online && (startedOnline == false || _isOnline == false);
-    final unreachableAttempts = <RelayUrl, int>{};
+    final unreachableRounds = <RelayUrl, int>{};
     for (final relay in sent) {
       final outcome = outcomes[relay];
-      if (_answered(outcome)) {
+      if (isAnswer(outcome)) {
         _unreachable.answered(relay);
-      } else if (online && _isInaccessible(outcome, publishError)) {
-        unreachableAttempts[relay] = _unreachable.failed(
+      } else if (online && isUnreachable(outcome, publishError)) {
+        unreachableRounds[relay] = _unreachable.failed(
           relay,
-          _retryableError(outcome, publishError),
+          retryableError(outcome, publishError),
           answeredAt,
           _backoff,
         );
       }
     }
 
-    await _store.update(key, (current) {
-      final newAcked = Set<RelayUrl>.from(current.ackedRelays);
-      final newErrors = Map<RelayUrl, String>.from(current.lastErrors);
-      final newTerminalErrors = Map<RelayUrl, String>.from(
-        current.terminalErrors,
-      );
-      final newInaccessibleAttempts = Map<RelayUrl, int>.from(
-        current.inaccessibleAttempts,
-      );
-
-      void unreachable(RelayUrl relay, int count, String error) {
-        newInaccessibleAttempts[relay] = count;
-        if (count >= _maxInaccessibleAttemptsPerRelay) {
-          newTerminalErrors[relay] = 'max-inaccessible-attempts: $error';
-          newErrors.remove(relay);
-        } else {
-          newErrors[relay] = error;
-        }
-      }
-
-      for (final relay in sent) {
-        final outcome = outcomes[relay];
-        final alreadyAcked = current.ackedRelays.contains(relay);
-        final alreadyTerminal = current.terminalErrors.containsKey(relay);
-        if (outcome != null && outcome.accepted) {
-          newAcked.add(relay);
-          newErrors.remove(relay);
-          newTerminalErrors.remove(relay);
-          newInaccessibleAttempts.remove(relay);
-        } else if (_terminalError(outcome) case final error?) {
-          if (!alreadyAcked) {
-            newTerminalErrors[relay] = error;
-            newErrors.remove(relay);
-            newInaccessibleAttempts.remove(relay);
-          }
-        } else if (!alreadyAcked && !alreadyTerminal) {
-          // Acks are monotonic: a transient failure does not invalidate
-          // historical confirmation. We only surface errors for relays
-          // that have never confirmed or terminally failed.
-          final error = _retryableError(outcome, publishError);
-          if (_answered(outcome)) {
-            newInaccessibleAttempts.remove(relay);
-            newErrors[relay] = error;
-          } else if (unreachableAttempts[relay] case final attempts?) {
-            final count = (newInaccessibleAttempts[relay] ?? 0) + 1;
-            unreachable(relay, max(count, attempts), error);
-          } else {
-            newErrors[relay] = error;
-          }
-        }
-      }
-      for (final MapEntry(key: relay, value: skipped) in waiting.entries) {
-        if (current.ackedRelays.contains(relay) ||
-            current.terminalErrors.containsKey(relay)) {
-          continue;
-        }
-        final count = newInaccessibleAttempts[relay] ?? 0;
-        unreachable(relay, max(count, skipped.failures), skipped.error);
-      }
-      for (final ok in newAcked) {
-        newErrors.remove(ok);
-        newTerminalErrors.remove(ok);
-        newInaccessibleAttempts.remove(ok);
-      }
-      for (final terminal in newTerminalErrors.keys) {
-        newErrors.remove(terminal);
-      }
-
-      final terminalState = _terminalState(
-        current.relays,
-        newAcked,
-        newTerminalErrors.keys,
-      );
-      final delivered = terminalState == _AttemptTerminalState.delivered;
-      final failed = terminalState == _AttemptTerminalState.failed;
-      final tried = sent.isNotEmpty;
-      final onlineFailures = tried && !offline && !delivered && !failed
-          ? current.onlineFailures + 1
-          : current.onlineFailures;
-      final int nextAttemptAt;
-      if (delivered || failed) {
-        nextAttemptAt = attemptStart;
-      } else if (!tried) {
-        nextAttemptAt = waiting.values.map((w) => w.retryAt).reduce(min);
-      } else {
-        final delay = offline ? _initialBackoff : _backoff(onlineFailures);
-        nextAttemptAt = _now() + delay.inMilliseconds;
-      }
-
-      return current.copyWith(
-        ackedRelays: newAcked.toList(growable: false),
-        lastErrors: newErrors,
-        terminalErrors: newTerminalErrors,
-        inaccessibleAttempts: newInaccessibleAttempts,
-        attempts: tried ? current.attempts + 1 : null,
-        onlineFailures: onlineFailures,
-        firstAttemptAt: tried ? (current.firstAttemptAt ?? attemptStart) : null,
-        lastAttemptAt: tried ? attemptStart : null,
-        nextAttemptAt: nextAttemptAt,
-        // deliveredAt is monotonic: once set it stays set (the historical
-        // 100% confirmation is preserved). Only set it the first time.
-        deliveredAt: delivered
-            ? (current.deliveredAt ?? _now())
-            : current.deliveredAt,
-        failedAt: failed ? (current.failedAt ?? _now()) : current.failedAt,
-        clearFailed: delivered || !failed,
-        clearForcedRelays: identical(current.forcedRelays, forced),
-      );
-    });
+    final attempt = Attempt(
+      forced: forced,
+      owed: owed,
+      waiting: waiting,
+      sent: sent,
+      outcomes: outcomes,
+      unreachableRounds: unreachableRounds,
+      publishError: publishError,
+      offline: offline,
+      startedAt: startedAt,
+    );
+    await _store.update(
+      key,
+      (current) => recordAttempt(
+        current,
+        attempt,
+        now: _now(),
+        maxUnreachableRounds: _maxInaccessibleAttemptsPerRelay,
+        initialBackoff: _initialBackoff,
+        backoff: _backoff,
+      ),
+    );
+    if (answered.isEmpty) return;
+    for (final reopened in await _store.reopenCutOff(answered, now: _now())) {
+      _request(reopened);
+    }
   }
 
   Duration _backoff(int attempts) => computeBackoff(
@@ -878,13 +781,13 @@ class PublishQueue {
         );
       }
       final merged = _relayUrls([...current.relays, ...resolution.urls]);
-      final terminal = _terminalState(
+      final status = settledStatus(
         merged,
         current.ackedRelays,
         current.terminalErrors.keys,
       );
-      final delivered = terminal == _AttemptTerminalState.delivered;
-      final failed = terminal == _AttemptTerminalState.failed;
+      final delivered = status == QueuedPublishStatus.delivered;
+      final failed = status == QueuedPublishStatus.failed;
       return current.copyWith(
         relays: merged,
         clearPendingRelaySet: true,
@@ -935,100 +838,4 @@ class PublishQueue {
   /// urls.
   static List<RelayUrl> _relayUrls(Iterable<String> urls) =>
       {for (final url in urls) ?RelayUrl.tryParse(url)}.toList(growable: false);
-
-  static bool _answered(RelayPublishOutcome? outcome) =>
-      switch (outcome?.status) {
-        RelayPublishStatus.accepted || RelayPublishStatus.refused => true,
-        _ => false,
-      };
-
-  /// Why [outcome] refuses the event for good, or null when retrying may help.
-  static String? _terminalError(RelayPublishOutcome? outcome) =>
-      switch (outcome) {
-        RelayPublishOutcome(
-          status: RelayPublishStatus.refused,
-          :final message,
-        ) =>
-          _hasTerminalPrefix(message) ? message : null,
-        RelayPublishOutcome(:final failure?)
-            when _terminalFailures.contains(failure.kind) =>
-          '$failure',
-        _ => null,
-      };
-
-  static bool _hasTerminalPrefix(String message) {
-    final prefixEnd = message.indexOf(':');
-    if (prefixEnd <= 0) return false;
-    final prefix = message.substring(0, prefixEnd).trim().toLowerCase();
-    return _terminalOkFalsePrefixes.contains(prefix);
-  }
-
-  static String _retryableError(
-    RelayPublishOutcome? outcome,
-    String? publishError,
-  ) => switch (outcome) {
-    null || RelayPublishOutcome(status: RelayPublishStatus.pending) =>
-      publishError ?? 'no response',
-    RelayPublishOutcome(status: RelayPublishStatus.timedOut) => 'timed out',
-    RelayPublishOutcome(status: RelayPublishStatus.failed, :final failure) =>
-      '${failure ?? 'failed'}',
-    RelayPublishOutcome(:final message) =>
-      message.isEmpty ? 'refused' : message,
-  };
-
-  /// Whether [outcome] says the relay could not be reached, as opposed to a
-  /// relay that answered or an identity it could not use.
-  static bool _isInaccessible(
-    RelayPublishOutcome? outcome,
-    String? publishError,
-  ) => switch (outcome) {
-    null => publishError == null,
-    RelayPublishOutcome(
-      status: RelayPublishStatus.pending || RelayPublishStatus.timedOut,
-    ) =>
-      true,
-    RelayPublishOutcome(status: RelayPublishStatus.failed, :final failure) =>
-      _unreachableFailures.contains(failure?.kind),
-    _ => false,
-  };
-
-  _AttemptTerminalState _terminalState(
-    List<RelayUrl> relays,
-    Iterable<RelayUrl> ackedRelays,
-    Iterable<RelayUrl> terminalRelays,
-  ) {
-    if (relays.isEmpty) return _AttemptTerminalState.failed;
-    final acked = ackedRelays.toSet();
-    final terminal = terminalRelays.toSet();
-    final hasTerminal = relays.any(terminal.contains);
-    final allAcked = relays.every(acked.contains);
-    if (allAcked) return _AttemptTerminalState.delivered;
-    final allSettled = relays.every(
-      (relay) => acked.contains(relay) || terminal.contains(relay),
-    );
-    if (allSettled && hasTerminal) return _AttemptTerminalState.failed;
-    return _AttemptTerminalState.pending;
-  }
 }
-
-const _terminalOkFalsePrefixes = <String>{
-  'blocked',
-  'invalid',
-  'mute',
-  'pow',
-  'restricted',
-};
-
-const _terminalFailures = <RelayFailureKind>{
-  RelayFailureKind.blocked,
-  RelayFailureKind.messageTooLong,
-};
-
-const _unreachableFailures = <RelayFailureKind>{
-  RelayFailureKind.unreachable,
-  RelayFailureKind.connectionLost,
-  RelayFailureKind.connectionFull,
-  RelayFailureKind.requestEnded,
-};
-
-enum _AttemptTerminalState { pending, failed, delivered }
