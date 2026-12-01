@@ -72,6 +72,10 @@ void main() {
       final arguments = argumentsOf(calls.single);
       expect(arguments['type'], 'get_public_key');
       expect(arguments['uri_data'], 'login');
+      expect(
+        arguments['id'],
+        isA<String>().having((id) => id, 'id', isNotEmpty),
+      );
       expect(arguments.containsKey('package'), isFalse);
       expect(jsonDecode(arguments['permissions'] as String), [
         {'type': 'sign_event'},
@@ -176,6 +180,19 @@ void main() {
         'id': 'req-1',
         'package': package,
       });
+    });
+
+    test('a request without an id gets one of its own', () async {
+      const signer = Nip55SignerApp();
+      await signer.signEvent(currentUser: pubkey, eventJson: '{}');
+      await signer.signEvent(currentUser: pubkey, eventJson: '{}', id: '');
+
+      final ids = calls.map((call) => argumentsOf(call)['id']).toList();
+      expect(
+        ids,
+        everyElement(isA<String>().having((id) => id, 'id', isNotEmpty)),
+      );
+      expect(ids.toSet(), hasLength(2));
     });
 
     test('leave the package out when none was captured', () async {

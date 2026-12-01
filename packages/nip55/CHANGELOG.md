@@ -1,3 +1,7 @@
+## 0.1.1
+
+ - `login`, and any request sent without an id, gets an id of its own. A signer app such as Amber answers a request without an id under an id it makes up, which the plugin took for the answer of another request, so `login` threw a `SignerRequestFailedException` ("The signer app returned no key") although the user had accepted.
+
 ## 0.1.0
 
  - Initial release, moved out of the `ndk_flutter` package. It does not depend on `dostr_flutter`. The native side is now its own Android plugin, `Nip55Plugin`, on the `dostr_nip55` method channel.

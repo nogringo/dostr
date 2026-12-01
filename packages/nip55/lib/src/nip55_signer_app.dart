@@ -49,6 +49,8 @@ class Nip55LoginResult {
 class Nip55SignerApp {
   static const MethodChannel _channel = MethodChannel('dostr_nip55');
 
+  static int _requestCounter = 0;
+
   /// Default permissions requested at login so common operations can be
   /// answered silently (via ContentResolver) without reopening the signer.
   static const List<Nip55Permission> defaultPermissions = [
@@ -226,6 +228,12 @@ class Nip55SignerApp {
     // right app and can be answered silently via its ContentResolver.
     if (package != null) {
       arguments['package'] = package;
+    }
+    // A signer app such as Amber answers a request without an id under an id
+    // of its own, which the plugin would take for another request's answer.
+    if (arguments['id'] case null || '') {
+      arguments['id'] =
+          'nip55_app_${DateTime.now().millisecondsSinceEpoch}_${_requestCounter++}';
     }
     final data = await _channel.invokeMethod<Map<dynamic, dynamic>>(
       'nostrsigner',
