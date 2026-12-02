@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dostr_nip46/dostr_nip46.dart';
 import 'package:dostr_signer/dostr_signer.dart';
 import 'package:material_ui/material_ui.dart';
@@ -38,6 +40,7 @@ class LoginController extends ChangeNotifier {
   NostrConnect? nostrConnect;
   bool isNostrConnectDialogOpen = false;
   List<OverlayEntry> challengeToasts = [];
+  final _disposed = Completer<void>();
 
   bool _isWaitingForExternalSigner = false;
   bool get isWaitingForExternalSigner => _isWaitingForExternalSigner;
@@ -83,11 +86,14 @@ class LoginController extends ChangeNotifier {
         bunkerFieldController.text.trim(),
         authCallback: (challenge) => showBunkerAuthToast(challenge, context),
         clientMetadata: clientMetadata,
+        cancel: _disposed.future,
       );
 
       isBunkerLoading = false;
 
       await loggedIn();
+    } on BunkerConnectCancelledException {
+      return;
     } catch (e) {
       isBunkerLoading = false;
     }
@@ -139,6 +145,7 @@ class LoginController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed.complete();
     _clearChallengeToasts();
     super.dispose();
   }
@@ -154,10 +161,13 @@ class LoginController extends ChangeNotifier {
   void showNostrConnectQrcode(BuildContext context) async {
     if (nostrConnect == null) return;
 
-    openNostrConnectDialog(context);
+    final dialogClosed = openNostrConnectDialog(context);
 
     try {
-      await dostrFlutter.loginWithNostrConnect(nostrConnect!);
+      await dostrFlutter.loginWithNostrConnect(
+        nostrConnect!,
+        cancel: Future.any([dialogClosed, _disposed.future]),
+      );
 
       if (!context.mounted) {
         isNostrConnectDialogOpen = false;
@@ -183,7 +193,7 @@ class LoginController extends ChangeNotifier {
     }
   }
 
-  void openNostrConnectDialog(BuildContext context) async {
+  Future<void> openNostrConnectDialog(BuildContext context) async {
     if (nostrConnect == null) return;
 
     isNostrConnectDialogOpen = true;

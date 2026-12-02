@@ -65,8 +65,8 @@ class Nip46Signer with ConcurrencyLimiterMixin implements NostrSigner {
   /// Lower this if you hit relay rate limits.
   static const int defaultMaxConcurrentRequests = 100;
 
-  /// How long connecting waits for the remote signer, which may ask the user
-  /// to approve first.
+  /// How long [connect] waits for the user's pubkey, which the remote signer
+  /// may ask the user to approve first.
   static const Duration defaultConnectTimeout = Duration(minutes: 10);
 
   /// A signer for the user [publicKey] of the bunker behind [connection], such

@@ -11,6 +11,7 @@
 /// ```
 library;
 
+export 'src/bunker_connect_cancelled_exception.dart';
 export 'src/bunker_connection.dart';
 export 'src/bunker_request.dart';
 export 'src/bunkers.dart';

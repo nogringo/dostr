@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dostr_bip340/dostr_bip340.dart';
@@ -19,8 +20,17 @@ void main() {
         'bunker://${MockRemoteSigner.publicKey}'
         '?relay=${relay.url}${secret == null ? '' : '&secret=$secret'}';
 
+    bool hasSubscription(MockRelay relay) =>
+        relay.openClients.any((c) => c.subscriptions.isNotEmpty);
+
     Future<void> subscribed(MockRelay relay) async {
-      while (!relay.openClients.any((c) => c.subscriptions.isNotEmpty)) {
+      while (!hasSubscription(relay)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+
+    Future<void> unsubscribed(MockRelay relay) async {
+      while (hasSubscription(relay)) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
     }
@@ -186,10 +196,7 @@ void main() {
     test('connect waits for a relay to serve its subscription', () async {
       serveRequestsLate(relay, const Duration(milliseconds: 300));
 
-      final connection = await bunkers.connectWithBunkerUrl(
-        bunkerUrl(),
-        timeout: const Duration(seconds: 2),
-      );
+      final connection = await bunkers.connectWithBunkerUrl(bunkerUrl());
 
       expect(connection.remotePubkey, equals(MockRemoteSigner.publicKey));
     });
@@ -202,18 +209,53 @@ void main() {
       expect(connection.remotePubkey, equals(MockRemoteSigner.publicKey));
     });
 
-    test('connect fails when the remote signer does not answer', () async {
+    test('connect stops waiting for a silent bunker once cancelled', () async {
       final silentRelay = MockRelay();
       await silentRelay.start();
       addTearDown(silentRelay.stop);
+      final cancel = Completer<void>();
+
+      final connecting = bunkers.connectWithBunkerUrl(
+        'bunker://${MockRemoteSigner.publicKey}?relay=${silentRelay.url}',
+        cancel: cancel.future,
+      );
+      await subscribed(silentRelay);
+      cancel.complete();
 
       await expectLater(
-        bunkers.connectWithBunkerUrl(
-          'bunker://${MockRemoteSigner.publicKey}?relay=${silentRelay.url}',
-          timeout: const Duration(milliseconds: 200),
-        ),
-        throwsA(isA<SignerRequestFailedException>()),
+        connecting,
+        throwsA(isA<BunkerConnectCancelledException>()),
       );
+      await unsubscribed(silentRelay);
+    });
+
+    test('connect sends no request cancelled while it is signed', () async {
+      final signerFactory = _HeldSignerFactory();
+      final heldBunkers = Bunkers(
+        relayReqs: RelayReqs(
+          relayManager: relayManager,
+          eventVerifier: Bip340EventVerifier(),
+        ),
+        relayPublishes: RelayPublishes(relayManager: relayManager),
+        signerFactory: signerFactory,
+      );
+      final cancel = Completer<void>();
+
+      final connecting = heldBunkers.connectWithBunkerUrl(
+        bunkerUrl(),
+        cancel: cancel.future,
+      );
+      await signerFactory.encrypting.future;
+      cancel.complete();
+      signerFactory.release.complete();
+
+      await expectLater(
+        connecting,
+        throwsA(isA<BunkerConnectCancelledException>()),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(relay.received('EVENT'), isEmpty);
     });
 
     test(
@@ -274,17 +316,46 @@ void main() {
       expect(connection.remotePubkey, equals(MockRemoteSigner.publicKey));
     });
 
-    test('nostrconnect fails when no remote signer accepts in time', () async {
+    test('nostrconnect stops waiting once cancelled', () async {
       final nostrConnect = bunkers.createNostrConnect(relays: [relay.url]);
+      final cancel = Completer<void>();
+
+      final connecting = bunkers.connectWithNostrConnect(
+        nostrConnect,
+        cancel: cancel.future,
+      );
+      await subscribed(relay);
+      cancel.complete();
 
       await expectLater(
-        bunkers.connectWithNostrConnect(
-          nostrConnect,
-          timeout: const Duration(milliseconds: 200),
-        ),
-        throwsA(isA<SignerRequestFailedException>()),
+        connecting,
+        throwsA(isA<BunkerConnectCancelledException>()),
       );
+      await unsubscribed(relay);
     });
+
+    test(
+      'nostrconnect ignores a cancel that comes after it connected',
+      () async {
+        final nostrConnect = bunkers.createNostrConnect(relays: [relay.url]);
+        final cancel = Completer<void>();
+
+        final connecting = bunkers.connectWithNostrConnect(
+          nostrConnect,
+          cancel: cancel.future,
+        );
+        await subscribed(relay);
+        await remoteSigner.acceptNostrConnect(
+          relay,
+          nostrConnect.nostrConnectURL,
+        );
+        final connection = await connecting;
+        cancel.complete();
+        await Future<void>.delayed(Duration.zero);
+
+        expect(connection.remotePubkey, equals(MockRemoteSigner.publicKey));
+      },
+    );
   });
 
   test('nostrconnect URL carries perms and metadata', () {
@@ -307,4 +378,33 @@ void main() {
     expect(query['url'], equals('https://myapp.example'));
     expect(query['image'], equals('https://myapp.example/icon.png'));
   });
+}
+
+/// Makes signers whose NIP-44 encryption completes [encrypting], then waits
+/// for [release].
+class _HeldSignerFactory extends Bip340SignerFactory {
+  final encrypting = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  NostrSigner create(String privateKey) => _HeldSigner(privateKey, this);
+}
+
+class _HeldSigner extends Bip340Signer {
+  final _HeldSignerFactory _factory;
+
+  _HeldSigner(super.privateKey, this._factory);
+
+  @override
+  Future<String> encryptNip44({
+    required String plaintext,
+    required String recipientPubkey,
+  }) async {
+    _factory.encrypting.complete();
+    await _factory.release.future;
+    return super.encryptNip44(
+      plaintext: plaintext,
+      recipientPubkey: recipientPubkey,
+    );
+  }
 }

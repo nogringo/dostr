@@ -77,6 +77,7 @@ Its build hook compiles Rust, so it needs the [Rust toolchain](https://rustup.rs
 `dostrFlutter.bunkerAuthUrls` streams the auth challenges of the bunker accounts it logged in or restored: the https urls where the user approves a request.
 The `authCallback` of `loginWithBunkerUrl` and `loginWithNostrConnect` only gets those of the login.
 To send the challenges of a `Nip46Signer` you log in yourself to the same stream, set its `authCallback` to `dostrFlutter.addBunkerAuthUrl`.
+Both logins wait for the remote signer until their `cancel` future completes, without a time limit: `NLogin` stops waiting when its Nostr Connect QR code closes or when it is disposed.
 The widgets read profiles through `dostrFlutter.loadMetadata`, which asks the write relays of each pubkey with a `MetadataFetcher` of [`dostr_fetchers`](https://pub.dev/packages/dostr_fetchers).
 Pass the `Nip65Fetcher` of the rest of the app as `nip65Fetcher`, or your own `metadataFetcher`, so they share their lookups and cache.
 Otherwise `dostrFlutter.nip65Fetcher` gives the one it made, to build the other fetchers on.

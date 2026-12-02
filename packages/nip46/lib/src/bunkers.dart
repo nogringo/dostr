@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dostr_core/dostr_core.dart';
 import 'package:rxdart/rxdart.dart';
 
+import 'bunker_connect_cancelled_exception.dart';
 import 'bunker_connection.dart';
 import 'bunker_request.dart';
 import 'nip46_client_metadata.dart';
@@ -25,19 +26,21 @@ class Bunkers {
        _relayPublishes = relayPublishes,
        _signerFactory = signerFactory;
 
-  /// Connects to the remote signer of a `bunker://` url.
+  /// Connects to the remote signer of a `bunker://` url, and waits for its
+  /// answer until [cancel] completes.
   ///
   /// [authCallback] gets the url of an auth challenge, where the user
   /// approves the connection, and only an https one. Throws an
   /// [ArgumentError] for a url without a hex pubkey or a relay, a
-  /// [SignerRequestRejectedException] when the remote signer refuses, and a
-  /// [SignerRequestFailedException] when no relay takes the request or the
-  /// remote signer accepts nothing within [timeout].
+  /// [SignerRequestRejectedException] when the remote signer refuses, a
+  /// [SignerRequestFailedException] when no relay takes the request or every
+  /// relay drops the subscription for the answer, and a
+  /// [BunkerConnectCancelledException] once [cancel] completes.
   Future<BunkerConnection> connectWithBunkerUrl(
     String bunkerUrl, {
     void Function(String url)? authCallback,
     Nip46ClientMetadata? clientMetadata,
-    Duration timeout = Nip46Signer.defaultConnectTimeout,
+    Future<void>? cancel,
   }) async {
     final uri = Uri.parse(bunkerUrl);
     if (uri.scheme != 'bunker') {
@@ -84,6 +87,9 @@ class Bunkers {
       ),
     );
 
+    var cancelled = false;
+    cancel?.whenComplete(() => cancelled = true).ignore();
+
     Future<BunkerConnection> accepted() async {
       if (!await isServed(subscription)) {
         throw SignerRequestFailedException(
@@ -92,15 +98,14 @@ class Bunkers {
           cause: subscription.outcomes,
         );
       }
+      final event = await signedRequestEvent(
+        localSigner,
+        request,
+        remotePubkey: remotePubkey,
+      );
+      if (cancelled) throw const BunkerConnectCancelledException();
       final outcomes = await _relayPublishes
-          .publish(
-            await signedRequestEvent(
-              localSigner,
-              request,
-              remotePubkey: remotePubkey,
-            ),
-            relays: relays,
-          )
+          .publish(event, relays: relays)
           .done;
       if (noRelayTook(outcomes)) {
         throw SignerRequestFailedException(
@@ -142,12 +147,7 @@ class Bunkers {
       throw _closedBeforeAnswer(request.id);
     }
 
-    return _withTimeout(
-      accepted(),
-      subscription,
-      timeout,
-      requestId: request.id,
-    );
+    return _unlessCancelled(accepted(), subscription, cancel);
   }
 
   /// Creates a nostr connect invitation (nostrconnect://) with a fresh key pair
@@ -165,13 +165,14 @@ class Bunkers {
   }
 
   /// Waits for a remote signer to accept [nostrConnect], once the user gave
-  /// it the [NostrConnect.nostrConnectURL].
+  /// it the [NostrConnect.nostrConnectURL], until [cancel] completes.
   ///
-  /// Throws a [SignerRequestFailedException] when none accepts within
-  /// [timeout].
+  /// Throws a [BunkerConnectCancelledException] once [cancel] completes, and
+  /// a [SignerRequestFailedException] when every relay drops the
+  /// subscription.
   Future<BunkerConnection> connectWithNostrConnect(
     NostrConnect nostrConnect, {
-    Duration timeout = Nip46Signer.defaultConnectTimeout,
+    Future<void>? cancel,
   }) async {
     final localSigner = _signerFactory.create(nostrConnect.privateKey);
     final subscription = _subscribe(
@@ -199,7 +200,7 @@ class Bunkers {
       throw _closedBeforeAnswer();
     }
 
-    return _withTimeout(accepted(), subscription, timeout);
+    return _unlessCancelled(accepted(), subscription, cancel);
   }
 
   RelayReq _subscribe(List<RelayUrl> relays, Filter filter) => _relayReqs.req(
@@ -231,22 +232,19 @@ class Bunkers {
     requestId: requestId,
   );
 
-  /// [answer], unless [timeout] passes first. Closes [subscription] either
+  /// [answer], unless [cancel] completes first. Closes [subscription] either
   /// way.
-  Future<T> _withTimeout<T>(
+  Future<T> _unlessCancelled<T>(
     Future<T> answer,
     RelayReq subscription,
-    Duration timeout, {
-    String? requestId,
-  }) async {
+    Future<void>? cancel,
+  ) async {
+    Never cancelled([_]) => throw const BunkerConnectCancelledException();
     try {
-      return await answer.timeout(
-        timeout,
-        onTimeout: () => throw SignerRequestFailedException(
-          'No remote signer answered within $timeout',
-          requestId: requestId,
-        ),
-      );
+      return await Future.any([
+        answer,
+        if (cancel != null) cancel.then<T>(cancelled, onError: cancelled),
+      ]);
     } finally {
       await subscription.close();
     }

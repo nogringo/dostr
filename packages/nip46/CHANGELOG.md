@@ -1,3 +1,7 @@
+## 0.2.0
+
+ - **BREAKING** `connectWithBunkerUrl` and `connectWithNostrConnect` no longer give up after `timeout`: nobody knows when the user will scan the QR code or approve the bunker, nor whether they will. They take a `cancel` future instead, and once it completes they close their subscription and throw a `BunkerConnectCancelledException`. A `connectWithBunkerUrl` cancelled before it sent its `connect` request no longer sends it. `Nip46Signer.defaultConnectTimeout` remains the timeout of `createSigner` and `Nip46Signer.connect`.
+
 ## 0.1.0
 
  - Initial release, moved out of the `ndk` package. Keys come from the `LocalSignerFactory` only, so it does not depend on `dostr_bip340`: `Bunkers.createNostrConnect` replaces `NostrConnect(relays:, clientMetadata:)`, and `NostrConnect` has `privateKey` and `publicKey` instead of a `KeyPair`.

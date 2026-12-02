@@ -37,7 +37,7 @@ dependencies:
   dostr_nip05: ^0.1.0
   dostr_nip07: ^0.1.0
   dostr_nip19: ^0.1.0
-  dostr_nip46: ^0.1.0
+  dostr_nip46: ^0.2.0
   dostr_nip55: ^0.1.0
   dostr_signer: ^0.2.0
   dostr_string_color: ^0.1.0

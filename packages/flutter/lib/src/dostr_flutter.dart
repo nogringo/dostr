@@ -110,16 +110,19 @@ class DostrFlutter {
   }
 
   /// Logs in through a `bunker://` url. [authCallback] gets the auth
-  /// challenges of the login, and [bunkerAuthUrls] the later ones.
+  /// challenges of the login, and [bunkerAuthUrls] the later ones. [cancel]
+  /// stops waiting for the bunker, see [Bunkers.connectWithBunkerUrl].
   Future<BunkerConnection> loginWithBunkerUrl(
     String bunkerUrl, {
     void Function(String url)? authCallback,
     Nip46ClientMetadata? clientMetadata,
+    Future<void>? cancel,
   }) async {
     final connection = await bunkers.connectWithBunkerUrl(
       bunkerUrl,
       authCallback: authCallback,
       clientMetadata: clientMetadata,
+      cancel: cancel,
     );
     await _loginWithBunker(connection, authCallback: authCallback);
     return connection;
@@ -127,11 +130,17 @@ class DostrFlutter {
 
   /// Logs in once a signer answers [nostrConnect]. [authCallback] gets the
   /// auth challenges of the login, and [bunkerAuthUrls] the later ones.
+  /// [cancel] stops waiting for the signer, see
+  /// [Bunkers.connectWithNostrConnect].
   Future<BunkerConnection> loginWithNostrConnect(
     NostrConnect nostrConnect, {
     void Function(String url)? authCallback,
+    Future<void>? cancel,
   }) async {
-    final connection = await bunkers.connectWithNostrConnect(nostrConnect);
+    final connection = await bunkers.connectWithNostrConnect(
+      nostrConnect,
+      cancel: cancel,
+    );
     await _loginWithBunker(connection, authCallback: authCallback);
     return connection;
   }

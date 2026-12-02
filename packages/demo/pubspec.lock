@@ -162,7 +162,7 @@ packages:
       path: "../fetchers"
       relative: true
     source: path
-    version: "0.1.0"
+    version: "0.1.1"
   dostr_flutter:
     dependency: "direct main"
     description:
@@ -218,7 +218,7 @@ packages:
       path: "../nip46"
       relative: true
     source: path
-    version: "0.1.0"
+    version: "0.2.0"
   dostr_nip49:
     dependency: "direct main"
     description:
@@ -232,7 +232,7 @@ packages:
       path: "../nip55"
       relative: true
     source: path
-    version: "0.1.0"
+    version: "0.1.1"
   dostr_nip77:
     dependency: "direct main"
     description:
@@ -274,7 +274,7 @@ packages:
       path: "../signer"
       relative: true
     source: path
-    version: "0.2.0"
+    version: "0.2.1"
   dostr_string_color:
     dependency: "direct overridden"
     description:

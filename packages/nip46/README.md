@@ -39,7 +39,8 @@ final signer = await bunkers.createSigner(connection);
 ```
 
 Log the signer in with `accounts.loginExternalSigner(signer: signer)`, where `accounts` is an `Accounts` from [`dostr_accounts`](https://pub.dev/packages/dostr_accounts).
-`connectWithBunkerUrl` throws a `SignerRequestRejectedException` when the bunker refuses, and a `SignerRequestFailedException` when no relay takes the request or the bunker accepts nothing within `timeout` (10 minutes by default).
+`connectWithBunkerUrl` throws a `SignerRequestRejectedException` when the bunker refuses, and a `SignerRequestFailedException` when no relay takes the request.
+It waits for the bunker's answer until a `cancel` future completes, see [Cancelling](#cancelling).
 `authCallback` only gets https urls: a `bunker://` url can come from anyone, and the challenge often goes straight to a launcher.
 `createSigner` asks the bunker for the user's pubkey, which the bunker may ask the user to approve first, and completes once it has it: `publicKey` never throws.
 
@@ -58,7 +59,27 @@ final connection = await bunkers.connectWithNostrConnect(nostrConnect);
 ```
 
 Its key pair comes from the `signerFactory` of `Bunkers`.
-`connectWithNostrConnect` throws a `SignerRequestFailedException` when no remote signer accepts within `timeout`.
+`connectWithNostrConnect` waits until a remote signer accepts or a `cancel` future completes, see [Cancelling](#cancelling).
+
+## Cancelling
+
+Neither connection has a time limit: nobody knows when the user will scan the QR code or approve the bunker, nor whether they will.
+Both take a `cancel` future instead, and stop waiting once it completes, such as when the user closes the QR code:
+
+```dart
+final cancel = Completer<void>();
+final connecting = bunkers.connectWithNostrConnect(
+  nostrConnect,
+  cancel: cancel.future,
+);
+
+// the user closed the QR code
+cancel.complete();
+```
+
+They then close their subscription and throw a `BunkerConnectCancelledException`.
+A `connectWithBunkerUrl` cancelled before it sent its `connect` request no longer sends it.
+For a time limit, pass `Future.delayed(...)` as `cancel`.
 
 ## Client metadata
 
@@ -127,4 +148,5 @@ Import them from `package:dostr_nip46/dostr_nip46.dart` instead of `package:ndk/
 `NostrConnect` no longer generates its own keys: build it with `bunkers.createNostrConnect(relays: ..., clientMetadata: ...)` instead of `NostrConnect(relays: ..., clientMetadata: ...)`.
 It has `privateKey` and `publicKey` instead of `keyPair`.
 `connectWithBunkerUrl` and `connectWithNostrConnect` return a `BunkerConnection` and throw when they get none, instead of returning null, and `connectWithNostrConnect` takes no `authCallback`.
+They wait until their `cancel` future completes, where `ndk` gave up after `kMaxWaitingTimeForConnectionSeconds`.
 The deep imports changed package: `package:ndk/data_layer/repositories/signers/nip46_event_signer.dart`, `package:ndk/domain_layer/usecases/bunkers/...` and `package:ndk/domain_layer/entities/nip46_client_metadata.dart` are now `package:dostr_nip46/dostr_nip46.dart`.
