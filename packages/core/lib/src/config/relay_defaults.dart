@@ -1,5 +1,19 @@
-/// How long a socket may take to open.
-const Duration defaultWebSocketConnectTimeout = Duration(seconds: 4);
+/// Whether the sockets are opened by a browser.
+///
+/// Chrome holds back each socket a page opens, up to 5 seconds before its
+/// handshake, once about 16 are opening at once or failures outnumber recent
+/// successes 16 to 1. See `WebSocketPerProcessThrottler` in Chromium.
+const bool inBrowser = bool.fromEnvironment('dart.library.js_interop');
+
+/// How long a socket may take to open: 4 seconds, and 8 in a browser, where it
+/// may be held back up to 5 seconds before its handshake.
+const Duration defaultWebSocketConnectTimeout = inBrowser
+    ? Duration(seconds: 8)
+    : Duration(seconds: 4);
+
+/// How many sockets may be opening at once: 8 in a browser, which then holds
+/// none back for long, and no limit elsewhere.
+const int? defaultMaxOpeningSockets = inBrowser ? 8 : null;
 
 /// How long a REQ leaves alone a relay it could not reach. A publish always
 /// tries again.
@@ -9,8 +23,12 @@ const Duration defaultUnreachableRelayRetryAfter = Duration(minutes: 1);
 /// first attempt is immediate.
 const Duration reconnectInitialDelay = Duration(milliseconds: 500);
 
-/// The longest wait between two attempts to bring back a dropped connection.
-const Duration defaultReconnectMaximumDelay = Duration(seconds: 4);
+/// The longest wait between two attempts to bring back a dropped connection:
+/// 4 seconds, and 30 in a browser, where each failed attempt holds back the
+/// next sockets of the page.
+const Duration defaultReconnectMaximumDelay = inBrowser
+    ? Duration(seconds: 30)
+    : Duration(seconds: 4);
 
 /// How long a dropped connection is retried before its requests are given up.
 const Duration defaultReconnectGiveUpAfter = Duration(hours: 1);

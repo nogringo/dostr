@@ -24,6 +24,7 @@ import 'relay_connection_key.dart';
 import 'relay_connectivity.dart';
 import 'relay_limits.dart';
 import 'relay_revivals.dart';
+import 'socket_openings.dart';
 import 'subscription_limit.dart';
 
 /// The work that runs on the connections of [RelayConnections]. It is told
@@ -86,6 +87,7 @@ class RelayConnections {
   final RelayAuth _auth;
   final Duration _reconnectMaximumDelay;
   final Duration _unreachableRelayRetryAfter;
+  final SocketOpenings _openings;
   late final RelayLimits _limits;
   late final IdleConnections _idle;
   late final RelayRevivals _revivals;
@@ -135,12 +137,14 @@ class RelayConnections {
     Duration reconnectMaximumDelay = defaultReconnectMaximumDelay,
     Duration? reconnectGiveUpAfter = defaultReconnectGiveUpAfter,
     Duration unreachableRelayRetryAfter = defaultUnreachableRelayRetryAfter,
+    int? maxOpeningSockets = defaultMaxOpeningSockets,
     SubscriptionLimit? subscriptionLimit,
     MessageLengthLimit? messageLengthLimit,
     FutureOr<void> Function(RelayUrl url, int length)? onMessageLengthLearned,
   }) : _auth = auth,
        _reconnectMaximumDelay = reconnectMaximumDelay,
-       _unreachableRelayRetryAfter = unreachableRelayRetryAfter {
+       _unreachableRelayRetryAfter = unreachableRelayRetryAfter,
+       _openings = SocketOpenings(maxOpeningSockets) {
     _revivals = RelayRevivals(
       this,
       maximumDelay: reconnectMaximumDelay,
@@ -355,8 +359,11 @@ class RelayConnections {
     ).whenComplete(() => connection.opening = null);
   }
 
-  /// Opens a new socket for [connection], and says why it could not. A refused
-  /// socket is tried again until [connectTimeout] runs out.
+  /// Opens a new socket for [connection], and says why it could not.
+  ///
+  /// The socket waits for its turn among those opening, which does not count
+  /// toward [connectTimeout]. Outside a browser, a refused socket is tried
+  /// again until [connectTimeout] runs out.
   Future<RelayFailure?> _openSocket(
     RelayConnection connection,
     Duration connectTimeout,
@@ -381,35 +388,45 @@ class RelayConnections {
         );
       }
       _limits.ask(connection);
-      final elapsed = Stopwatch()..start();
+      final elapsed = Stopwatch();
       final backoff = BinaryExponentialBackoff(
         initial: reconnectInitialDelay,
         maximum: _reconnectMaximumDelay,
       );
       while (true) {
-        if (_suspended) throw StateError("suspended while connecting");
-        transport = nostrTransportFactory(url);
-        connection.relayTransport = transport;
-        // Start listening immediately so we don't miss early frames such as
-        // relay AUTH challenges that may arrive before the transport reports
-        // itself fully open.
-        _startListeningToSocket(connection);
-        final notOpen = await _whyNotOpen(
-          transport,
-          connectTimeout - elapsed.elapsed,
-        );
+        elapsed.stop();
+        final turn = _openings.take();
+        if (turn != null) await turn;
+        elapsed.start();
+        final Object? notOpen;
+        try {
+          if (_suspended) throw StateError("suspended while connecting");
+          if (!identical(relays[key], connection)) {
+            throw StateError('Connection was removed while connecting');
+          }
+          transport = nostrTransportFactory(url);
+          connection.relayTransport = transport;
+          // Start listening immediately so we don't miss early frames such as
+          // relay AUTH challenges that may arrive before the transport reports
+          // itself fully open.
+          _startListeningToSocket(connection);
+          notOpen = await _whyNotOpen(
+            transport,
+            connectTimeout - elapsed.elapsed,
+          );
+        } finally {
+          _openings.free();
+        }
         if (!ownsTransport()) {
           throw StateError("connection replaced while connecting");
         }
         if (notOpen == null) break;
-        // a refusal is tried again until connectTimeout runs out
+        // a browser holds back the next sockets of the page for each failure
+        if (inBrowser) throw notOpen;
         final wait = backoff.next();
         if (elapsed.elapsed + wait >= connectTimeout) throw notOpen;
         await connection.close();
         await Future<void>.delayed(wait);
-        if (!identical(relays[key], connection)) {
-          throw StateError('Connection was removed while connecting');
-        }
       }
     } catch (error) {
       logger.info(() => "Could not connect to $url: $error");

@@ -97,6 +97,14 @@ final class RelayManager {
   ///   [unreachableRelayRetryAfter] ago: it ends there as notSent.
   ///   [Duration.zero] tries every time. A publish always tries again.
   ///
+  /// Opening sockets:
+  /// - At most [maxOpeningSockets] sockets are opening at once. The others
+  ///   wait their turn, and the wait does not count toward the connect
+  ///   timeout. Null opens them all at once.
+  /// - By default, it is 8 in a browser, which holds back each socket a page
+  ///   opens, up to 5 seconds, once about 16 are opening. Elsewhere, it is
+  ///   null.
+  ///
   /// Idle connections:
   /// - A connection with nothing to do closes after [anonymousIdleTimeout],
   ///   or after [authenticatedIdleTimeout] when it is bound to an identity.
@@ -127,6 +135,7 @@ final class RelayManager {
     Duration reconnectMaximumDelay = defaultReconnectMaximumDelay,
     Duration? reconnectGiveUpAfter = defaultReconnectGiveUpAfter,
     Duration unreachableRelayRetryAfter = defaultUnreachableRelayRetryAfter,
+    int? maxOpeningSockets = defaultMaxOpeningSockets,
     Duration? anonymousIdleTimeout = defaultAnonymousIdleTimeout,
     Duration? authenticatedIdleTimeout = defaultAuthenticatedIdleTimeout,
     Duration authCallbackTimeout = defaultAuthCallbackTimeout,
@@ -145,6 +154,13 @@ final class RelayManager {
       if (duration != null && duration <= Duration.zero) {
         throw ArgumentError.value(duration, name, 'must be positive');
       }
+    }
+    if (maxOpeningSockets != null && maxOpeningSockets <= 0) {
+      throw ArgumentError.value(
+        maxOpeningSockets,
+        'maxOpeningSockets',
+        'must be positive',
+      );
     }
     if (unreachableRelayRetryAfter.isNegative) {
       throw ArgumentError.value(
@@ -169,6 +185,7 @@ final class RelayManager {
       reconnectMaximumDelay: reconnectMaximumDelay,
       reconnectGiveUpAfter: reconnectGiveUpAfter,
       unreachableRelayRetryAfter: unreachableRelayRetryAfter,
+      maxOpeningSockets: maxOpeningSockets,
       subscriptionLimit: subscriptionLimit,
       messageLengthLimit: messageLengthLimit,
       onMessageLengthLearned: onMessageLengthLearned,
@@ -190,10 +207,10 @@ final class RelayManager {
   /// Opens the anonymous connection to [url], and says whether it is
   /// connected, and why not when it is not.
   ///
-  /// A refused connection is tried again until [connectTimeout] runs out. One
-  /// that dropped is tried now, rather than after its backoff. A connection
-  /// bound to an identity opens with [openConnectionAs]. Throws a [StateError]
-  /// once disposed.
+  /// Outside a browser, a refused connection is tried again until
+  /// [connectTimeout] runs out. One that dropped is tried now, rather than
+  /// after its backoff. A connection bound to an identity opens with
+  /// [openConnectionAs]. Throws a [StateError] once disposed.
   Future<({bool connected, RelayFailure? failure})> connectRelay(
     RelayUrl url, {
     Duration connectTimeout = defaultWebSocketConnectTimeout,

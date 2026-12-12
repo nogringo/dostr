@@ -1,3 +1,8 @@
+## 0.1.2
+
+ - In a browser, at most 8 sockets are opening at once, and the others wait their turn: Chrome holds back each socket a page opens, up to 5 seconds before its handshake, once about 16 are opening. `maxOpeningSockets` of `RelayManager` sets that limit, and `defaultMaxOpeningSockets` is its default. Null, the default elsewhere, opens every socket at once. Waiting for a turn does not count toward the connect timeout.
+ - In a browser, a socket may take 8 seconds to open, rather than 4, a refused socket is not tried again within that time, and `reconnectMaximumDelay` is 30 seconds, rather than 4: each failure makes Chrome hold back the next sockets of the page.
+
 ## 0.1.1
 
  - `RelayProtocolHandler.onDisconnected` tells a protocol handler when a socket drops, or is closed or suspended: the relay forgot what it held for that socket, even once a new one replaces it.

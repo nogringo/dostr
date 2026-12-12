@@ -215,7 +215,7 @@ Read `connectivities` for their state now.
 ### Reconnecting
 
 A connection that drops is tried again at once.
-Each later attempt waits 500 milliseconds, then twice as long as the one before, up to `reconnectMaximumDelay` (4 seconds by default).
+Each later attempt waits 500 milliseconds, then twice as long as the one before, up to `reconnectMaximumDelay` (4 seconds by default, 30 [in a browser](#in-a-browser)).
 A socket that drops again within 10 seconds of coming back waits for the next step, so a relay that drops every socket is not reconnected in a loop.
 
 While the connection comes back:
@@ -243,6 +243,15 @@ final relays = RelayManager(
   unreachableRelayRetryAfter: const Duration(seconds: 10),
 );
 ```
+
+### In a browser
+
+Chrome holds back each socket a page opens, up to 5 seconds before its handshake, once about 16 sockets are opening at once or failures outnumber recent successes 16 to 1.
+In a browser, the `RelayManager` therefore opens its sockets differently by default:
+
+- At most `maxOpeningSockets` (8) sockets are opening at once, and the others wait their turn. The wait does not count toward the connect timeout. Null opens them all at once, as elsewhere.
+- A socket may take 8 seconds to open, rather than 4, so that a socket held back is not taken for a relay out of reach.
+- A refused socket is not tried again within that time, and `reconnectMaximumDelay` is 30 seconds, rather than 4: each failure holds back the next sockets of the page.
 
 ### Blocked relays
 

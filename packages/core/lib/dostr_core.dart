@@ -11,6 +11,7 @@ export 'src/config/relay_defaults.dart'
     show
         defaultAnonymousIdleTimeout,
         defaultAuthenticatedIdleTimeout,
+        defaultMaxOpeningSockets,
         defaultReconnectGiveUpAfter,
         defaultReconnectMaximumDelay,
         defaultUnreachableRelayRetryAfter,
