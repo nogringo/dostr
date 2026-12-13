@@ -64,7 +64,7 @@ void main() {
     ]);
     await store.put(records);
 
-    expect(await store.readAll(), records);
+    expect(Map.fromEntries(await store.readAll().toList()), records);
   });
 
   test('put replaces the record with the same key', () async {
@@ -75,7 +75,12 @@ void main() {
       record.key: {...record.value, 'attempts': 3},
     });
 
-    expect((await store.readAll()).values.single['attempts'], 3);
+    expect(
+      (Map.fromEntries(
+        await store.readAll().toList(),
+      )).values.single['attempts'],
+      3,
+    );
   });
 
   test('delete leaves the other records and stores untouched', () async {
@@ -88,7 +93,10 @@ void main() {
 
     await store.delete([dropped.key, 'absent']);
 
-    expect((await store.readAll()).keys.single, kept.key);
+    expect(
+      (Map.fromEntries(await store.readAll().toList())).keys.single,
+      kept.key,
+    );
     expect(await other.record('keep').get(db), {'v': 1});
   });
 

@@ -29,9 +29,14 @@ Nip01Event makeEvent({
   sig: fakeSig,
 );
 
+/// The maps [store] holds, by key.
+Future<Map<String, Map<String, Object?>>> storedMaps(
+  PublishQueueStore store,
+) async => Map.fromEntries(await store.readAll().toList());
+
 /// The records [store] holds, as the queue reads them.
 Future<List<QueuedPublish>> storedRecords(PublishQueueStore store) async => [
-  for (final map in (await store.readAll()).values) queuedPublishFromMap(map),
+  for (final map in (await storedMaps(store)).values) queuedPublishFromMap(map),
 ];
 
 /// Polls until [predicate] holds for the record at `(id, account)`, or throws.

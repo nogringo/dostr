@@ -1,6 +1,6 @@
 import 'package:dostr_core/dostr_core.dart' show RelayUrl;
 
-import 'queued_publish.dart';
+import 'backoff.dart';
 
 /// When a queue tries again the relays it cut off, every [interval].
 ///
@@ -19,7 +19,8 @@ class CutOffProbes {
   /// Whether [relay], cut off as unreachable, is due for a try at [now]: not
   /// being tried, and not found silent less than [interval] ago.
   bool relayDue(RelayUrl relay, int now) =>
-      !_relaysTried.contains(relay) && now >= (_relayAt[relay] ?? now);
+      !_relaysTried.contains(relay) &&
+      waitOver(_relayAt[relay] ?? now, now, interval);
 
   /// Runs [probe], a try of [relay], which is not due again meanwhile.
   Future<void> tryRelay(RelayUrl relay, Future<void> Function() probe) async {
@@ -42,14 +43,15 @@ class CutOffProbes {
   /// online.
   void forgetRelays() => _relayAt.clear();
 
-  /// Whether the relays [record] cut off for asking an identity are due at
-  /// [now]: [interval] after its last attempt, then after each try. Marks
-  /// them tried when they are.
-  bool takeRecord(QueuedPublish record, int now) {
-    final at = _recordAt[record.key] ??=
-        (record.lastAttemptAt ?? now) + interval.inMilliseconds;
-    if (now < at) return false;
-    _recordAt[record.key] = now + interval.inMilliseconds;
+  /// Whether the relays the record at [key], last attempted at
+  /// [lastAttemptAt], cut off for asking an identity are due at [now]:
+  /// [interval] after its last attempt, then after each try. Marks them
+  /// tried when they are.
+  bool takeRecord(String key, int? lastAttemptAt, int now) {
+    final at = _recordAt[key] ??=
+        (lastAttemptAt ?? now) + interval.inMilliseconds;
+    if (!waitOver(at, now, interval)) return false;
+    _recordAt[key] = now + interval.inMilliseconds;
     return true;
   }
 

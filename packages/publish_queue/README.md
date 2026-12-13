@@ -6,18 +6,13 @@ An offline-first queue for Nostr events, in front of the publishes of [`dostr_co
 If the network is down, the app is backgrounded or the process is killed, the event is gone.
 This queue stores the event first, in the [store](#storage) you give it, then keeps sending it until every relay has accepted it, refused it for good, or stayed unreachable while the device was online:
 
- - **Local persistence first.** `publish()` returns once the event is stored, before any network attempt. Delivery happens in the background and survives restarts.
- - **Full delivery.** An entry is only `delivered` once *every* targeted relay has accepted the event. A partial success keeps it pending and retries the relays still owed.
- - **Monotonic ack history.** A relay that accepted the event never un-acks, so a delivered entry never flips back to pending on a transient outage.
- - **Terminal refusals.** An `OK false` with a `blocked`, `invalid`, `mute`, `pow` or `restricted` prefix, an event too long for the relay, or a relay the `RelayManager` blocks, stops the retries on that relay and shows as `QueuedPublishStatus.failed`.
- - **Dead relay cutoff.** A relay unreachable for 12 online rounds in a row, or asking 12 times in a row for an identity the auth policy does not give, is cut off for that event, then tried again every `maxBackoff`. A relay found unreachable is tried once a round for every event owed to it, not once per event.
- - **Relay sets resolved offline.** Target an account's NIP-65 outbox, its recipients' inboxes, NIP-17 DM relays or NIP-37 private relays with a [`dostr_url_set`](https://pub.dev/packages/dostr_url_set) `UrlSet`, without knowing the URLs yet. The set is stored as is, resolved once online, then frozen.
- - **Superseded versions.** An older version of a replaceable or addressable event still pending waits while newer versions head to all its relays, and is superseded once they hold them. It goes out if a newer version does not reach them.
- - **Deletion requests honored offline.** A NIP-09 deletion request cancels the pending entries of the events it deletes, so a note deleted before it went out never goes out.
- - **No stale events.** `publish` refuses ephemeral events, which relays do not keep for later, and an event past its NIP-40 expiration is no longer sent.
- - **Ordered, capped publishing.** At most `maxConcurrentPublishes` entries publish at once, taken in the order they were queued, so a backlog piled up offline goes out in order.
- - **Cancellation and removal.** `cancel` stops one entry and keeps it in the store, `remove` drops it, `removeSettled` prunes the settled history, and `clearLocalAccountData` wipes one account's queue on logout.
- - **No auto-deletion by default.** Delivered entries stay in the store and can be published again later, to a freshly discovered relay for instance, until you remove them or set `removeSettledAfter`.
+ - **Stored before sent.** `publish()` returns once the event is stored, before any network attempt. Delivery goes on asynchronously, and resumes when a queue next opens the [store](#storage).
+ - **Delivered to every relay.** An entry is `delivered` only once *every* relay it targets has accepted the event, and a relay that accepted it stays counted. A partial success retries the relays still owed, with backoff.
+ - **Relays found later.** Target an account's NIP-65 outbox, its recipients' inboxes or their NIP-17 DM relays with a [`dostr_url_set`](https://pub.dev/packages/dostr_url_set) `UrlSet`, offline included. The set is resolved once online, then frozen.
+ - **Only what relays would keep.** A newer version of a replaceable event supersedes an older one still queued, a NIP-09 deletion request cancels the events it deletes before they go out, and an ephemeral or expired event is never sent.
+ - **Bounded.** At most `maxConcurrentPublishes` entries publish at once, oldest first, and settled entries are removed after 30 days.
+
+[Semantics](#semantics) gives the exact rules: terminal refusals, dead relays, NIP-42, cancellation, removal and the device clock.
 
 ## Install
 
@@ -77,13 +72,17 @@ The full example is in [example/dostr_publish_queue_example.dart](example/dostr_
 
 `PublishQueue` takes a `PublishQueueStore`, where it keeps its records between runs:
 
- - [`dostr_publish_queue_sembast`](https://pub.dev/packages/dostr_publish_queue_sembast) keeps them in a sembast database.
+ - [`dostr_publish_queue_sembast`](https://pub.dev/packages/dostr_publish_queue_sembast) keeps them in a sembast database, which keeps its whole content in memory.
  - `MemoryPublishQueueStore` keeps them as long as the process lives, for tests and for queues that need not survive a restart.
- - For another database, implement `PublishQueueStore`: `readAll`, `put` and `delete` keep maps of JSON-compatible values under string keys, as the queue gives them.
+ - For another database, implement `PublishQueueStore`: `readAll`, `read`, `put` and `delete` keep maps of JSON-compatible values under string keys, as the queue gives them. `readAll` gives them one at a time, as a stream.
 
-The queue reads the store once, on its first use, then keeps every record in memory and only writes to it.
+The queue reads the store once, on its first use, one record at a time, so a store on disk never holds them all in memory.
+It keeps in memory the entries it still sends, and a summary of the others, a few hundred bytes each.
+It reads one of those again with `read` when it needs it: for `get`, `watch`, `republish` or `remove`, or to retry a relay cut off. `listAll` reads them all with `readAll`.
 Each write is one `put` or `delete` that completes once the change is durable, and the queue applies it in memory only then, so a failed write changes nothing.
 A store therefore serves one queue at a time.
+Two queues on the same database, such as the app's and one in a background isolate (workmanager, BGTaskScheduler), undo each other's writes and never see the records the other adds.
+So on mobile, the events queued before the app was killed go out at its next launch, unless a background task opens its own queue on the store while no other queue has it open.
 `dispose` waits for the writes in progress, so the database can be closed after it, and ends the streams of `watch` and `watchPending`.
 
 A stored record the queue cannot read, such as one a newer version of this package wrote, is reported to [`onError`](#background-errors) as a `FormatException` and skipped.
@@ -276,6 +275,18 @@ Pass `onlineSignal` there too.
 
 The default constructor without `onlineSignal` knows nothing of the network: a relay that does not answer is only cut off while other relays answer, and its backoff grows as if online.
 
+### Device clock
+
+The queue schedules its retries with the device clock, the only one that survives a restart.
+A wait that ends further ahead than any the queue sets, the longer of `initialBackoff` and `maxBackoff`, means the clock was set back.
+That wait is over: the entry or the relay is tried at once, rather than held back for as long as the clock went back.
+Whether a relay answered while an attempt ran does not depend on the clock.
+
+### Order
+
+At most `maxConcurrentPublishes` entries publish at once, 10 by default, and the others wait their turn in the order they were queued.
+So a backlog piled up offline goes out in order, rather than all at once.
+
 ### `retryNow()`
 
 Forces an immediate scan of due entries, bypassing the online check.
@@ -309,24 +320,26 @@ It returns `null` if no such record exists.
 `remove` drops one entry for good, settled or not, and returns it, or `null` if no such record exists.
 An attempt in flight still completes, but records nothing.
 
-`removeSettled` drops the entries that settled before `settledBefore`, across all accounts: delivered, failed, superseded or cancelled before that date, as `QueuedPublish.settledAt` gives it, unless a `republish` push is still queued.
-The queue keeps every record in memory, so keep the history bounded. Call it from time to time:
+`removeSettled` drops the entries that settled before `settledBefore`, across all accounts: delivered, failed, superseded or cancelled before that date, as `QueuedPublish.settledAt` gives it, unless a `republish` push is still queued:
 
 ```dart
 await queue.removeSettled(
-  settledBefore: DateTime.now().subtract(const Duration(days: 30)),
+  settledBefore: DateTime.now().subtract(const Duration(days: 7)),
 );
 ```
 
-Or let the queue do it at each tick:
+Every entry stays in the store until removed, so the queue does the same at each tick for the entries settled more than `removeSettledAfter` ago, 30 days by default.
+Pass `null` to keep them until you remove them, to `republish` an old event to a relay found later for instance:
 
 ```dart
 PublishQueue.withDostr(
   relayManager,
   store: store,
-  removeSettledAfter: const Duration(days: 30),
+  removeSettledAfter: null,
 );
 ```
+
+A deletion request removed this way no longer cancels the events it deletes that are queued afterwards.
 
 ### Terminal failures
 
@@ -379,7 +392,8 @@ Without `onError`, these errors are uncaught errors of the zone, which end a Dar
 ### What the queue does not do
 
  - **It never signs.** Sign the event before queuing it.
- - **It never auto-deletes records** unless `removeSettledAfter` is set. Even after full delivery, an entry stays in the store until `remove`, `removeSettled`, `clearLocalAccountData` or `clearAllLocalData` removes it.
+ - **It never removes a pending entry on its own.** Only settled entries go, `removeSettledAfter` after they settled, and `remove`, `clearLocalAccountData` or `clearAllLocalData` remove the others.
+ - **It never shares its store.** Two queues on one database, in two isolates for instance, undo each other's writes: see [Storage](#storage) for background tasks.
  - **It applies no max-attempts limit.** Retryable failures continue with exponential backoff until they ack, are cancelled, are terminally refused, or are cut off.
 
 ## Tuning
@@ -394,7 +408,7 @@ PublishQueue.withDostr(
   maxBackoff: const Duration(minutes: 30),     // backoff ceiling, and the wait between tries of a relay cut off
   maxUnreachableRounds: 12,                    // cuts off dead relays, and those asking for an identity
   maxConcurrentPublishes: 10,                  // publishes at once, the others wait their turn
-  removeSettledAfter: null,                    // removes the records settled that long ago, see removeSettled
+  removeSettledAfter: const Duration(days: 30), // removes the records settled that long ago, null keeps them
 );
 ```
 

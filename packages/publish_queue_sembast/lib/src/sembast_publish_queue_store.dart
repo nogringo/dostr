@@ -17,9 +17,11 @@ class SembastPublishQueueStore implements PublishQueueStore {
       _store = stringMapStoreFactory.store(storeName);
 
   @override
-  Future<Map<String, Map<String, Object?>>> readAll() async => {
-    for (final record in await _store.find(_db)) record.key: record.value,
-  };
+  Stream<MapEntry<String, Map<String, Object?>>> readAll() =>
+      _store.stream(_db).map((record) => MapEntry(record.key, record.value));
+
+  @override
+  Future<Map<String, Object?>?> read(String key) => _store.record(key).get(_db);
 
   @override
   Future<void> put(Map<String, Map<String, Object?>> records) =>

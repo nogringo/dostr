@@ -1,28 +1,32 @@
 /// What a queue knows of the network: the latest value of its online signal,
-/// and when a relay last answered.
+/// and how many attempts a relay answered.
 class Connectivity {
   /// The latest value of the online signal, null until it emits.
   bool? signal;
 
-  int? _lastAnswerAt;
+  /// Counted rather than timed, so that a clock set back does not make an
+  /// old answer look recent.
+  int _answers = 0;
 
   /// Whether the signal says the device is offline.
   bool get knownOffline => signal == false;
 
-  /// Records that a relay answered an attempt that ended at [at].
-  void answered(int at) => _lastAnswerAt = at;
+  /// The attempts a relay answered so far.
+  int get answers => _answers;
 
-  /// How an attempt that started at [startedAt], while the signal was
-  /// [startedOnline], and ends now ran. Online when a relay answered
-  /// meanwhile, or the signal said so at both ends. Offline when not online
-  /// and the signal said so at either end. Neither when nothing tells.
+  /// Records that a relay answered an attempt.
+  void answered() => _answers++;
+
+  /// How an attempt that started when [answers] was [answersBefore], while
+  /// the signal was [startedOnline], and ends now ran. Online when a relay
+  /// answered meanwhile, or the signal said so at both ends. Offline when not
+  /// online and the signal said so at either end. Neither when nothing tells.
   ({bool online, bool offline}) during({
-    required int startedAt,
+    required int answersBefore,
     required bool? startedOnline,
   }) {
     final online =
-        (_lastAnswerAt ?? -1) >= startedAt ||
-        (startedOnline == true && signal == true);
+        _answers > answersBefore || (startedOnline == true && signal == true);
     return (
       online: online,
       offline: !online && (startedOnline == false || signal == false),

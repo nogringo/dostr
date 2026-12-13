@@ -6,7 +6,11 @@ class MemoryPublishQueueStore implements PublishQueueStore {
   final Map<String, Map<String, Object?>> _records = {};
 
   @override
-  Future<Map<String, Map<String, Object?>>> readAll() async => {..._records};
+  Stream<MapEntry<String, Map<String, Object?>>> readAll() =>
+      Stream.fromIterable(_records.entries.toList(growable: false));
+
+  @override
+  Future<Map<String, Object?>?> read(String key) async => _records[key];
 
   @override
   Future<void> put(Map<String, Map<String, Object?>> records) async =>

@@ -40,10 +40,10 @@ typedef PublishFn =
 ///    each `pending` entry until every relay has accepted it, refused it for
 ///    good, or was cut off, and tries the relays cut off again from time to
 ///    time.
-///  - Records are not auto-deleted unless `removeSettledAfter` is given. A
-///    terminal entry stays in the store for manual `republish` or
-///    inspection. Explicit removal is available via `remove`,
-///    `removeSettled`, `clearLocalAccountData` and `clearAllLocalData`.
+///  - Settled records are removed `removeSettledAfter` after they settled,
+///    30 days by default. Null keeps them for `republish` until removed.
+///    Explicit removal is available via `remove`, `removeSettled`,
+///    `clearLocalAccountData` and `clearAllLocalData`.
 class PublishQueue {
   final PublishFn _publishFn;
   final UrlListFn? _relayListFn;
@@ -51,6 +51,9 @@ class PublishQueue {
   final Duration _tickInterval;
   final Duration _initialBackoff;
   final Duration _maxBackoff;
+
+  /// The longest wait the queue sets, see [waitOver].
+  final Duration _longestWait;
   final int _maxUnreachableRounds;
   final Duration? _removeSettledAfter;
   final Random _random;
@@ -59,7 +62,7 @@ class PublishQueue {
   final bool _pauseWhileOffline;
   final PublishSlots _publishSlots;
   final void Function(Object error, StackTrace stackTrace)? _onError;
-  final UnreachableRelays _unreachable = UnreachableRelays();
+  late final UnreachableRelays _unreachable = UnreachableRelays(_longestWait);
   final Connectivity _connectivity = Connectivity();
   final CutOffProbes _probes;
 
@@ -98,6 +101,7 @@ class PublishQueue {
        _tickInterval = tickInterval,
        _initialBackoff = initialBackoff,
        _maxBackoff = maxBackoff,
+       _longestWait = initialBackoff > maxBackoff ? initialBackoff : maxBackoff,
        _maxUnreachableRounds = maxUnreachableRounds,
        _removeSettledAfter = removeSettledAfter,
        _onlineSignal = onlineSignal,
@@ -160,8 +164,12 @@ class PublishQueue {
   /// piled up offline goes out in order rather than all at once.
   ///
   /// [removeSettledAfter] removes each record once it settled longer ago, as
-  /// [removeSettled] does, at each tick. Without it, records stay until
-  /// removed.
+  /// [removeSettled] does, at each tick: 30 days by default. Null keeps the
+  /// records until removed.
+  ///
+  /// The queue schedules with the wall clock of [now]. A wait that ends
+  /// further ahead than the longer of [initialBackoff] and [maxBackoff] means
+  /// the clock was set back, and is over.
   ///
   /// [relayListFn] resolves the relay lists a [UrlSet] refers to, such as
   /// `fetcherUrlListFn` of dostr_fetchers. Without it, only sets that need no
@@ -182,7 +190,7 @@ class PublishQueue {
     Duration maxBackoff = const Duration(minutes: 30),
     int maxUnreachableRounds = 12,
     int maxConcurrentPublishes = 10,
-    Duration? removeSettledAfter,
+    Duration? removeSettledAfter = const Duration(days: 30),
     Stream<bool>? onlineSignal,
     void Function(Object error, StackTrace stackTrace)? onError,
     Random? random,
@@ -236,7 +244,7 @@ class PublishQueue {
     Duration maxBackoff = const Duration(minutes: 30),
     int maxUnreachableRounds = 12,
     int maxConcurrentPublishes = 10,
-    Duration? removeSettledAfter,
+    Duration? removeSettledAfter = const Duration(days: 30),
     void Function(Object error, StackTrace stackTrace)? onError,
   }) {
     final publishes = RelayPublishes(relayManager: relayManager);
@@ -630,7 +638,7 @@ class PublishQueue {
 
   Future<void> _attemptDue() async {
     final now = _now();
-    final due = await _store.findDue(now: now);
+    final due = await _store.findDue(now: now, longestWait: _longestWait);
     for (final record in due) {
       if (_disposed) return;
       _background(_attempt(record.key));
@@ -658,10 +666,10 @@ class PublishQueue {
     for (final record in records) {
       if (_disposed) return;
       if (_inFlight.containsKey(record.key) ||
-          !_probes.takeRecord(record, now)) {
+          !_probes.takeRecord(record.key, record.lastAttemptAt, now)) {
         continue;
       }
-      _background(_probe(record.key, cutOffRelays(record, CutOff.identity)));
+      _background(_probe(record.key, record.identityCutOff));
     }
   }
 
@@ -797,6 +805,7 @@ class PublishQueue {
     }
 
     final startedOnline = _connectivity.signal;
+    final answersBefore = _connectivity.answers;
     var outcomes = const <RelayUrl, RelayPublishOutcome>{};
     String? publishError;
     if (sent.isNotEmpty) {
@@ -819,9 +828,9 @@ class PublishQueue {
       for (final relay in sent)
         if (isAnswer(outcomes[relay])) relay,
     ];
-    if (answered.isNotEmpty) _connectivity.answered(answeredAt);
+    if (answered.isNotEmpty) _connectivity.answered();
     final (:online, :offline) = _connectivity.during(
-      startedAt: startedAt,
+      answersBefore: answersBefore,
       startedOnline: startedOnline,
     );
     final unreachableRounds = <RelayUrl, int>{};

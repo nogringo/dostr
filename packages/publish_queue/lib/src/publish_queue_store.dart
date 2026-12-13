@@ -3,12 +3,18 @@
 /// A record is a map of JSON-compatible values under a string key. The queue
 /// alone reads and writes the maps: a store keeps them as they are given.
 ///
-/// The queue reads every record once, on its first use, then keeps them in
-/// memory and only writes. So a store serves one queue at a time: what is
-/// written to it from elsewhere is only seen by the next queue that reads it.
+/// The queue reads every record once, on its first use. It keeps in memory
+/// the records it still sends and a summary of the others, which it reads
+/// again with [read] when it needs them. So a store serves one queue at a
+/// time: what is written to it from elsewhere, such as a queue in a
+/// background isolate, is only seen by the next queue that reads it.
 abstract interface class PublishQueueStore {
-  /// Every stored record, by key.
-  Future<Map<String, Map<String, Object?>>> readAll();
+  /// Every stored record under its key, one at a time, so that a store on
+  /// disk need not hold them all in memory at once.
+  Stream<MapEntry<String, Map<String, Object?>>> readAll();
+
+  /// The record stored under [key], or null if there is none.
+  Future<Map<String, Object?>?> read(String key);
 
   /// Stores [records] in one atomic write, each in place of the record with
   /// the same key. Completes once they are durable.

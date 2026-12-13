@@ -39,7 +39,8 @@ The full example is in [example/dostr_publish_queue_sembast_example.dart](exampl
 
  - The records go in the store named `storeName`, `broadcasts` by default. The other stores of the database are left untouched, so the queue can share the app's database.
  - Each write of the queue is one sembast transaction, durable once it completes.
- - A store serves one queue at a time: the queue reads it once, then keeps the records in memory. Give each queue its own `storeName`.
+ - A store serves one queue at a time: the queue reads it once, then reads a record again when it needs it. Give each queue its own `storeName`, and open a queue in a background isolate only while the app's is closed.
+ - sembast keeps its whole database in memory, settled records included. The queue's `removeSettledAfter`, 30 days by default, keeps the store bounded.
  - Closing the database is up to you, once `dispose` of the queue completed.
 
 ## Coming from `broadcast_queue_shim_for_ndk`

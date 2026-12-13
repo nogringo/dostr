@@ -142,6 +142,59 @@ void main() {
     await queue.dispose();
   });
 
+  test('the records settled 30 days ago are removed by default', () async {
+    fake.ack('wss://a');
+    final queue = PublishQueue(
+      publishFn: fake.fn,
+      store: MemoryPublishQueueStore(),
+      tickInterval: const Duration(milliseconds: 5),
+      now: () => clock,
+    )..start();
+    final event = makeEvent();
+    await queue.publish(event, relaySet: const UrlSet.explicit(['wss://a']));
+    await waitFor(
+      queue,
+      event.id,
+      (r) => r.status == QueuedPublishStatus.delivered,
+    );
+
+    clock += const Duration(days: 30).inMilliseconds;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(await queue.get(event.id), isNotNull);
+
+    clock += 1;
+    for (var i = 0; i < 100 && await queue.get(event.id) != null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(await queue.get(event.id), isNull);
+
+    await queue.dispose();
+  });
+
+  test('a null removeSettledAfter keeps the settled records', () async {
+    fake.ack('wss://a');
+    final queue = PublishQueue(
+      publishFn: fake.fn,
+      store: MemoryPublishQueueStore(),
+      tickInterval: const Duration(milliseconds: 5),
+      removeSettledAfter: null,
+      now: () => clock,
+    )..start();
+    final event = makeEvent();
+    await queue.publish(event, relaySet: const UrlSet.explicit(['wss://a']));
+    await waitFor(
+      queue,
+      event.id,
+      (r) => r.status == QueuedPublishStatus.delivered,
+    );
+
+    clock += const Duration(days: 365).inMilliseconds;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(await queue.get(event.id), isNotNull);
+
+    await queue.dispose();
+  });
+
   test('removeSettled keeps a record with a republish queued', () async {
     fake.ack('wss://a');
     final queue = newQueue();

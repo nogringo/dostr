@@ -214,7 +214,7 @@ void main() {
     await queue.clearAllLocalData();
 
     expect(await queue.listAll(), isEmpty);
-    expect(await store.readAll(), isEmpty);
+    expect(await storedMaps(store), isEmpty);
 
     await queue.dispose();
   });
@@ -235,7 +235,7 @@ void main() {
 
     // An unattributed record keeps the bare event id as its key, so pre-0.4.0
     // databases stay readable.
-    expect((await store.readAll()).keys.single, event.id);
+    expect((await storedMaps(store)).keys.single, event.id);
 
     await queue.dispose();
   });

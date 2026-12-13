@@ -11,8 +11,14 @@ String? replaceableAddress(Nip01Event event) {
   return '$kind:${event.pubkey}:$dTag';
 }
 
+/// What tells two versions of an address apart.
+typedef EventVersion = ({int createdAt, String id});
+
+EventVersion versionOf(Nip01Event event) =>
+    (createdAt: event.createdAt, id: event.id);
+
 /// Whether relays keep [a] over [b], two versions sharing an address: the
 /// latest `created_at` wins, then the lowest id (NIP-01).
-bool replaces(Nip01Event a, Nip01Event b) => a.createdAt != b.createdAt
+bool replaces(EventVersion a, EventVersion b) => a.createdAt != b.createdAt
     ? a.createdAt > b.createdAt
     : a.id.compareTo(b.id) < 0;

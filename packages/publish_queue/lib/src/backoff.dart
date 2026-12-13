@@ -20,3 +20,9 @@ Duration computeBackoff({
     milliseconds: (floor + r.nextDouble() * (cap - floor)).toInt(),
   );
 }
+
+/// Whether a wait that ends at [end] is over at [now]. A wait that ends more
+/// than [longest] ahead, longer than any the queue sets, means the clock was
+/// set back: it is over too.
+bool waitOver(int end, int now, Duration longest) =>
+    end <= now || end - now > longest.inMilliseconds;

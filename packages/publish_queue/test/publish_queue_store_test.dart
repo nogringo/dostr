@@ -12,13 +12,21 @@ const _relays = UrlSet.explicit(['wss://a']);
 
 class _FlakyStore extends MemoryPublishQueueStore {
   bool refuseReads = false;
+
+  /// Reads fail after giving that many records.
+  int? failReadsAfter;
   bool refuseWrites = false;
   Duration writeDelay = Duration.zero;
 
   @override
-  Future<Map<String, Map<String, Object?>>> readAll() async {
+  Stream<MapEntry<String, Map<String, Object?>>> readAll() async* {
     if (refuseReads) throw StateError('read refused');
-    return super.readAll();
+    var given = 0;
+    await for (final entry in super.readAll()) {
+      if (given == failReadsAfter) throw StateError('read failed midway');
+      given++;
+      yield entry;
+    }
   }
 
   @override
@@ -101,6 +109,24 @@ void main() {
     await queue.dispose();
   });
 
+  test('a read that fails midway starts over on the next call', () async {
+    final first = makeEvent(seed: 1);
+    final second = makeEvent(seed: 2);
+    final writer = newQueue();
+    await writer.publish(first, relaySet: _relays);
+    await writer.publish(second, relaySet: _relays);
+    await writer.dispose();
+
+    final queue = newQueue();
+    store.failReadsAfter = 1;
+    await expectLater(queue.listAll(), throwsA(isA<StateError>()));
+    store.failReadsAfter = null;
+    expect((await queue.listAll()).map((r) => r.id), [first.id, second.id]);
+    expect((await queue.get(first.id))!.id, first.id);
+
+    await queue.dispose();
+  });
+
   test(
     'a stored record the queue cannot read is reported and skipped',
     () async {
@@ -125,10 +151,10 @@ void main() {
           contains('broken'),
         ),
       );
-      expect((await store.readAll()).keys, contains('broken'));
+      expect((await storedMaps(store)).keys, contains('broken'));
 
       await queue.clearAllLocalData();
-      expect(await store.readAll(), isEmpty);
+      expect(await storedMaps(store), isEmpty);
 
       await queue.dispose();
     },
@@ -146,7 +172,7 @@ void main() {
     );
 
     await queue.clearLocalAccountData(account: 'alice');
-    expect((await store.readAll()).keys, ['bob|broken']);
+    expect((await storedMaps(store)).keys, ['bob|broken']);
 
     await queue.dispose();
   });
