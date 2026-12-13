@@ -1,7 +1,8 @@
 name: blossom_cache
 description: The Blossom blob cache interface for Dart, with an in-memory cache. Bring your own storage.
 version: 0.6.0
-repository: https://github.com/nogringo/blossom-cache
+homepage: https://github.com/nogringo/dostr
+repository: https://github.com/nogringo/dostr
 
 topics:
   - blossom
@@ -12,6 +13,8 @@ topics:
 
 environment:
   sdk: ^3.8.0
+
+resolution: workspace
 
 dependencies:
   crypto: ^3.0.7

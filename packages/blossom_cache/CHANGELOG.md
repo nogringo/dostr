@@ -1,5 +1,6 @@
 ## 0.6.0
 
+- Move the package into the [dostr](https://github.com/nogringo/dostr) monorepo, under `packages/blossom_cache`. It keeps the name `blossom_cache`.
 - **Breaking:** the package now ships the `BlossomCache` interface and no persistent backend. Persistent storage is left to the app, which knows its platform and already has a database. `IdbBlossomCache`, `FileBlossomCache` and the `package:blossom_cache/blossom_cache_io.dart` library are removed, and so are the `idb_shim`, `sembast` and `path` dependencies. Migration: extend `BlossomCache` on top of your own storage. In tests, replace `IdbBlossomCache.open(factory: newIdbFactoryMemory())` with `MemoryBlossomCache()`.
 - **Breaking:** `BoundedBlossomCache` and `BlossomCacheOverflowException` are removed. Each `put` listed every blob to compute the usage, while a backend can evict cheaply inside its own storage, where an index on `lastAccessedAt` finds the least recently used blobs. Migration: evict in your backend, and skip pinned blobs.
 - **Breaking (implementers only):** backends should now extend `BlossomCache` instead of implementing it, and inherit the defaults of `putStream` and `getStream`. Methods added in later versions will come with a default, so a backend that extends keeps compiling. A backend that keeps `implements BlossomCache` must add `putStream` and `getStream`.

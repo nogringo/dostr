@@ -7,7 +7,6 @@ import 'package:dostr_upload_queue_sembast/dostr_upload_queue_sembast.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:idb_shim/idb_client_memory.dart' show newIdbFactoryMemory;
 import 'package:sembast/sembast_memory.dart';
 import 'package:test/test.dart';
 
@@ -56,7 +55,7 @@ void main() {
   setUp(() async {
     factory = newDatabaseFactoryMemory();
     db = await factory.openDatabase('queue.db');
-    cache = await IdbBlossomCache.open(factory: newIdbFactoryMemory());
+    cache = MemoryBlossomCache();
     await cache.put(
       Uint8List.fromList([1, 2, 3]),
       sha256: _sha,

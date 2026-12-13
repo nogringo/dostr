@@ -143,6 +143,10 @@ Pure Dart, no Flutter needed.
 `dostr_blossom_url`: Blossom server url normalization, so two spellings of one server compare equal, in pure Dart.
 `dostr_blossom` exports it.
 
+#### [🔗 Blossom cache](./packages/blossom_cache/)
+
+`blossom_cache`: the cache interface for Blossom blobs, with pins per holder, streamed reads and an in-memory cache, so an app keeps the blobs in the storage it already uses, in pure Dart.
+
 #### [🔗 Upload queue](./packages/upload_queue/)
 
 `dostr_upload_queue`: an offline-first queue of Blossom uploads, reading the blobs from a `blossom_cache`, kept in a store of your choice and sent until every server of a `UrlSet` accepts the blob or refuses it for good.

@@ -18,7 +18,7 @@ This queue stores the upload first, in the [store](#storage) you give it, with t
 
 ```yaml
 dependencies:
-  blossom_cache: ^0.5.0
+  blossom_cache: ^0.6.0
   dostr_upload_queue: ^0.1.0
   dostr_upload_queue_sembast: ^0.1.0 # or your own UploadQueueStore
 ```
@@ -31,11 +31,10 @@ import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_upload_queue/dostr_upload_queue.dart';
 import 'package:dostr_upload_queue_sembast/dostr_upload_queue_sembast.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
-import 'package:idb_shim/idb_io.dart';
 import 'package:sembast/sembast_io.dart';
 
 final db = await databaseFactoryIo.openDatabase('upload_queue.db');
-final cache = await IdbBlossomCache.open(factory: idbFactorySembastIo);
+final BlossomCache cache = ...; // your backend on the app's storage, see Storage
 
 final queue = UploadQueue(
   cache: cache,
@@ -67,7 +66,12 @@ The full example is in [example/dostr_upload_queue_example.dart](example/dostr_u
 
 ## Storage
 
-`UploadQueue` takes an `UploadQueueStore`, where it keeps its records between runs, and a `BlossomCache`, where the blobs stay:
+`UploadQueue` takes an `UploadQueueStore`, where it keeps its records between runs, and a `BlossomCache`, where the blobs stay.
+
+`blossom_cache` ships only `MemoryBlossomCache`, which loses the blobs with the process.
+For uploads that survive a restart, extend `BlossomCache` on the app's storage, as its [custom backends](https://pub.dev/packages/blossom_cache#custom-backends) explain.
+
+For the records:
 
  - [`dostr_upload_queue_sembast`](https://pub.dev/packages/dostr_upload_queue_sembast) keeps the records in a sembast database, which keeps its whole content in memory.
  - `MemoryUploadQueueStore` keeps them as long as the process lives, for tests and for queues that need not survive a restart.
@@ -331,7 +335,7 @@ Pass a `MockClient` of `package:http/testing.dart`:
 
 ```dart
 final queue = UploadQueue(
-  cache: await IdbBlossomCache.open(factory: newIdbFactoryMemory()),
+  cache: MemoryBlossomCache(),
   store: MemoryUploadQueueStore(),
   signerFactory: const Bip340SignerFactory(),
   httpClient: MockClient((request) async => http.Response('{}', 201)),

@@ -35,7 +35,7 @@ await db.close();
 ```
 
 Use `sembast_io` on dart:io targets and `sembast_web` in the browser.
-The blobs stay in the queue's `BlossomCache`: the database only holds the records.
+The blobs stay in the queue's `BlossomCache`: the database only holds the records, so the cache must survive a restart too.
 The full example is in [example/dostr_upload_queue_sembast_example.dart](example/dostr_upload_queue_sembast_example.dart).
 
 ## Semantics

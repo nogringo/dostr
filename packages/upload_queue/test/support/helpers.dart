@@ -8,7 +8,6 @@ import 'package:dostr_upload_queue/dostr_upload_queue.dart';
 import 'package:dostr_upload_queue/src/queued_upload.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
 import 'package:http/http.dart' as http;
-import 'package:idb_shim/idb_client_memory.dart';
 
 import 'fake_accounts.dart';
 
@@ -21,7 +20,7 @@ Uint8List blobBytes() => Uint8List.fromList(List<int>.generate(8, (i) => i));
 
 /// A cache in memory holding [blobBytes] under [sha], as a PNG.
 Future<BlossomCache> openCache() async {
-  final cache = await IdbBlossomCache.open(factory: newIdbFactoryMemory());
+  final cache = MemoryBlossomCache();
   await cache.put(blobBytes(), sha256: sha, type: 'image/png');
   return cache;
 }

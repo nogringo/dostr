@@ -45,4 +45,5 @@ workspace:
   - packages/upload_queue_sembast
   - packages/relay_url
   - packages/blossom_url
+  - packages/blossom_cache
   - packages/string_color

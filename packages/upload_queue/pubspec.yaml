@@ -17,7 +17,7 @@ environment:
 resolution: workspace
 
 dependencies:
-  blossom_cache: ^0.5.0
+  blossom_cache: ^0.6.0
   dostr_blossom_url: ^0.1.0
   dostr_nip01: ^0.1.0
   dostr_signer: ^0.2.0
@@ -29,6 +29,5 @@ dev_dependencies:
   dostr_bip340: ^0.1.0
   dostr_core: ^0.1.2
   dostr_fetchers: ^0.1.1
-  idb_shim: ^2.9.2
   lints: ^6.1.0
   test: ^1.31.1

@@ -7,7 +7,6 @@ import 'package:dostr_core/dostr_core.dart';
 import 'package:dostr_fetchers/dostr_fetchers.dart';
 import 'package:dostr_upload_queue/dostr_upload_queue.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
-import 'package:idb_shim/idb_client_memory.dart';
 
 Future<void> main() async {
   final relayManager = RelayManager(
@@ -23,9 +22,9 @@ Future<void> main() async {
     ..loginPrivateKey(privkey: Bip340.generateKeyPair().privateKey);
   final pubkey = accounts.getLoggedAccount()!.publicKey;
 
-  // Keeps nothing across runs: open the cache on disk, and keep the queue in
-  // a database with dostr_upload_queue_sembast.
-  final cache = await IdbBlossomCache.open(factory: newIdbFactoryMemory());
+  // Keeps nothing across runs: give the queue a BlossomCache on disk, and
+  // keep its records in a database with dostr_upload_queue_sembast.
+  final cache = MemoryBlossomCache();
   final queue = UploadQueue(
     cache: cache,
     store: MemoryUploadQueueStore(),

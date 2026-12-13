@@ -21,10 +21,9 @@ dependencies:
   sembast: ^3.8.7
 
 dev_dependencies:
-  blossom_cache: ^0.5.0
+  blossom_cache: ^0.6.0
   dostr_bip340: ^0.1.0
   dostr_url_set: ^0.1.0
   http: ^1.6.0
-  idb_shim: ^2.9.2
   lints: ^6.1.0
   test: ^1.31.1
