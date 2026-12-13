@@ -155,7 +155,7 @@ packages:
       path: "../core"
       relative: true
     source: path
-    version: "0.1.1"
+    version: "0.1.2"
   dostr_fetchers:
     dependency: "direct main"
     description:
