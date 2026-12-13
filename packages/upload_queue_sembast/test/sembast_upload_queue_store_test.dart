@@ -10,7 +10,8 @@ import 'package:http/testing.dart';
 import 'package:sembast/sembast_memory.dart';
 import 'package:test/test.dart';
 
-final String _sha = 'a' * 64;
+final _bytes = Uint8List.fromList([1, 2, 3]);
+final String _sha = sha256Hex(_bytes);
 final String _account = 'b' * 64;
 
 /// A record as the queue stores it, under its key.
@@ -56,11 +57,7 @@ void main() {
     factory = newDatabaseFactoryMemory();
     db = await factory.openDatabase('queue.db');
     cache = MemoryBlossomCache();
-    await cache.put(
-      Uint8List.fromList([1, 2, 3]),
-      sha256: _sha,
-      type: 'image/png',
-    );
+    await cache.put(_bytes, type: 'image/png');
   });
 
   tearDown(() => db.close());

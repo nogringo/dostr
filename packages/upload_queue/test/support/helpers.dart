@@ -11,8 +11,8 @@ import 'package:http/http.dart' as http;
 
 import 'fake_accounts.dart';
 
-/// The sha256 of the blob [openCache] holds. The cache trusts it as given.
-final String sha = 'a' * 64;
+/// The sha256 of the blob [openCache] holds.
+final String sha = sha256Hex(blobBytes());
 
 const holder = defaultPinHolder;
 

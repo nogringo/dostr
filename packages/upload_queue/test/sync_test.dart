@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:blossom_cache/blossom_cache.dart';
 import 'package:dostr_upload_queue/dostr_upload_queue.dart';
@@ -45,11 +46,7 @@ void main() {
   /// Puts [count] more blobs in the cache and gives their hashes.
   Future<List<String>> moreBlobs(int count) async => [
     for (var i = 0; i < count; i++)
-      await () async {
-        final hash = '${'c' * 63}$i';
-        await cache.put(blobBytes(), sha256: hash, type: 'image/png');
-        return hash;
-      }(),
+      (await cache.put(Uint8List.fromList([i]), type: 'image/png')).sha256,
   ];
 
   group('enqueue and sync', () {

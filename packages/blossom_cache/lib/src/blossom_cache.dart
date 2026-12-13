@@ -1,12 +1,15 @@
 import 'dart:typed_data';
 
 import 'blob_descriptor.dart';
+import 'blossom_cache_hash_mismatch_exception.dart';
+import 'sha256_hex.dart';
 
 /// A local, network-free Blossom blob store.
 ///
-/// Blobs are addressed by their sha256 hash. The caller may supply the hash
-/// (cheap when it is already known, e.g. from a Blossom server response) or
-/// let the cache compute it.
+/// A blob's key is the lowercase hex sha256 of its bytes, as [sha256Hex]
+/// gives it: the cache holds bytes under their own hash only. Every method
+/// that takes a key throws an [ArgumentError] when it is not 64 lowercase hex
+/// characters.
 ///
 /// Implementations may be backed by memory, disk, IndexedDB, or anything else.
 /// All operations are asynchronous so the same interface fits sync and async
@@ -22,16 +25,19 @@ abstract class BlossomCache {
   /// Holder used by [pin] and [unpin] when the caller does not name one.
   static const defaultHolder = 'default';
 
-  /// Stores [bytes] and returns the descriptor.
+  /// Stores [bytes] under their sha256 and returns the descriptor.
   ///
-  /// If [sha256] is `null` the cache computes it from [bytes]; otherwise the
-  /// supplied value is used as-is and is not verified.
+  /// When [sha256] is given, the bytes must hash to it: otherwise this throws
+  /// a [BlossomCacheHashMismatchException] and stores nothing.
   ///
-  /// Putting the same key twice overwrites the previous bytes and refreshes
-  /// the descriptor's [BlobDescriptor.uploadedAt]. Existing pins are kept.
+  /// Putting a blob already stored keeps its bytes and its pins, refreshes its
+  /// [BlobDescriptor.uploadedAt], and replaces its type only when [type] is
+  /// given.
   ///
   /// When [pinBy] is set, the blob is pinned on behalf of that holder, as if
   /// [pin] had been called with it.
+  ///
+  /// Changing [bytes] once this completes does not change the stored blob.
   Future<BlobDescriptor> put(
     Uint8List bytes, {
     String? sha256,
@@ -42,6 +48,11 @@ abstract class BlossomCache {
   /// Stores the bytes of [bytes] as they arrive, with the same rules as
   /// [put].
   ///
+  /// The blob appears once the stream is done and its hash checked: until the
+  /// returned future completes, [head], [get] and [list] see the cache as it
+  /// was. If [bytes] emits an error, the cache is left as it was and the
+  /// returned future completes with that error.
+  ///
   /// The default collects the stream in memory and calls [put]. Override it
   /// when the storage can write chunks as they arrive.
   Future<BlobDescriptor> putStream(
@@ -50,6 +61,7 @@ abstract class BlossomCache {
     String? type,
     String? pinBy,
   }) async {
+    if (sha256 != null) checkSha256Hex(sha256);
     final builder = BytesBuilder(copy: false);
     await for (final chunk in bytes) {
       builder.add(chunk);
@@ -58,6 +70,9 @@ abstract class BlossomCache {
   }
 
   /// Returns the bytes for [sha256], or `null` if absent.
+  ///
+  /// The bytes may be read-only, and changing them never changes the stored
+  /// blob.
   Future<Uint8List?> get(String sha256);
 
   /// Streams the bytes of [sha256] from [start] to [end], or returns `null`

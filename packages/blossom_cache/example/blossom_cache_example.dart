@@ -10,7 +10,7 @@ Future<void> main() async {
 
   final bytes = Uint8List.fromList('hello'.codeUnits);
 
-  // Omit `sha256:` to have the cache compute it from the bytes.
+  // The key is the sha256 of the bytes, which the cache computes.
   final descriptor = await cache.put(bytes, type: 'text/plain');
   final sha = descriptor.sha256;
   print('Stored $sha (${descriptor.size} B)');

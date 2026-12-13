@@ -4,6 +4,7 @@ import 'package:clock/clock.dart';
 
 import 'blob_descriptor.dart';
 import 'blossom_cache.dart';
+import 'blossom_cache_hash_mismatch_exception.dart';
 import 'sha256_hex.dart';
 
 /// A [BlossomCache] that keeps blobs in memory, for tests and ephemeral
@@ -20,38 +21,46 @@ class MemoryBlossomCache extends BlossomCache {
     String? type,
     String? pinBy,
   }) async {
-    final key = sha256 ?? sha256Hex(bytes);
+    if (sha256 != null) checkSha256Hex(sha256);
+    final key = sha256Hex(bytes);
+    if (sha256 != null && sha256 != key) {
+      throw BlossomCacheHashMismatchException(expected: sha256, actual: key);
+    }
+    final existing = _entries[key];
     final entry = _Entry(
-      Uint8List.fromList(bytes).asUnmodifiableView(),
-      type,
+      existing?.bytes ?? Uint8List.fromList(bytes).asUnmodifiableView(),
+      type ?? existing?.type,
       clock.now().toUtc(),
-      {...?_entries[key]?.pinnedBy, ?pinBy},
+      {...?existing?.pinnedBy, ?pinBy},
     );
     _entries[key] = entry;
     return entry.describe(key);
   }
 
   @override
-  Future<Uint8List?> get(String sha256) async => _entries[sha256]?.bytes;
+  Future<Uint8List?> get(String sha256) async => _find(sha256)?.bytes;
 
   @override
   Future<BlobDescriptor?> head(String sha256) async =>
-      _entries[sha256]?.describe(sha256);
+      _find(sha256)?.describe(sha256);
 
   @override
-  Future<bool> delete(String sha256) async => _entries.remove(sha256) != null;
+  Future<bool> delete(String sha256) async {
+    checkSha256Hex(sha256);
+    return _entries.remove(sha256) != null;
+  }
 
   @override
   Future<bool> pin(
     String sha256, {
     String by = BlossomCache.defaultHolder,
-  }) async => _entries[sha256]?.pinnedBy.add(by) ?? false;
+  }) async => _find(sha256)?.pinnedBy.add(by) ?? false;
 
   @override
   Future<bool> unpin(
     String sha256, {
     String by = BlossomCache.defaultHolder,
-  }) async => _entries[sha256]?.pinnedBy.remove(by) ?? false;
+  }) async => _find(sha256)?.pinnedBy.remove(by) ?? false;
 
   @override
   Future<int> unpinAll(String by) async {
@@ -69,6 +78,11 @@ class MemoryBlossomCache extends BlossomCache {
 
   @override
   Future<void> clearAllLocalData() async => _entries.clear();
+
+  _Entry? _find(String sha256) {
+    checkSha256Hex(sha256);
+    return _entries[sha256];
+  }
 }
 
 class _Entry {

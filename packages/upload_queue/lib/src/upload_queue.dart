@@ -530,7 +530,9 @@ class UploadQueue {
       key,
       afterDeleted: () async {
         _cancel([key]);
-        await _cache.unpin(sha256, by: _holderFor(account));
+        if (_sha256Hex.hasMatch(sha256)) {
+          await _cache.unpin(sha256, by: _holderFor(account));
+        }
       },
     );
   }

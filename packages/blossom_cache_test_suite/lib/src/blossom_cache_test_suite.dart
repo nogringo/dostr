@@ -6,14 +6,25 @@ import 'package:clock/clock.dart';
 import 'package:test/test.dart';
 
 // sha256('hello'), sha256('world') and sha256 of no bytes.
-const _sha1 =
+const _helloSha =
     '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824';
-const _sha2 =
+const _worldSha =
     '486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7';
 const _emptySha =
     'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
-Uint8List _bytes(List<int> values) => Uint8List.fromList(values);
+final _hello = _text('hello');
+final _world = _text('world');
+
+Uint8List _text(String text) => Uint8List.fromList(text.codeUnits);
+
+Stream<List<int>> _chunks(List<String> parts) =>
+    Stream.fromIterable([for (final part in parts) part.codeUnits]);
+
+Stream<List<int>> _failing() async* {
+  yield 'he'.codeUnits;
+  throw StateError('offline');
+}
 
 DateTime _time(int seconds) =>
     DateTime.utc(2026).add(Duration(seconds: seconds));
@@ -33,10 +44,17 @@ Map<String, Object?> _fields(BlobDescriptor descriptor) => {
   'pinnedBy': descriptor.pinnedBy,
 };
 
+Matcher _mismatch({required String expected, required String actual}) =>
+    throwsA(
+      isA<BlossomCacheHashMismatchException>()
+          .having((e) => e.expected, 'expected', expected)
+          .having((e) => e.actual, 'actual', actual),
+    );
+
 /// Runs the rules every [BlossomCache] must keep against one implementation:
-/// the keys and times of [BlossomCache.put] and [BlossomCache.putStream], the
-/// reads of [BlossomCache.get] and [BlossomCache.getStream], the pins of each
-/// holder, [BlossomCache.delete],
+/// the keys, the hash check and the times of [BlossomCache.put] and
+/// [BlossomCache.putStream], the reads of [BlossomCache.get] and
+/// [BlossomCache.getStream], the pins of each holder, [BlossomCache.delete],
 /// [BlossomCache.list] and [BlossomCache.clearAllLocalData].
 ///
 /// [createCache] returns an empty cache for each test. A cache that must be
@@ -66,44 +84,82 @@ void runBlossomCacheTestSuite({
 
     setUp(() async => cache = await createCache());
 
+    group('keys', () {
+      test('are refused unless 64 lowercase hex characters', () async {
+        final stored = await cache.put(_hello);
+
+        for (final key in [
+          _helloSha.toUpperCase(),
+          _helloSha.substring(1),
+          'g' * 64,
+        ]) {
+          final calls = <(String, Future<Object?> Function())>[
+            ('put', () => cache.put(_hello, sha256: key)),
+            (
+              'putStream',
+              () => cache.putStream(_chunks(['hello']), sha256: key),
+            ),
+            ('get', () => cache.get(key)),
+            ('getStream', () => cache.getStream(key)),
+            ('head', () => cache.head(key)),
+            ('delete', () => cache.delete(key)),
+            ('pin', () => cache.pin(key)),
+            ('unpin', () => cache.unpin(key)),
+          ];
+          for (final (method, call) in calls) {
+            await expectLater(
+              call,
+              throwsArgumentError,
+              reason: '$method($key)',
+            );
+          }
+        }
+        expect((await cache.list()).map(_fields), [_fields(stored)]);
+      });
+    });
+
     group('put', () {
-      test(
-        'stores the bytes under the given sha256 without verifying it',
-        () async {
-          await cache.put(_bytes([1, 2, 3]), sha256: _sha1);
+      test('stores the bytes under their sha256', () async {
+        final descriptor = await cache.put(_hello);
 
-          expect(await cache.get(_sha1), [1, 2, 3]);
-          expect(await cache.head(sha256Hex(_bytes([1, 2, 3]))), isNull);
-        },
-      );
+        expect(descriptor.sha256, _helloSha);
+        expect(await cache.get(_helloSha), _hello);
+      });
 
-      test('computes the sha256 when none is given', () async {
-        final descriptor = await cache.put(_bytes('hello'.codeUnits));
+      test('accepts the sha256 the bytes hash to', () async {
+        final descriptor = await cache.put(_hello, sha256: _helloSha);
 
-        expect(descriptor.sha256, _sha1);
-        expect(await cache.get(_sha1), 'hello'.codeUnits);
+        expect(descriptor.sha256, _helloSha);
+        expect(await cache.get(_helloSha), _hello);
+      });
+
+      test('refuses a sha256 the bytes do not hash to', () async {
+        final stored = await cache.put(_world, pinBy: 'chat');
+
+        await expectLater(
+          cache.put(_hello, sha256: _worldSha, pinBy: 'profile'),
+          _mismatch(expected: _worldSha, actual: _helloSha),
+        );
+
+        expect((await cache.list()).map(_fields), [_fields(stored)]);
+        expect(await cache.get(_worldSha), _world);
       });
 
       test('returns the descriptor head gives, timed now', () async {
         final descriptor = await _at(
           10,
-          () => cache.put(
-            _bytes([1, 2, 3]),
-            sha256: _sha1,
-            type: 'image/png',
-            pinBy: 'chat',
-          ),
+          () => cache.put(_hello, type: 'text/plain', pinBy: 'chat'),
         );
 
         final expected = {
-          'sha256': _sha1,
-          'size': 3,
-          'type': 'image/png',
+          'sha256': _helloSha,
+          'size': 5,
+          'type': 'text/plain',
           'uploadedAt': _time(10),
           'pinnedBy': {'chat'},
         };
         expect(_fields(descriptor), expected);
-        expect(_fields((await cache.head(_sha1))!), expected);
+        expect(_fields((await cache.head(_helloSha))!), expected);
       });
 
       test('stores an empty blob', () async {
@@ -115,62 +171,137 @@ void runBlossomCacheTestSuite({
         expect(await _read(await cache.getStream(_emptySha)), isEmpty);
       });
 
-      test('replaces the bytes of a key and refreshes uploadedAt', () async {
-        await _at(10, () => cache.put(_bytes([1]), sha256: _sha1));
-        await _at(20, () => cache.put(_bytes([1, 2]), sha256: _sha1));
+      test('keeps its own copy of the bytes', () async {
+        final bytes = _text('hello');
+        await cache.put(bytes);
 
-        final descriptor = (await cache.head(_sha1))!;
-        expect(descriptor.size, 2);
-        expect(descriptor.uploadedAt.toUtc(), _time(20));
-        expect(await cache.get(_sha1), [1, 2]);
-        expect(await cache.list(), hasLength(1));
+        bytes[0] = 0;
+
+        expect(await cache.get(_helloSha), _hello);
       });
 
-      test('keeps the holders of a key and adds pinBy', () async {
-        await cache.put(_bytes([1]), sha256: _sha1, pinBy: 'chat');
-        await cache.put(_bytes([1, 2]), sha256: _sha1);
-        expect((await cache.head(_sha1))!.pinnedBy, {'chat'});
+      test(
+        'keeps the bytes of a blob put again and refreshes uploadedAt',
+        () async {
+          await _at(10, () => cache.put(_hello));
+          await _at(20, () => cache.put(_hello));
 
-        await cache.put(_bytes([1, 2]), sha256: _sha1, pinBy: 'profile');
-        expect((await cache.head(_sha1))!.pinnedBy, {'chat', 'profile'});
+          final descriptor = (await cache.head(_helloSha))!;
+          expect(descriptor.size, 5);
+          expect(descriptor.uploadedAt.toUtc(), _time(20));
+          expect(await cache.get(_helloSha), _hello);
+          expect(await cache.list(), hasLength(1));
+        },
+      );
+
+      test('replaces the type of a blob put again only with a type', () async {
+        await cache.put(_hello, type: 'text/plain');
+
+        await cache.put(_hello);
+        expect((await cache.head(_helloSha))!.type, 'text/plain');
+
+        await cache.put(_hello, type: 'text/markdown');
+        expect((await cache.head(_helloSha))!.type, 'text/markdown');
+      });
+
+      test('keeps the holders of a blob put again and adds pinBy', () async {
+        await cache.put(_hello, pinBy: 'chat');
+        await cache.put(_hello);
+        expect((await cache.head(_helloSha))!.pinnedBy, {'chat'});
+
+        await cache.put(_hello, pinBy: 'profile');
+        expect((await cache.head(_helloSha))!.pinnedBy, {'chat', 'profile'});
       });
     });
 
     group('putStream', () {
       test('stores every chunk and computes the sha256', () async {
-        final chunks = Stream.fromIterable(['he'.codeUnits, 'llo'.codeUnits]);
-
         final descriptor = await _at(
           10,
-          () => cache.putStream(chunks, type: 'text/plain'),
+          () => cache.putStream(_chunks(['he', 'llo']), type: 'text/plain'),
         );
 
         final expected = {
-          'sha256': _sha1,
+          'sha256': _helloSha,
           'size': 5,
           'type': 'text/plain',
           'uploadedAt': _time(10),
           'pinnedBy': <String>{},
         };
         expect(_fields(descriptor), expected);
-        expect(_fields((await cache.head(_sha1))!), expected);
-        expect(await cache.get(_sha1), 'hello'.codeUnits);
+        expect(_fields((await cache.head(_helloSha))!), expected);
+        expect(await cache.get(_helloSha), _hello);
       });
 
-      test('uses the given sha256 and keeps the holders', () async {
-        await cache.put(_bytes([1]), sha256: _sha2, pinBy: 'chat');
+      test(
+        'accepts the sha256 the bytes hash to and keeps the holders',
+        () async {
+          await cache.put(_hello, pinBy: 'chat');
 
-        final descriptor = await cache.putStream(
-          Stream.fromIterable([
-            [1],
-            [2],
-          ]),
-          sha256: _sha2,
-          pinBy: 'profile',
+          final descriptor = await cache.putStream(
+            _chunks(['he', 'llo']),
+            sha256: _helloSha,
+            pinBy: 'profile',
+          );
+
+          expect(descriptor.pinnedBy, {'chat', 'profile'});
+          expect(await cache.get(_helloSha), _hello);
+        },
+      );
+
+      test('refuses a sha256 the bytes do not hash to', () async {
+        final stored = await cache.put(_world, pinBy: 'chat');
+
+        await expectLater(
+          cache.putStream(_chunks(['he', 'llo']), sha256: _worldSha),
+          _mismatch(expected: _worldSha, actual: _helloSha),
         );
 
-        expect(descriptor.pinnedBy, {'chat', 'profile'});
-        expect(await cache.get(_sha2), [1, 2]);
+        expect((await cache.list()).map(_fields), [_fields(stored)]);
+        expect(await cache.get(_worldSha), _world);
+      });
+
+      test('shows the blob only once the stream is done', () async {
+        final chunks = StreamController<List<int>>();
+        final stored = cache.putStream(chunks.stream, sha256: _helloSha);
+
+        chunks.add('he'.codeUnits);
+        await pumpEventQueue();
+        expect(await cache.head(_helloSha), isNull);
+        expect(await cache.list(), isEmpty);
+
+        chunks.add('llo'.codeUnits);
+        await chunks.close();
+        await stored;
+        expect(await cache.get(_helloSha), _hello);
+      });
+
+      test('stores nothing when the stream fails', () async {
+        await expectLater(cache.putStream(_failing()), throwsStateError);
+        await expectLater(
+          cache.putStream(_failing(), sha256: _helloSha),
+          throwsStateError,
+        );
+
+        expect(await cache.list(), isEmpty);
+      });
+
+      test('leaves a blob as it was when the stream fails', () async {
+        final stored = await _at(
+          10,
+          () => cache.put(_hello, type: 'text/plain', pinBy: 'chat'),
+        );
+
+        await _at(
+          20,
+          () => expectLater(
+            cache.putStream(_failing(), sha256: _helloSha, pinBy: 'profile'),
+            throwsStateError,
+          ),
+        );
+
+        expect(_fields((await cache.head(_helloSha))!), _fields(stored));
+        expect(await cache.get(_helloSha), _hello);
       });
 
       test('stores an empty stream', () async {
@@ -184,133 +315,157 @@ void runBlossomCacheTestSuite({
 
     group('get', () {
       test('returns null for a missing blob', () async {
-        expect(await cache.get(_sha1), isNull);
+        expect(await cache.get(_helloSha), isNull);
+      });
+
+      test('gives bytes whose change does not reach the blob', () async {
+        await cache.put(_hello);
+
+        final read = (await cache.get(_helloSha))!;
+        try {
+          read[0] = 0;
+        } on UnsupportedError catch (_) {}
+
+        expect(await cache.get(_helloSha), _hello);
       });
 
       test('leaves the descriptor as it was', () async {
-        final put = await _at(
-          10,
-          () => cache.put(_bytes([1, 2, 3]), sha256: _sha1, pinBy: 'chat'),
-        );
+        final put = await _at(10, () => cache.put(_hello, pinBy: 'chat'));
 
-        await _at(20, () => cache.get(_sha1));
+        await _at(20, () => cache.get(_helloSha));
 
-        expect(_fields((await cache.head(_sha1))!), _fields(put));
+        expect(_fields((await cache.head(_helloSha))!), _fields(put));
       });
     });
 
     group('getStream', () {
       test('reads the whole blob or a range', () async {
-        await cache.put(_bytes([1, 2, 3, 4, 5]), sha256: _sha1);
+        await cache.put(_hello);
 
-        expect(await _read(await cache.getStream(_sha1)), [1, 2, 3, 4, 5]);
-        expect(await _read(await cache.getStream(_sha1, start: 1, end: 4)), [
-          2,
-          3,
-          4,
-        ]);
-        expect(await _read(await cache.getStream(_sha1, start: 3)), [4, 5]);
-        expect(await _read(await cache.getStream(_sha1, start: 5)), isEmpty);
+        expect(await _read(await cache.getStream(_helloSha)), _hello);
+        expect(
+          await _read(await cache.getStream(_helloSha, start: 1, end: 4)),
+          'ell'.codeUnits,
+        );
+        expect(
+          await _read(await cache.getStream(_helloSha, start: 3)),
+          'lo'.codeUnits,
+        );
+        expect(
+          await _read(await cache.getStream(_helloSha, start: 5)),
+          isEmpty,
+        );
       });
 
       test('returns null for a missing blob', () async {
-        expect(await cache.getStream(_sha1), isNull);
+        expect(await cache.getStream(_helloSha), isNull);
       });
 
       test('throws a RangeError for a range outside the blob', () async {
-        await cache.put(_bytes([1, 2, 3]), sha256: _sha1);
+        await cache.put(_hello);
 
-        await expectLater(cache.getStream(_sha1, start: -1), throwsRangeError);
-        await expectLater(cache.getStream(_sha1, start: 4), throwsRangeError);
-        await expectLater(cache.getStream(_sha1, end: 4), throwsRangeError);
         await expectLater(
-          cache.getStream(_sha1, start: 2, end: 1),
+          cache.getStream(_helloSha, start: -1),
+          throwsRangeError,
+        );
+        await expectLater(
+          cache.getStream(_helloSha, start: 6),
+          throwsRangeError,
+        );
+        await expectLater(cache.getStream(_helloSha, end: 6), throwsRangeError);
+        await expectLater(
+          cache.getStream(_helloSha, start: 2, end: 1),
           throwsRangeError,
         );
       });
 
       test('leaves the descriptor as it was', () async {
-        final put = await _at(
-          10,
-          () => cache.put(_bytes([1, 2, 3]), sha256: _sha1, pinBy: 'chat'),
-        );
+        final put = await _at(10, () => cache.put(_hello, pinBy: 'chat'));
 
-        await _at(20, () async => _read(await cache.getStream(_sha1)));
+        await _at(20, () async => _read(await cache.getStream(_helloSha)));
 
-        expect(_fields((await cache.head(_sha1))!), _fields(put));
+        expect(_fields((await cache.head(_helloSha))!), _fields(put));
       });
     });
 
     group('head', () {
       test('returns null for a missing blob', () async {
-        expect(await cache.head(_sha1), isNull);
+        expect(await cache.head(_helloSha), isNull);
       });
     });
 
     group('delete', () {
       test('removes the blob and tells whether it was there', () async {
-        await cache.put(_bytes([9]), sha256: _sha1);
+        await cache.put(_hello);
 
-        expect(await cache.delete(_sha1), isTrue);
-        expect(await cache.delete(_sha1), isFalse);
-        expect(await cache.get(_sha1), isNull);
-        expect(await cache.head(_sha1), isNull);
+        expect(await cache.delete(_helloSha), isTrue);
+        expect(await cache.delete(_helloSha), isFalse);
+        expect(await cache.get(_helloSha), isNull);
+        expect(await cache.head(_helloSha), isNull);
         expect(await cache.list(), isEmpty);
       });
 
       test('ignores the pins', () async {
-        await cache.put(_bytes([1]), sha256: _sha1, pinBy: 'chat');
-        await cache.pin(_sha1);
+        await cache.put(_hello, pinBy: 'chat');
+        await cache.pin(_helloSha);
 
-        expect(await cache.delete(_sha1), isTrue);
-        expect(await cache.head(_sha1), isNull);
+        expect(await cache.delete(_helloSha), isTrue);
+        expect(await cache.head(_helloSha), isNull);
       });
     });
 
     group('pins', () {
       test('pin and unpin tell whether they changed something', () async {
-        await cache.put(_bytes([1]), sha256: _sha1);
+        await cache.put(_hello);
 
-        expect(await cache.pin(_sha1), isTrue);
-        expect((await cache.head(_sha1))!.pinnedBy, {
+        expect(await cache.pin(_helloSha), isTrue);
+        expect((await cache.head(_helloSha))!.pinnedBy, {
           BlossomCache.defaultHolder,
         });
-        expect(await cache.pin(_sha1), isFalse, reason: 'already pinned');
+        expect(await cache.pin(_helloSha), isFalse, reason: 'already pinned');
 
-        expect(await cache.unpin(_sha1), isTrue);
-        expect((await cache.head(_sha1))!.pinned, isFalse);
-        expect(await cache.unpin(_sha1), isFalse, reason: 'already unpinned');
+        expect(await cache.unpin(_helloSha), isTrue);
+        expect((await cache.head(_helloSha))!.pinned, isFalse);
+        expect(
+          await cache.unpin(_helloSha),
+          isFalse,
+          reason: 'already unpinned',
+        );
       });
 
       test('pin and unpin return false for a missing blob', () async {
-        expect(await cache.pin(_sha1), isFalse);
-        expect(await cache.unpin(_sha1), isFalse);
-        expect(await cache.head(_sha1), isNull);
+        expect(await cache.pin(_helloSha), isFalse);
+        expect(await cache.unpin(_helloSha), isFalse);
+        expect(await cache.head(_helloSha), isNull);
       });
 
       test('a blob stays pinned until every holder releases it', () async {
-        await cache.put(_bytes([1]), sha256: _sha1, pinBy: 'chat');
+        await cache.put(_hello, pinBy: 'chat');
 
-        expect(await cache.pin(_sha1, by: 'profile'), isTrue);
-        expect(await cache.pin(_sha1, by: 'chat'), isFalse, reason: 'held');
-        expect((await cache.head(_sha1))!.pinnedBy, {'chat', 'profile'});
+        expect(await cache.pin(_helloSha, by: 'profile'), isTrue);
+        expect(await cache.pin(_helloSha, by: 'chat'), isFalse, reason: 'held');
+        expect((await cache.head(_helloSha))!.pinnedBy, {'chat', 'profile'});
 
-        expect(await cache.unpin(_sha1, by: 'chat'), isTrue);
-        expect((await cache.head(_sha1))!.pinnedBy, {'profile'});
-        expect(await cache.unpin(_sha1, by: 'chat'), isFalse, reason: 'gone');
+        expect(await cache.unpin(_helloSha, by: 'chat'), isTrue);
+        expect((await cache.head(_helloSha))!.pinnedBy, {'profile'});
+        expect(
+          await cache.unpin(_helloSha, by: 'chat'),
+          isFalse,
+          reason: 'gone',
+        );
 
-        expect(await cache.unpin(_sha1, by: 'profile'), isTrue);
-        expect((await cache.head(_sha1))!.pinned, isFalse);
+        expect(await cache.unpin(_helloSha, by: 'profile'), isTrue);
+        expect((await cache.head(_helloSha))!.pinned, isFalse);
       });
 
       test('unpinAll releases one holder and counts the blobs', () async {
-        await cache.put(_bytes([1]), sha256: _sha1, pinBy: 'alice');
-        await cache.pin(_sha1, by: 'bob');
-        await cache.put(_bytes([2]), sha256: _sha2, pinBy: 'alice');
+        await cache.put(_hello, pinBy: 'alice');
+        await cache.pin(_helloSha, by: 'bob');
+        await cache.put(_world, pinBy: 'alice');
 
         expect(await cache.unpinAll('alice'), 2);
-        expect((await cache.head(_sha1))!.pinnedBy, {'bob'});
-        expect((await cache.head(_sha2))!.pinned, isFalse);
+        expect((await cache.head(_helloSha))!.pinnedBy, {'bob'});
+        expect((await cache.head(_worldSha))!.pinned, isFalse);
         expect(await cache.unpinAll('alice'), 0);
       });
     });
@@ -323,28 +478,23 @@ void runBlossomCacheTestSuite({
       test('gives the descriptor of every blob, as head does', () async {
         await _at(
           10,
-          () => cache.put(
-            _bytes([1]),
-            sha256: _sha1,
-            type: 'text/plain',
-            pinBy: 'chat',
-          ),
+          () => cache.put(_hello, type: 'text/plain', pinBy: 'chat'),
         );
-        await _at(20, () => cache.put(_bytes([2, 2]), sha256: _sha2));
+        await _at(20, () => cache.put(_world));
 
         expect(
           (await cache.list()).map(_fields),
           unorderedEquals([
             {
-              'sha256': _sha1,
-              'size': 1,
+              'sha256': _helloSha,
+              'size': 5,
               'type': 'text/plain',
               'uploadedAt': _time(10),
               'pinnedBy': {'chat'},
             },
             {
-              'sha256': _sha2,
-              'size': 2,
+              'sha256': _worldSha,
+              'size': 5,
               'type': null,
               'uploadedAt': _time(20),
               'pinnedBy': <String>{},
@@ -356,14 +506,14 @@ void runBlossomCacheTestSuite({
 
     group('clearAllLocalData', () {
       test('removes every blob, pinned ones included', () async {
-        await cache.put(_bytes([1, 2, 3]), sha256: _sha1, pinBy: 'chat');
-        await cache.put(_bytes([4, 5]), sha256: _sha2);
+        await cache.put(_hello, pinBy: 'chat');
+        await cache.put(_world);
 
         await cache.clearAllLocalData();
 
         expect(await cache.list(), isEmpty);
-        expect(await cache.get(_sha1), isNull);
-        expect(await cache.head(_sha2), isNull);
+        expect(await cache.get(_helloSha), isNull);
+        expect(await cache.head(_worldSha), isNull);
       });
 
       test('does nothing on an empty cache', () async {
@@ -373,12 +523,15 @@ void runBlossomCacheTestSuite({
       });
 
       test('leaves the cache usable', () async {
-        await cache.put(_bytes([1]), sha256: _sha1);
+        await cache.put(_hello, type: 'text/plain', pinBy: 'chat');
         await cache.clearAllLocalData();
 
-        await cache.put(_bytes([7]), sha256: _sha1);
+        await cache.put(_hello);
 
-        expect(await cache.get(_sha1), [7]);
+        expect(await cache.get(_helloSha), _hello);
+        final descriptor = (await cache.head(_helloSha))!;
+        expect(descriptor.type, isNull);
+        expect(descriptor.pinned, isFalse);
       });
     });
 
@@ -388,64 +541,64 @@ void runBlossomCacheTestSuite({
       test('keeps the blobs and their descriptors', () async {
         await _at(
           10,
-          () => cache.put(
-            _bytes([1, 2, 3]),
-            sha256: _sha1,
-            type: 'image/png',
-            pinBy: 'chat',
-          ),
+          () => cache.put(_hello, type: 'text/plain', pinBy: 'chat'),
         );
         await _at(
           20,
           () => cache.putStream(
-            Stream.fromIterable([
-              [4],
-              [5, 6],
-            ]),
-            sha256: _sha2,
+            _chunks(['wo', 'rld']),
+            sha256: _worldSha,
             pinBy: 'profile',
           ),
         );
         await _at(30, () => cache.put(Uint8List(0)));
-        await cache.pin(_sha1, by: 'profile');
+        await cache.pin(_helloSha, by: 'profile');
         final before = (await cache.list()).map(_fields).toList();
 
         await reopen();
 
         expect((await cache.list()).map(_fields), unorderedEquals(before));
-        expect(await cache.get(_sha1), [1, 2, 3]);
-        expect(await _read(await cache.getStream(_sha2)), [4, 5, 6]);
+        expect(await cache.get(_helloSha), _hello);
+        expect(await _read(await cache.getStream(_worldSha)), _world);
         expect(await cache.get(_emptySha), isEmpty);
       });
 
-      test('keeps the bytes that replaced others', () async {
-        await _at(10, () => cache.put(_bytes([1]), sha256: _sha1));
-        await _at(20, () => cache.put(_bytes([1, 2]), sha256: _sha1));
+      test('keeps what putting a blob again changed', () async {
+        await _at(
+          10,
+          () => cache.put(_hello, type: 'text/plain', pinBy: 'chat'),
+        );
+        await _at(20, () => cache.put(_hello, pinBy: 'profile'));
 
         await reopen();
 
-        expect(await cache.get(_sha1), [1, 2]);
-        expect((await cache.head(_sha1))!.uploadedAt.toUtc(), _time(20));
+        expect(_fields((await cache.head(_helloSha))!), {
+          'sha256': _helloSha,
+          'size': 5,
+          'type': 'text/plain',
+          'uploadedAt': _time(20),
+          'pinnedBy': {'chat', 'profile'},
+        });
       });
 
       test('keeps what delete, unpin and unpinAll removed', () async {
-        await cache.put(_bytes([1]), sha256: _sha1, pinBy: 'chat');
-        await cache.put(_bytes([2]), sha256: _sha2, pinBy: 'chat');
-        await cache.pin(_sha2, by: 'profile');
-        await cache.pin(_sha2, by: 'drafts');
-        await cache.delete(_sha1);
-        await cache.unpin(_sha2, by: 'chat');
+        await cache.put(_hello, pinBy: 'chat');
+        await cache.put(_world, pinBy: 'chat');
+        await cache.pin(_worldSha, by: 'profile');
+        await cache.pin(_worldSha, by: 'drafts');
+        await cache.delete(_helloSha);
+        await cache.unpin(_worldSha, by: 'chat');
         await cache.unpinAll('profile');
 
         await reopen();
 
-        expect(await cache.head(_sha1), isNull);
-        expect((await cache.head(_sha2))!.pinnedBy, {'drafts'});
+        expect(await cache.head(_helloSha), isNull);
+        expect((await cache.head(_worldSha))!.pinnedBy, {'drafts'});
       });
 
       test('stays empty after clearAllLocalData', () async {
-        await cache.put(_bytes([1]), sha256: _sha1, pinBy: 'chat');
-        await cache.put(_bytes([2]), sha256: _sha2);
+        await cache.put(_hello, pinBy: 'chat');
+        await cache.put(_world);
         await cache.clearAllLocalData();
 
         await reopen();

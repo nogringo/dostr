@@ -4,7 +4,7 @@ The cache interface for [Blossom](https://github.com/hzrd149/blossom) blobs in D
 
 This package stores nothing on disk. Persistent storage depends on the platform and on the app (SQLite, IndexedDB, plain files, ...), so you extend `BlossomCache` on top of the storage your app already uses (see [Custom backends](#custom-backends)). A library can then accept a `BlossomCache` without pulling a database into its users' apps.
 
-Blobs are addressed by their sha256 hash. The cache computes the hash from the bytes by default; callers that already have one (e.g. from a Blossom server response, or from a faster platform digest like `crypto.subtle.digest` on web) can pass it via the `sha256:` parameter to skip the computation. Supplied hashes are trusted as-is and not verified.
+A blob's key is the lowercase hex sha256 of its bytes, which the cache computes, so it only ever holds bytes under their own hash. A caller that expects a hash, such as the one it asked a server for, passes it as `sha256:`: the cache checks the bytes against it and throws a `BlossomCacheHashMismatchException` when they do not match. Every method that takes a key throws an `ArgumentError` when it is not 64 lowercase hex characters.
 
 ## Usage
 
@@ -22,7 +22,7 @@ Then:
 final descriptor = await cache.put(bytes, type: 'image/png');
 final sha = descriptor.sha256;
 
-// Or, when you already have it:
+// Or, checked against the hash you expect:
 await cache.put(bytes, sha256: sha, type: 'image/png');
 
 final read = await cache.get(sha);    // Uint8List?
@@ -60,6 +60,8 @@ await cache.putStream(response.stream, sha256: sha, type: 'video/mp4');
 // Bytes 1000 to 1999, or null if the blob is absent.
 final range = await cache.getStream(sha, start: 1000, end: 2000);
 ```
+
+The blob appears once the stream is done and its hash checked. If the stream fails, the cache is left as it was and `putStream` throws the stream's error.
 
 `start` and `end` work like in `List.sublist`: `end` is exclusive and defaults to the blob's size, and a range outside the blob throws a `RangeError`.
 
@@ -105,7 +107,11 @@ The interface has no size limit and records no read. A backend that needs a limi
 
 Every implementation must follow these rules:
 
-- `put` and `putStream` use the given `sha256` as the key, without verifying it, and `sha256Hex(bytes)` when none is given. Putting an existing key replaces the bytes, refreshes `uploadedAt`, and keeps the existing holders, plus `pinBy` if set.
+- Every method that takes a key throws an `ArgumentError` when it is not 64 lowercase hex characters. `checkSha256Hex` makes that check.
+- `put` and `putStream` store the bytes under the key `sha256Hex(bytes)` gives. When a `sha256` is given and the bytes hash to something else, they throw a `BlossomCacheHashMismatchException` and store nothing. A backend may hash however it likes, such as with `crypto.subtle.digest` on web, as long as it gets the same key.
+- Putting a blob already stored keeps its bytes, refreshes `uploadedAt`, replaces the type only when one is given, and keeps the existing holders, plus `pinBy` if set.
+- `putStream` shows the blob only once the stream is done and its hash checked. If the stream fails, the cache is left as it was and the future completes with the stream's error.
+- Changing the bytes given to `put` never changes the stored blob, and neither does changing the bytes `get` returns, which may be read-only.
 - `getStream` takes `start` and `end` like `List.sublist`, and its future throws a `RangeError` for a range outside the blob.
 - `delete` ignores pins. Eviction, if the backend does any, skips pinned blobs.
 - `pin` and `unpin` return `true` only when they changed something, and `false` for a missing blob. `unpinAll` returns the number of blobs that lost a pin.
