@@ -62,13 +62,15 @@ class QueuedUpload {
   /// attempts.
   final List<BlossomServerUrl> ackedServers;
 
-  /// Last error seen per server still owed an answer. Cleared on ack.
+  /// Last error seen per server still owed an answer, those of
+  /// [forcedServers] included. Cleared on ack.
   final Map<BlossomServerUrl, String> lastErrors;
 
   /// Servers that refused the blob for good, with their answer: an HTTP 413
   /// (too large) or 415 (type not accepted), to the upload or to the BUD-06
   /// check before it. They are no longer sent the blob until `reupload`
-  /// clears the refusal.
+  /// clears the refusal. A server that refuses a `reupload` push after
+  /// accepting the blob is listed here too, and keeps its ack.
   final Map<BlossomServerUrl, String> rejectedServers;
 
   /// Number of delivery attempts that have completed (success or failure)
@@ -97,11 +99,12 @@ class QueuedUpload {
   /// Wall-clock millis (since epoch) when this record was first persisted.
   final int createdAt;
 
-  /// Override for the *next* attempt only: when non-null, the worker sends
-  /// the blob to these servers, even those that already accepted it. Set by
-  /// `UploadQueue.reupload`, cleared by the attempt that sends it. Existence
-  /// is what makes a delivered entry eligible for one more push without
-  /// rewriting its history.
+  /// Servers `UploadQueue.reupload` pushes the blob to again, even those that
+  /// already accepted it, or null when there are none. Each leaves the list
+  /// once it accepts or refuses the blob. Until then it is owed an answer
+  /// like any other server: retried with backoff, its failure in
+  /// [lastErrors]. Existence is what makes a delivered entry eligible for
+  /// more pushes without rewriting its history.
   final List<BlossomServerUrl>? forcedServers;
 
   /// Pushes `reupload` queued in this run, so that an attempt consumes only
@@ -291,6 +294,17 @@ extension QueuedUploadInternals on QueuedUpload {
       pushes: pushes ?? _pushes,
     );
   }
+
+  /// Whether the queue still sends the blob: the record is pending, or a
+  /// `reupload` push is owed an answer.
+  bool get toSend =>
+      status == QueuedUploadStatus.pending || forcedServers != null;
+
+  /// Whether an answer of [server] still counts: it has not accepted the
+  /// blob, or a `reupload` pushes to it.
+  bool awaitsAnswerFrom(BlossomServerUrl server) =>
+      !ackedServers.contains(server) ||
+      (forcedServers?.contains(server) ?? false);
 
   /// Whether every server accepted the blob or refused it for good, and no
   /// server set is left to resolve.

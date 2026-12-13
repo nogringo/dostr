@@ -178,7 +178,7 @@ void main() {
       await queue.dispose();
     });
 
-    test('a refusal never overrides an ack', () async {
+    test('a refusal of a reupload keeps the ack', () async {
       fake.ackAll([_a]);
       final queue = queueWith();
 
@@ -192,9 +192,10 @@ void main() {
         (r) => r.attempts == 2 && r.forcedServers == null,
       );
 
-      expect(record.status, QueuedUploadStatus.delivered);
+      expect(record.status, QueuedUploadStatus.rejected);
       expect(record.ackedServers, [_a]);
-      expect(record.rejectedServers, isEmpty);
+      expect(record.rejectedServers, {_a: 'HTTP 413'});
+      expect((await cache.head(sha))!.pinned, isFalse);
 
       await queue.dispose();
     });
@@ -378,6 +379,98 @@ void main() {
         expect(await verifier.verify(event), isTrue);
       }
       expect(events.first.pubkey, isNot(events.last.pubkey));
+
+      await queue.dispose();
+    });
+
+    test(
+      'the retries of a record under an account reuse its authorization',
+      () async {
+        fake.fail(_a);
+        final queue = queueWith();
+
+        await queue.enqueue(
+          sha256: sha,
+          serverSet: const UrlSet.explicit([_a]),
+          account: alice,
+        );
+        await queue.sync();
+        await queue.sync();
+
+        expect(fake.calls, hasLength(2));
+        expect(fake.calls.last.header, fake.calls.first.header);
+        expect(accounts.signers[alice]!.signatures, 1);
+
+        await queue.dispose();
+      },
+    );
+
+    test('a server the authorization does not cover gets a new one', () async {
+      fake
+        ..fail(_a)
+        ..ackAll([_b]);
+      final queue = queueWith();
+
+      await queue.enqueue(
+        sha256: sha,
+        serverSet: const UrlSet.explicit([_a]),
+        account: alice,
+      );
+      await queue.sync();
+      await queue.reupload(sha, account: alice, server: _b);
+      await queue.sync();
+
+      expect(accounts.signers[alice]!.signatures, 2);
+      expect(fake.calls.last.servers, unorderedEquals([_a, _b]));
+      expect(fake.calls.last.authorization['tags'], [
+        ['t', 'upload'],
+        ['x', sha],
+        ['expiration', isA<String>()],
+        ['server', 'b'],
+        ['server', 'a'],
+      ]);
+
+      await queue.dispose();
+    });
+
+    test('an authorization is signed again after 12 hours', () async {
+      fake.fail(_a);
+      var now = 1700000000000;
+      final queue = queueWith(now: () => now);
+
+      await queue.enqueue(
+        sha256: sha,
+        serverSet: const UrlSet.explicit([_a]),
+        account: alice,
+      );
+      await queue.sync();
+      now += const Duration(hours: 12).inMilliseconds - 1;
+      await queue.sync();
+      expect(accounts.signers[alice]!.signatures, 1);
+
+      now += 1;
+      await queue.sync();
+      expect(accounts.signers[alice]!.signatures, 2);
+      expect(fake.calls.last.authorization['created_at'], now ~/ 1000);
+
+      await queue.dispose();
+    });
+
+    test('a clock set back signs the authorization again', () async {
+      fake.fail(_a);
+      var now = 1700000000000;
+      final queue = queueWith(now: () => now);
+
+      await queue.enqueue(
+        sha256: sha,
+        serverSet: const UrlSet.explicit([_a]),
+        account: alice,
+      );
+      await queue.sync();
+      now -= 1000;
+      await queue.sync();
+
+      expect(accounts.signers[alice]!.signatures, 2);
 
       await queue.dispose();
     });

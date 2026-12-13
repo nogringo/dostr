@@ -43,7 +43,8 @@ final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 ///    account cannot sign. A record queued under none is signed by a
 ///    throwaway key.
 ///  - The queue talks to the servers itself: BUD-06 `HEAD /upload`, then
-///    BUD-02 `PUT /upload`, authorized by one kind 24242 event per attempt.
+///    BUD-02 `PUT /upload`, authorized by a kind 24242 event, which the later
+///    attempts of a record queued under an account reuse for 12 hours.
 ///  - Neither the signature nor the upload has a timeout: a remote signer may
 ///    wait on its user, and a slow link may take hours. An upload ends when
 ///    the network fails it, or when `remove`, a `clear*` method or `dispose`
@@ -87,6 +88,9 @@ class UploadQueue {
   /// that the attempt does not put them off by a backoff.
   final Set<String> _madeDue = {};
   final Set<Future<void>> _scans = {};
+
+  /// The authorization the attempts of each record reuse, by key.
+  final Map<String, _Authorization> _authorizations = {};
   bool _disposed = false;
 
   /// A queue that keeps its records in [store] and reads the blobs from
@@ -357,8 +361,10 @@ class UploadQueue {
   ///
   /// `ackedServers` is monotonic and append-only over a record's lifetime: a
   /// server that has confirmed receipt stays confirmed forever. `reupload`
-  /// never clears acks; it sets a one-shot `forcedServers` override that the
-  /// next attempt consumes.
+  /// never clears acks; it lists the servers to push to in `forcedServers`.
+  /// Each is owed an answer until it accepts or refuses the blob, and is
+  /// retried with backoff meanwhile, its failure in `lastErrors`. A refusal
+  /// lists it in `rejectedServers`, its ack kept.
   ///
   /// - `server == null`: schedules an immediate attempt that pushes to every
   ///   server in the record's `servers` list, including those already acked.
@@ -372,10 +378,12 @@ class UploadQueue {
   ///   refuses it.
   ///
   /// The attempt also retries the servers a pending record still owes, as any
-  /// attempt does.
+  /// attempt does. The queue pins the blob until every server it pushes to
+  /// has answered.
   ///
   /// [account] selects which record to push, matching the value passed to
-  /// [enqueue]. Returns `null` if no such record exists.
+  /// [enqueue]. Returns `null` if no such record exists. The blob must still
+  /// be in the [BlossomCache], or this throws a [StateError].
   Future<QueuedUpload?> reupload(
     String sha256, {
     String? account,
@@ -398,7 +406,13 @@ class UploadQueue {
     final key = QueuedUpload.keyFor(sha256: sha256, account: account);
     final updated = await _store.update(
       key,
-      (current) {
+      (current) async {
+        if (await _cache.head(sha256) == null) {
+          throw StateError(
+            'blob $sha256 is not in the cache: put it there again before '
+            'pushing it',
+          );
+        }
         if (serverUrl == null) {
           return current.copyWith(
             forcedServers: current.servers.isEmpty
@@ -423,9 +437,7 @@ class UploadQueue {
       },
       afterStored: (stored) async {
         await _keepDue(stored);
-        if (stored.status == QueuedUploadStatus.pending) {
-          await _cache.pin(sha256, by: _holderFor(account));
-        }
+        await _cache.pin(sha256, by: _holderFor(account));
       },
     );
     if (updated != null) _request(key);
@@ -472,11 +484,11 @@ class UploadQueue {
     for (final record in attempted) {
       final current = await _store.get(record.key);
       if (current == null) continue;
-      final bucket = switch (current.status) {
-        QueuedUploadStatus.pending => failed,
-        QueuedUploadStatus.delivered => delivered,
-        QueuedUploadStatus.rejected => rejected,
-      };
+      final bucket = current.toSend
+          ? failed
+          : current.status == QueuedUploadStatus.rejected
+          ? rejected
+          : delivered;
       bucket.add(current);
     }
     return SyncReport(
@@ -650,8 +662,7 @@ class UploadQueue {
     try {
       var record = await _store.get(key);
       if (record == null ||
-          (record.status != QueuedUploadStatus.pending &&
-              record.forcedServers == null) ||
+          !record.toSend ||
           // Signing as the wrong account is worse than not uploading at all.
           !_canSign(record)) {
         return;
@@ -696,10 +707,9 @@ class UploadQueue {
   /// `reupload` forced, then records what the attempt did.
   Future<void> _push(String key, Completer<void> cancellation) async {
     final record = await _store.get(key);
-    if (record == null) return;
+    if (record == null || !record.toSend) return;
     final forced = record.forcedServers;
     final pending = record.status == QueuedUploadStatus.pending;
-    if (!pending && forced == null) return;
     final push = forced == null ? null : record.pushes;
     final targets = {
       ...?forced,
@@ -709,7 +719,7 @@ class UploadQueue {
       await _store.update(
         key,
         (current) => _settled(current, push),
-        afterStored: _releasePinIfSettled,
+        afterStored: _releasePinIfDone,
       );
       return;
     }
@@ -729,6 +739,7 @@ class UploadQueue {
               targets,
               descriptor.size,
               authorization,
+              push,
               cancellation.future,
             );
       if (cancellation.isCompleted) return;
@@ -754,7 +765,7 @@ class UploadQueue {
               ),
               cancellation.future,
             ).then((answer) async {
-              if (answer != null) await _save(key, server, answer);
+              if (answer != null) await _save(key, server, answer, push);
             }),
         ]);
       }
@@ -773,29 +784,25 @@ class UploadQueue {
         answered: answered,
         attemptError: attemptError,
         startedAt: startedAt,
-        push: push,
       ),
-      afterStored: _releasePinIfSettled,
+      afterStored: _releasePinIfDone,
     );
   }
 
   /// [current] once an attempt that started at [startedAt] sent the blob to
-  /// [targets], of which [answered] answered. A target that did not answer
-  /// gets [attemptError]. The push `reupload` queued is consumed when it is
-  /// the one [push] counted, and a record that `enqueue` or `reupload` made
-  /// due meanwhile stays due.
+  /// [targets], of which [answered] answered. A target still owed an answer
+  /// that did not answer gets [attemptError]. A record that `enqueue` or
+  /// `reupload` made due meanwhile stays due.
   QueuedUpload _recordAttempt(
     QueuedUpload current, {
     required List<BlossomServerUrl> targets,
     required Set<BlossomServerUrl> answered,
     required String? attemptError,
     required int startedAt,
-    required int? push,
   }) {
     final errors = Map.of(current.lastErrors);
     for (final target in targets) {
-      if (!answered.contains(target) &&
-          !current.ackedServers.contains(target)) {
+      if (!answered.contains(target) && current.awaitsAnswerFrom(target)) {
         errors[target] = attemptError ?? 'no answer';
       }
     }
@@ -807,13 +814,12 @@ class UploadQueue {
       attempts: attempts,
       firstAttemptAt: current.firstAttemptAt ?? startedAt,
       lastAttemptAt: startedAt,
-      nextAttemptAt: settled
+      nextAttemptAt: settled && current.forcedServers == null
           ? startedAt
           : _madeDue.remove(current.key)
           ? current.nextAttemptAt
           : now + _backoff(attempts).inMilliseconds,
       deliveredAt: settled ? (current.deliveredAt ?? now) : null,
-      clearForcedServers: push != null && current.pushes == push,
     );
   }
 
@@ -830,44 +836,70 @@ class UploadQueue {
   }
 
   /// Saves [server]'s answer as soon as it comes back, so a slower server
-  /// never holds back the others.
+  /// never holds back the others. An ack or a refusal ends the push to
+  /// [server] `reupload` queued, when it is the one [push] counted.
   Future<void> _save(
     String key,
     BlossomServerUrl server,
     blossom.BlossomAnswer answer,
+    int? push,
   ) => _store.update(key, (current) {
+    if (!answer.isSuccess && !current.awaitsAnswerFrom(server)) return null;
     final errors = Map.of(current.lastErrors);
+    if (!answer.isSuccess && !answer.isRefusal) {
+      return current.copyWith(lastErrors: errors..[server] = '$answer');
+    }
     final rejected = Map.of(current.rejectedServers);
     if (answer.isSuccess) {
-      return current.copyWith(
-        ackedServers: {...current.ackedServers, server}.toList(),
-        lastErrors: errors..remove(server),
-        rejectedServers: rejected..remove(server),
-      );
-    }
-    if (current.ackedServers.contains(server)) return null;
-    if (answer.isRefusal) {
-      rejected[server] = answer.toString();
-      errors.remove(server);
+      rejected.remove(server);
     } else {
-      errors[server] = answer.toString();
+      rejected[server] = '$answer';
     }
-    return current.copyWith(lastErrors: errors, rejectedServers: rejected);
+    final ended =
+        push == current.pushes &&
+        (current.forcedServers?.contains(server) ?? false);
+    final forced = ended ? ([...?current.forcedServers]..remove(server)) : null;
+    return current.copyWith(
+      ackedServers: answer.isSuccess
+          ? {...current.ackedServers, server}.toList()
+          : null,
+      lastErrors: errors..remove(server),
+      rejectedServers: rejected,
+      forcedServers: forced,
+      clearForcedServers: forced != null && forced.isEmpty,
+    );
   });
 
   /// Covers a signer waiting on its user and an upload taking hours. The event
   /// is scoped to the blob and its servers, so a replay can only send it there.
   static const _authorizationValidity = Duration(days: 1);
 
-  /// Signs the one kind 24242 event every request of this attempt carries, as
-  /// [record]'s account or as a throwaway key, and returns its header. Returns
-  /// null when [cancellation] completes before the signer answers.
+  /// Half of [_authorizationValidity], so that a reused authorization still
+  /// has 12 hours to run.
+  static const _authorizationReuse = Duration(hours: 12);
+
+  /// The header of the kind 24242 event every request of this attempt
+  /// carries. A record queued under an account reuses the one an earlier
+  /// attempt signed, while it covers [targets] and is not older than
+  /// [_authorizationReuse], so that a remote signer is not asked on every
+  /// retry. Otherwise signs one as [record]'s account, or as a new throwaway
+  /// key for a record queued under none. Returns null when [cancellation]
+  /// completes before the signer answers.
   Future<String?> _authorize(
     QueuedUpload record,
     List<BlossomServerUrl> targets,
     Completer<void> cancellation,
   ) async {
+    final now = _now();
+    final domains = blossom.serverDomains(targets);
     final account = record.account;
+    if (account != null) {
+      _authorizations.removeWhere((_, a) => !a.reusableAt(now));
+      if (_authorizations[record.key] case final reused?
+          when reused.domains.containsAll(domains)) {
+        return reused.header;
+      }
+    }
     final signer = account == null
         ? _signerFactory!.createWithNewKeyPair()
         : _accounts?.getAccount(account) ??
@@ -875,8 +907,8 @@ class UploadQueue {
     final event = blossom.uploadAuthorization(
       pubkey: account ?? signer.publicKey,
       sha256: record.sha256,
-      servers: targets,
-      createdAt: _now() ~/ 1000,
+      domains: domains,
+      createdAt: now ~/ 1000,
       validity: _authorizationValidity,
     );
     final signed = await Future.any<Nip01Event?>([
@@ -887,7 +919,11 @@ class UploadQueue {
     if (signed.pubkey != event.pubkey) {
       throw StateError('signed as ${signed.pubkey} instead of ${event.pubkey}');
     }
-    return blossom.authorizationHeader(signed);
+    final header = blossom.authorizationHeader(signed);
+    if (account != null) {
+      _authorizations[record.key] = _Authorization(header, domains, now);
+    }
+    return header;
   }
 
   /// Asks [targets] about [record]'s blob before it is sent (BUD-06), saves
@@ -898,6 +934,7 @@ class UploadQueue {
     List<BlossomServerUrl> targets,
     int size,
     String authorization,
+    int? push,
     Future<void> cancelled,
   ) async {
     final answers = await Future.wait([
@@ -919,7 +956,7 @@ class UploadQueue {
     final refused = <BlossomServerUrl>{};
     for (final (i, answer) in answers.indexed) {
       if (answer != null && answer.isRefusal) {
-        await _save(record.key, targets[i], answer);
+        await _save(record.key, targets[i], answer, push);
         refused.add(targets[i]);
       }
     }
@@ -979,7 +1016,7 @@ class UploadQueue {
         now: _now(),
         backoff: _backoff,
       ),
-      afterStored: _releasePinIfSettled,
+      afterStored: _releasePinIfDone,
     );
     if (updated == null || updated.pendingServerSet != null) return null;
     return updated;
@@ -1009,8 +1046,8 @@ class UploadQueue {
   String _holderFor(String? account) =>
       account == null ? _pinHolder : '$_pinHolder:$account';
 
-  Future<void> _releasePinIfSettled(QueuedUpload stored) async {
-    if (stored.deliveredAt == null) return;
+  Future<void> _releasePinIfDone(QueuedUpload stored) async {
+    if (stored.toSend) return;
     await _cache.unpin(stored.sha256, by: _holderFor(stored.account));
   }
 
@@ -1019,6 +1056,21 @@ class UploadQueue {
       throw StateError('the UploadQueue was disposed');
     }
   }
+}
+
+/// An authorization header, signed at [signedAt] for the servers of
+/// [domains].
+final class _Authorization {
+  final String header;
+  final Set<String> domains;
+  final int signedAt;
+
+  const _Authorization(this.header, this.domains, this.signedAt);
+
+  /// A clock set back before [signedAt] signs again rather than trust it.
+  bool reusableAt(int now) =>
+      signedAt <= now &&
+      now - signedAt < UploadQueue._authorizationReuse.inMilliseconds;
 }
 
 class _MissingBlob implements Exception {

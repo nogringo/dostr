@@ -83,12 +83,12 @@ class QueueStore {
   /// [mutate] leaves the record unchanged.
   Future<QueuedUpload?> update(
     String key,
-    QueuedUpload? Function(QueuedUpload current) mutate, {
+    FutureOr<QueuedUpload?> Function(QueuedUpload current) mutate, {
     AfterStored? afterStored,
   }) => _serialized(() async {
     final current = await _read(key);
     if (current == null) return null;
-    final next = mutate(current);
+    final next = await mutate(current);
     if (next == null) return current;
     await _store(next);
     await afterStored?.call(next);
@@ -145,8 +145,8 @@ class QueueStore {
   });
 
   /// Records eligible for an attempt right now: either still pending (server
-  /// set unresolved included), or settled but carrying a
-  /// [QueuedUpload.forcedServers] override that hasn't been consumed yet.
+  /// set unresolved included), or settled with [QueuedUpload.forcedServers]
+  /// a `reupload` push still owes.
   /// Sorted in the order they were queued. A record due further ahead than
   /// [longestWait] is due now, see [waitOver].
   Future<List<QueuedUpload>> findDue({
@@ -322,8 +322,7 @@ class QueueStore {
       record.createdAt,
       _summaries[key]?.sequence ?? _nextSequence++,
     );
-    if (record.status == QueuedUploadStatus.pending ||
-        record.forcedServers != null) {
+    if (record.toSend) {
       _active[key] = record;
     } else {
       _active.remove(key);

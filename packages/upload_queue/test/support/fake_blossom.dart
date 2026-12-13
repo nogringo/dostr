@@ -6,7 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 /// The requests of one attempt, as the servers saw them: those carrying the
-/// same authorization, which the queue signs once per attempt.
+/// same authorization, until a server gets it again, since later attempts
+/// may reuse it.
 typedef FakeAttempt = ({
   List<String> servers,
   String? sha256,
@@ -112,13 +113,19 @@ class FakeBlossom {
       http.Response('', statusCode, headers: {'x-reason': ?reason});
 
   List<FakeAttempt> _attempts(List<http.Request> requests) {
-    final byAuthorization = <String, List<http.Request>>{};
+    final groups = <List<http.Request>>[];
+    final latest = <String, List<http.Request>>{};
     for (final request in requests) {
       final id = decodeAuthorization(request)['id'] as String;
-      byAuthorization.putIfAbsent(id, () => []).add(request);
+      final group = latest[id];
+      if (group == null || group.any((r) => r.url == request.url)) {
+        groups.add(latest[id] = [request]);
+      } else {
+        group.add(request);
+      }
     }
     return [
-      for (final group in byAuthorization.values)
+      for (final group in groups)
         _attempt(group, decodeAuthorization(group.first)),
     ];
   }

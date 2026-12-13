@@ -196,8 +196,10 @@ await queue.dispose();
 ### `reupload(sha256, {String? account, String? server})`
 
 `ackedServers` is monotonic.
-`reupload` never rewrites the past; it queues a one-shot push via a transient `forcedServers` override that the next attempt consumes.
-It returns `null` if no such record exists.
+`reupload` never rewrites the past; it lists the servers to push to in `forcedServers`.
+Each stays there until it accepts or refuses the blob, and is retried with backoff meanwhile like any server owed an answer, its failure in `lastErrors`.
+A refusal moves it to `rejectedServers`, its ack kept, so the record settles as `rejected`.
+It returns `null` if no such record exists, and throws a `StateError` if the blob is no longer in the cache, which may evict it once the record settled.
 
  - `reupload(sha256)`: schedules an immediate push to **every** server in the record's `servers` list, including those that already accepted it. Useful when you suspect a server dropped your blob. Acks and `deliveredAt` are kept regardless of the new attempt's outcome.
  - `reupload(sha256, server: s)`: pushes to that server, along with the servers the record still owes if it is pending. If `s` is new to the record, it joins the target list and the record goes back to pending until `s` answers. If `s` was already there, the historical state is kept. A `server` that is not an http or https url throws an `ArgumentError`.
@@ -214,7 +216,8 @@ The blobs stay in the cache either way: only the queue's pins are released.
 
 ### Pin ownership
 
-The queue pins the blob in the `BlossomCache` while a record is pending, and releases the pin once it settles, `delivered` or `rejected`.
+The queue pins the blob in the `BlossomCache` while it still sends it: while a record is pending, or while a server `reupload` pushes to has not answered.
+It releases the pin once the record settles, `delivered` or `rejected`, and the push is over.
 It pins under its own holder, `pinHolder` (`dostr_upload_queue` by default), followed by `:` and the account for a record queued under one, so each record owns exactly one pin.
 **It never touches pins held by anyone else**: pin the blob yourself, before or after `upload()`, and your pin survives delivery.
 Keep `pinHolder` stable across restarts, and give each queue sharing a cache its own.
@@ -241,11 +244,11 @@ The check carries the same authorization as the upload, so it costs no extra sig
 The queue talks to Blossom servers itself, over `package:http`.
 Each attempt:
 
-1. Signs one kind 24242 event (BUD-11): `t` set to `upload`, `x` set to the blob's sha256, an `expiration` 24 hours ahead, and one `server` tag per target domain, so the token is only valid for this blob on these servers. It travels in `Authorization: Nostr <token>`, base64url without padding.
+1. Signs one kind 24242 event (BUD-11): `t` set to `upload`, `x` set to the blob's sha256, an `expiration` 24 hours ahead, and one `server` tag per target domain, so the token is only valid for this blob on these servers. It travels in `Authorization: Nostr <token>`, base64url without padding. The later attempts of a record queued under an account reuse it for 12 hours, as long as it covers their servers, which leaves it 12 hours to run. A record queued under none gets a new throwaway key each attempt.
 2. For a blob of at least `checkUploadMinSize` bytes, sends `HEAD /upload` to every target with `X-SHA-256`, `X-Content-Length` and `X-Content-Type` (BUD-06).
 3. Sends `PUT /upload` to the targets that did not refuse, with `X-SHA-256` and `Content-Type` (BUD-02). Any 2xx is an ack.
 
-With a remote signer, that is one prompt per attempt, however many servers it reaches.
+With a remote signer, that is one prompt per record every 12 hours at most, however many servers it reaches and however many retries it takes, plus one when `enqueue` or `reupload` adds a server it does not cover.
 Each attempt sends the blob to every target at once, and each answer is saved as soon as it comes back, so a slow server does not hold back the acks of the others.
 
 Neither the signature nor the upload has a timeout.

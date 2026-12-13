@@ -38,12 +38,17 @@ class BlossomAnswer {
   };
 }
 
-/// The unsigned kind 24242 event authorizing an upload of [sha256] to
-/// [servers] (BUD-11), scoped to their domains.
+/// The domains of [servers], which an authorization is scoped to.
+Set<String> serverDomains(Iterable<BlossomServerUrl> servers) => {
+  for (final s in servers) Uri.parse(s).host,
+};
+
+/// The unsigned kind 24242 event authorizing an upload of [sha256] to the
+/// servers of [domains] (BUD-11).
 Nip01Event uploadAuthorization({
   required String pubkey,
   required String sha256,
-  required Iterable<BlossomServerUrl> servers,
+  required Set<String> domains,
   required int createdAt,
   required Duration validity,
 }) => Nip01Event(
@@ -55,8 +60,7 @@ Nip01Event uploadAuthorization({
     ['t', 'upload'],
     ['x', sha256],
     ['expiration', '${createdAt + validity.inSeconds}'],
-    for (final domain in {for (final s in servers) Uri.parse(s).host})
-      ['server', domain],
+    for (final domain in domains) ['server', domain],
   ],
 );
 

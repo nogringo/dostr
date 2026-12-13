@@ -99,7 +99,7 @@ void main() {
     await queue.dispose();
   });
 
-  test('reupload pushes to every server without losing its history', () async {
+  test('reupload pushes to every server until each answers', () async {
     fake.ackAll(['https://a', 'https://b']);
     final queue = queueWith();
 
@@ -131,12 +131,23 @@ void main() {
     );
     expect(after.status, QueuedUploadStatus.delivered);
     expect(after.deliveredAt, delivered.deliveredAt);
-    expect(after.lastErrors, isEmpty);
-    expect(after.forcedServers, isNull);
+    expect(after.lastErrors, {
+      'https://b': 'ClientException: temporary glitch',
+    });
+    expect(after.forcedServers, ['https://b']);
     expect(
       fake.calls.last.servers,
       unorderedEquals(['https://a', 'https://b']),
     );
+    expect(await pinsOf(cache, sha), {holder});
+    expect((await queue.sync()).failed.single.forcedServers, ['https://b']);
+
+    fake.ackAll(['https://b']);
+    final report = await queue.sync();
+    expect(report.delivered.single.forcedServers, isNull);
+    expect(report.delivered.single.lastErrors, isEmpty);
+    expect(fake.calls.last.servers, ['https://b']);
+    expect(await pinsOf(cache, sha), isEmpty);
 
     await queue.dispose();
   });
@@ -199,7 +210,10 @@ void main() {
     expect(after.ackedServers, ['https://a']);
     expect(after.status, QueuedUploadStatus.delivered);
     expect(after.deliveredAt, delivered.deliveredAt);
-    expect(after.lastErrors, isEmpty);
+    expect(after.lastErrors, {
+      'https://a': 'ClientException: connection refused',
+    });
+    expect(after.forcedServers, ['https://a']);
     expect(fake.calls.last.servers, ['https://a']);
 
     await queue.dispose();
@@ -397,32 +411,38 @@ void main() {
       fake.ackAll(['https://a']);
       final queue = queueWith();
 
-      await queue.upload(
+      await queue.enqueue(
         sha256: sha,
         serverSet: const UrlSet.explicit(['https://a']),
       );
-      await waitFor(
-        queue,
-        sha,
-        (r) => r.status == QueuedUploadStatus.delivered,
-      );
-
-      fake.ackAll(['https://b']);
       await cache.delete(sha);
-      await queue.reupload(sha, server: 'https://b');
+      final report = await queue.sync();
 
-      final after = await waitFor(
-        queue,
-        sha,
-        (r) => r.servers.contains('https://b') && r.attempts >= 2,
-      );
-      expect(after.status, QueuedUploadStatus.pending);
-      expect(after.lastErrors['https://b'], 'blob bytes missing from cache');
-      expect(fake.calls, hasLength(1), reason: 'no request without the bytes');
+      expect(report.failed.single.lastErrors, {
+        'https://a': 'blob bytes missing from cache',
+      });
+      expect(fake.calls, isEmpty, reason: 'no request without the bytes');
 
       await queue.dispose();
     },
   );
+
+  test('reupload throws once the blob left the cache', () async {
+    fake.ackAll(['https://a']);
+    final queue = queueWith();
+
+    await queue.enqueue(
+      sha256: sha,
+      serverSet: const UrlSet.explicit(['https://a']),
+    );
+    await queue.sync();
+    await cache.delete(sha);
+
+    await expectLater(queue.reupload(sha), throwsStateError);
+    expect((await queue.get(sha))!.forcedServers, isNull);
+
+    await queue.dispose();
+  });
 
   group('pins', () {
     test('pins on upload and unpins once delivered', () async {
