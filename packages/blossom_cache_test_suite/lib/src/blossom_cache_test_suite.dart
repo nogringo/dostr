@@ -30,13 +30,13 @@ Map<String, Object?> _fields(BlobDescriptor descriptor) => {
   'size': descriptor.size,
   'type': descriptor.type,
   'uploadedAt': descriptor.uploadedAt.toUtc(),
-  'lastAccessedAt': descriptor.lastAccessedAt.toUtc(),
   'pinnedBy': descriptor.pinnedBy,
 };
 
 /// Runs the rules every [BlossomCache] must keep against one implementation:
-/// the keys and times of [BlossomCache.put], [BlossomCache.get] and their
-/// streamed forms, the pins of each holder, [BlossomCache.delete],
+/// the keys and times of [BlossomCache.put] and [BlossomCache.putStream], the
+/// reads of [BlossomCache.get] and [BlossomCache.getStream], the pins of each
+/// holder, [BlossomCache.delete],
 /// [BlossomCache.list] and [BlossomCache.clearAllLocalData].
 ///
 /// [createCache] returns an empty cache for each test. A cache that must be
@@ -100,7 +100,6 @@ void runBlossomCacheTestSuite({
           'size': 3,
           'type': 'image/png',
           'uploadedAt': _time(10),
-          'lastAccessedAt': _time(10),
           'pinnedBy': {'chat'},
         };
         expect(_fields(descriptor), expected);
@@ -151,7 +150,6 @@ void runBlossomCacheTestSuite({
           'size': 5,
           'type': 'text/plain',
           'uploadedAt': _time(10),
-          'lastAccessedAt': _time(10),
           'pinnedBy': <String>{},
         };
         expect(_fields(descriptor), expected);
@@ -189,14 +187,15 @@ void runBlossomCacheTestSuite({
         expect(await cache.get(_sha1), isNull);
       });
 
-      test('updates lastAccessedAt and nothing else', () async {
-        await _at(10, () => cache.put(_bytes([1, 2, 3]), sha256: _sha1));
+      test('leaves the descriptor as it was', () async {
+        final put = await _at(
+          10,
+          () => cache.put(_bytes([1, 2, 3]), sha256: _sha1, pinBy: 'chat'),
+        );
 
         await _at(20, () => cache.get(_sha1));
 
-        final descriptor = (await cache.head(_sha1))!;
-        expect(descriptor.lastAccessedAt.toUtc(), _time(20));
-        expect(descriptor.uploadedAt.toUtc(), _time(10));
+        expect(_fields((await cache.head(_sha1))!), _fields(put));
       });
     });
 
@@ -230,34 +229,21 @@ void runBlossomCacheTestSuite({
         );
       });
 
-      test('updates lastAccessedAt', () async {
-        await _at(10, () => cache.put(_bytes([1, 2, 3]), sha256: _sha1));
+      test('leaves the descriptor as it was', () async {
+        final put = await _at(
+          10,
+          () => cache.put(_bytes([1, 2, 3]), sha256: _sha1, pinBy: 'chat'),
+        );
 
         await _at(20, () async => _read(await cache.getStream(_sha1)));
 
-        final descriptor = (await cache.head(_sha1))!;
-        expect(descriptor.lastAccessedAt.toUtc(), _time(20));
+        expect(_fields((await cache.head(_sha1))!), _fields(put));
       });
     });
 
     group('head', () {
       test('returns null for a missing blob', () async {
         expect(await cache.head(_sha1), isNull);
-      });
-
-      test('leaves lastAccessedAt as it was, as do the pins', () async {
-        await _at(10, () => cache.put(_bytes([1, 2, 3]), sha256: _sha1));
-
-        await _at(20, () async {
-          await cache.head(_sha1);
-          await cache.pin(_sha1, by: 'chat');
-          await cache.pin(_sha1, by: 'profile');
-          await cache.unpin(_sha1, by: 'chat');
-          await cache.unpinAll('profile');
-        });
-
-        final descriptor = (await cache.head(_sha1))!;
-        expect(descriptor.lastAccessedAt.toUtc(), _time(10));
       });
     });
 
@@ -345,7 +331,6 @@ void runBlossomCacheTestSuite({
           ),
         );
         await _at(20, () => cache.put(_bytes([2, 2]), sha256: _sha2));
-        await _at(30, () => cache.get(_sha2));
 
         expect(
           (await cache.list()).map(_fields),
@@ -355,7 +340,6 @@ void runBlossomCacheTestSuite({
               'size': 1,
               'type': 'text/plain',
               'uploadedAt': _time(10),
-              'lastAccessedAt': _time(10),
               'pinnedBy': {'chat'},
             },
             {
@@ -363,7 +347,6 @@ void runBlossomCacheTestSuite({
               'size': 2,
               'type': null,
               'uploadedAt': _time(20),
-              'lastAccessedAt': _time(30),
               'pinnedBy': <String>{},
             },
           ]),
@@ -424,7 +407,6 @@ void runBlossomCacheTestSuite({
           ),
         );
         await _at(30, () => cache.put(Uint8List(0)));
-        await _at(40, () => cache.get(_sha1));
         await cache.pin(_sha1, by: 'profile');
         final before = (await cache.list()).map(_fields).toList();
 

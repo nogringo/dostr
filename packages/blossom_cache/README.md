@@ -25,7 +25,7 @@ final sha = descriptor.sha256;
 // Or, when you already have it:
 await cache.put(bytes, sha256: sha, type: 'image/png');
 
-final read = await cache.get(sha);    // Uint8List?, updates lastAccessedAt
+final read = await cache.get(sha);    // Uint8List?
 final meta = await cache.head(sha);   // BlobDescriptor?, metadata only
 final all  = await cache.list();      // List<BlobDescriptor>
 await cache.delete(sha);              // bool, manual delete
@@ -101,12 +101,11 @@ Extend `BlossomCache` and implement its nine abstract methods against the storag
 
 Extend rather than implement: methods added in later versions come with a default, so a backend that extends keeps compiling.
 
-The interface has no size limit. A backend that needs one evicts inside its own storage, where an index on `lastAccessedAt` finds the least recently used blobs cheaply.
+The interface has no size limit and records no read. A backend that needs a limit evicts inside its own storage, and one that evicts the least recently used blobs records their reads there, where an index finds them cheaply.
 
 Every implementation must follow these rules:
 
 - `put` and `putStream` use the given `sha256` as the key, without verifying it, and `sha256Hex(bytes)` when none is given. Putting an existing key replaces the bytes, refreshes `uploadedAt`, and keeps the existing holders, plus `pinBy` if set.
-- `get` and `getStream` update `lastAccessedAt` on a hit. `head`, `pin` and `unpin` do not. LRU eviction relies on it.
 - `getStream` takes `start` and `end` like `List.sublist`, and its future throws a `RangeError` for a range outside the blob.
 - `delete` ignores pins. Eviction, if the backend does any, skips pinned blobs.
 - `pin` and `unpin` return `true` only when they changed something, and `false` for a missing blob. `unpinAll` returns the number of blobs that lost a pin.

@@ -58,18 +58,13 @@ abstract class BlossomCache {
   }
 
   /// Returns the bytes for [sha256], or `null` if absent.
-  ///
-  /// On a successful hit, implementations MUST update the blob's
-  /// [BlobDescriptor.lastAccessedAt] to the current time so that LRU-based
-  /// eviction can rely on it.
   Future<Uint8List?> get(String sha256);
 
   /// Streams the bytes of [sha256] from [start] to [end], or returns `null`
   /// if absent. [end] is exclusive and defaults to the blob's size.
   ///
   /// The range follows the rules of [List.sublist]: the returned future
-  /// throws a [RangeError] when it falls outside the blob. Updates
-  /// [BlobDescriptor.lastAccessedAt] on a hit, like [get].
+  /// throws a [RangeError] when it falls outside the blob.
   ///
   /// The default loads the whole blob through [get]. Override it when the
   /// storage can read a range on its own.

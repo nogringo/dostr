@@ -15,12 +15,6 @@ class BlobDescriptor {
   /// When the blob was added to the cache.
   final DateTime uploadedAt;
 
-  /// When the blob was last read via [BlossomCache.get] or
-  /// [BlossomCache.getStream]. Equal to [uploadedAt] for blobs that have
-  /// never been read. Not updated by [BlossomCache.head], [BlossomCache.pin],
-  /// or [BlossomCache.unpin].
-  final DateTime lastAccessedAt;
-
   /// Holders currently pinning this blob. Unmodifiable.
   final Set<String> pinnedBy;
 
@@ -32,20 +26,17 @@ class BlobDescriptor {
     required this.sha256,
     required this.size,
     required this.uploadedAt,
-    DateTime? lastAccessedAt,
     this.type,
     Set<String> pinnedBy = const {},
-  }) : lastAccessedAt = lastAccessedAt ?? uploadedAt,
-       pinnedBy = Set.unmodifiable(pinnedBy);
+  }) : pinnedBy = Set.unmodifiable(pinnedBy);
 
-  /// JSON shape compatible with Blossom protocol responses. The `accessed`
+  /// JSON shape compatible with Blossom protocol responses. The `pinned`
   /// field is a local extension and not part of the standard Blossom spec.
   Map<String, Object?> toJson() => {
     'sha256': sha256,
     'size': size,
     if (type != null) 'type': type,
     'uploaded': uploadedAt.millisecondsSinceEpoch ~/ 1000,
-    'accessed': lastAccessedAt.millisecondsSinceEpoch ~/ 1000,
     if (pinned) 'pinned': true,
   };
 
@@ -57,7 +48,6 @@ class BlobDescriptor {
     'size': size,
     'type': type,
     'uploadedAt': uploadedAt.microsecondsSinceEpoch,
-    'lastAccessedAt': lastAccessedAt.microsecondsSinceEpoch,
     'pinnedBy': pinnedBy.toList(),
   };
 
@@ -67,10 +57,6 @@ class BlobDescriptor {
     size: map['size'] as int,
     type: map['type'] as String?,
     uploadedAt: _utc(map['uploadedAt'] as int),
-    lastAccessedAt: switch (map['lastAccessedAt']) {
-      final int us => _utc(us),
-      _ => null,
-    },
     pinnedBy: {...?(map['pinnedBy'] as List?)?.cast<String>()},
   );
 
@@ -85,7 +71,6 @@ class BlobDescriptor {
           size == other.size &&
           type == other.type &&
           uploadedAt == other.uploadedAt &&
-          lastAccessedAt == other.lastAccessedAt &&
           pinnedBy.length == other.pinnedBy.length &&
           pinnedBy.containsAll(other.pinnedBy);
 
@@ -95,7 +80,6 @@ class BlobDescriptor {
     size,
     type,
     uploadedAt,
-    lastAccessedAt,
     Object.hashAllUnordered(pinnedBy),
   );
 

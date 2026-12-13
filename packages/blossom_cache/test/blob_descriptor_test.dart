@@ -16,7 +16,6 @@ void main() {
         size: 42,
         type: 'image/png',
         uploadedAt: DateTime.utc(2026, 12, 13, 10, 0, 0, 0, 123),
-        lastAccessedAt: DateTime.utc(2026, 12, 13, 11, 30, 0, 456, 789),
         pinnedBy: {'chat', 'alice'},
       );
 
@@ -37,15 +36,13 @@ void main() {
       expect(back.pinned, isFalse);
     });
 
-    test('missing lastAccessedAt and pinnedBy fall back to defaults', () {
-      final uploaded = DateTime.utc(2026, 12, 13);
+    test('missing pinnedBy falls back to no holder', () {
       final d = BlobDescriptor.fromMap({
         'sha256': _sha,
         'size': 3,
-        'uploadedAt': uploaded.microsecondsSinceEpoch,
+        'uploadedAt': DateTime.utc(2026, 12, 13).microsecondsSinceEpoch,
       });
 
-      expect(d.lastAccessedAt, uploaded);
       expect(d.pinnedBy, isEmpty);
     });
   });

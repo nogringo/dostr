@@ -32,12 +32,7 @@ class MemoryBlossomCache extends BlossomCache {
   }
 
   @override
-  Future<Uint8List?> get(String sha256) async {
-    final entry = _entries[sha256];
-    if (entry == null) return null;
-    entry.lastAccessedAt = clock.now().toUtc();
-    return entry.bytes;
-  }
+  Future<Uint8List?> get(String sha256) async => _entries[sha256]?.bytes;
 
   @override
   Future<BlobDescriptor?> head(String sha256) async =>
@@ -77,13 +72,11 @@ class MemoryBlossomCache extends BlossomCache {
 }
 
 class _Entry {
-  _Entry(this.bytes, this.type, this.uploadedAt, this.pinnedBy)
-    : lastAccessedAt = uploadedAt;
+  _Entry(this.bytes, this.type, this.uploadedAt, this.pinnedBy);
 
   final Uint8List bytes;
   final String? type;
   final DateTime uploadedAt;
-  DateTime lastAccessedAt;
   final Set<String> pinnedBy;
 
   BlobDescriptor describe(String sha256) => BlobDescriptor(
@@ -91,7 +84,6 @@ class _Entry {
     size: bytes.length,
     type: type,
     uploadedAt: uploadedAt,
-    lastAccessedAt: lastAccessedAt,
     pinnedBy: pinnedBy,
   );
 }
