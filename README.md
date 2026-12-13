@@ -143,6 +143,14 @@ Pure Dart, no Flutter needed.
 `dostr_blossom_url`: Blossom server url normalization, so two spellings of one server compare equal, in pure Dart.
 `dostr_blossom` exports it.
 
+#### [🔗 Upload queue](./packages/upload_queue/)
+
+`dostr_upload_queue`: an offline-first queue of Blossom uploads, reading the blobs from a `blossom_cache`, kept in a store of your choice and sent until every server of a `UrlSet` accepts the blob or refuses it for good.
+
+#### [🔗 Upload queue for sembast](./packages/upload_queue_sembast/)
+
+`dostr_upload_queue_sembast`: keeps the queue of `dostr_upload_queue` in a sembast database, so the uploads it holds survive a restart.
+
 ### Other
 
 #### [🔗 String Color](./packages/string_color/)

@@ -1,0 +1,176 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:dostr_url_set/dostr_url_set.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+/// The requests of one attempt, as the servers saw them: those carrying the
+/// same authorization, which the queue signs once per attempt.
+typedef FakeAttempt = ({
+  List<String> servers,
+  String? sha256,
+  String? contentType,
+  int? contentLength,
+  String pubkey,
+  String header,
+  Map<String, dynamic> authorization,
+});
+
+/// A fake Blossom network behind [client].
+class FakeBlossom {
+  /// `PUT /upload` answers per server. A server without one is unreachable.
+  final Map<String, http.Response Function()> responders = {};
+
+  /// `HEAD /upload` answers per server, 200 when absent.
+  final Map<String, http.Response Function()> checkResponders = {};
+
+  /// Thrown by every `HEAD /upload` until cleared.
+  Object? checkError;
+
+  /// Awaited before a `PUT /upload` to that server is answered.
+  Future<void> Function(String server)? beforeUpload;
+
+  /// Awaited before a `HEAD /upload` to that server is answered.
+  Future<void> Function(String server)? beforeCheck;
+
+  /// Requests aborted before they were answered, in order.
+  final List<http.Request> aborted = [];
+
+  final List<http.Request> _uploads = [];
+  final List<http.Request> _checks = [];
+
+  /// Honors `abortTrigger` the way `IOClient` and `BrowserClient` do.
+  late final http.Client client = MockClient.streaming((base, body) async {
+    final request = http.Request(base.method, base.url)
+      ..headers.addAll(base.headers)
+      ..bodyBytes = await body.toBytes();
+    final answer = Completer<http.Response>();
+    if (base case http.Abortable(:final abortTrigger?)) {
+      unawaited(
+        abortTrigger.whenComplete(() {
+          if (answer.isCompleted) return;
+          aborted.add(request);
+          answer.completeError(http.RequestAbortedException(base.url));
+        }),
+      );
+    }
+    _answer(request).then(
+      (response) {
+        if (!answer.isCompleted) answer.complete(response);
+      },
+      onError: (Object error, StackTrace stack) {
+        if (!answer.isCompleted) answer.completeError(error, stack);
+      },
+    );
+    final response = await answer.future;
+    return http.StreamedResponse(
+      http.ByteStream.fromBytes(response.bodyBytes),
+      response.statusCode,
+      headers: response.headers,
+    );
+  });
+
+  Future<http.Response> _answer(http.Request request) async {
+    final server = request.url.toString().replaceFirst(RegExp(r'/upload$'), '');
+    if (request.method == 'HEAD') {
+      _checks.add(request);
+      await beforeCheck?.call(server);
+      if (checkError != null) throw checkError!;
+      return checkResponders[server]?.call() ?? http.Response('', 200);
+    }
+    _uploads.add(request);
+    await beforeUpload?.call(server);
+    final responder = responders[server];
+    if (responder == null) throw http.ClientException('unreachable');
+    return responder();
+  }
+
+  /// Upload attempts, in order.
+  List<FakeAttempt> get calls => _attempts(_uploads);
+
+  /// BUD-06 check attempts, in order.
+  List<FakeAttempt> get checkCalls => _attempts(_checks);
+
+  void ackAll(List<String> servers) {
+    for (final s in servers) {
+      responders[s] = () => http.Response('{}', 201);
+    }
+  }
+
+  void fail(String server, {String error = 'connection refused'}) {
+    responders[server] = () => throw http.ClientException(error);
+  }
+
+  void answer(String server, int statusCode, {String? reason}) =>
+      responders[server] = () => _status(statusCode, reason);
+
+  void answerCheck(String server, int statusCode, {String? reason}) =>
+      checkResponders[server] = () => _status(statusCode, reason);
+
+  static http.Response _status(int statusCode, String? reason) =>
+      http.Response('', statusCode, headers: {'x-reason': ?reason});
+
+  List<FakeAttempt> _attempts(List<http.Request> requests) {
+    final byAuthorization = <String, List<http.Request>>{};
+    for (final request in requests) {
+      final id = decodeAuthorization(request)['id'] as String;
+      byAuthorization.putIfAbsent(id, () => []).add(request);
+    }
+    return [
+      for (final group in byAuthorization.values)
+        _attempt(group, decodeAuthorization(group.first)),
+    ];
+  }
+
+  FakeAttempt _attempt(
+    List<http.Request> group,
+    Map<String, dynamic> authorization,
+  ) {
+    final first = group.first;
+    final isCheck = first.method == 'HEAD';
+    return (
+      servers: [
+        for (final r in group)
+          r.url.toString().replaceFirst(RegExp(r'/upload$'), ''),
+      ],
+      sha256: first.headers['x-sha-256'],
+      contentType: isCheck
+          ? first.headers['x-content-type']
+          : first.headers['content-type'],
+      contentLength: isCheck
+          ? int.tryParse(first.headers['x-content-length'] ?? '')
+          : first.bodyBytes.length,
+      pubkey: authorization['pubkey'] as String,
+      header: first.headers['authorization']!,
+      authorization: authorization,
+    );
+  }
+}
+
+/// The kind 24242 event in [request]'s `Authorization: Nostr` header.
+Map<String, dynamic> decodeAuthorization(http.BaseRequest request) {
+  final token = request.headers['authorization']!.substring('Nostr '.length);
+  return jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(token))))
+      as Map<String, dynamic>;
+}
+
+/// Answers server list lookups from a table, `unavailable` when absent.
+class FakeServerLists {
+  final Map<String, UrlListLookup> answers = {};
+  final List<String> calls = [];
+  Completer<void>? gate;
+
+  void set(String pubkey, UrlListKind kind, UrlListLookup answer) =>
+      answers['${kind.name}|$pubkey'] = answer;
+
+  void servers(String pubkey, List<String> urls) =>
+      set(pubkey, UrlListKind.blossom, UrlListLookup.found(urls));
+
+  UrlListFn get fn => (pubkey, kind) async {
+    final id = '${kind.name}|$pubkey';
+    calls.add(id);
+    await gate?.future;
+    return answers[id] ?? const UrlListLookup.unavailable('offline');
+  };
+}

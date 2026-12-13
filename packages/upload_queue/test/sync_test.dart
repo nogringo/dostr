@@ -1,0 +1,487 @@
+import 'dart:async';
+
+import 'package:blossom_cache/blossom_cache.dart';
+import 'package:dostr_upload_queue/dostr_upload_queue.dart';
+import 'package:dostr_url_set/dostr_url_set.dart';
+import 'package:test/test.dart';
+
+import 'support/fake_accounts.dart';
+import 'support/fake_blossom.dart';
+import 'support/helpers.dart';
+
+const _a = UrlSet.explicit(['https://a']);
+
+void main() {
+  late MemoryUploadQueueStore store;
+  late BlossomCache cache;
+  late FakeBlossom fake;
+  late FakeAccounts accounts;
+
+  setUp(() async {
+    store = MemoryUploadQueueStore();
+    cache = await openCache();
+    fake = FakeBlossom();
+    accounts = FakeAccounts();
+  });
+
+  UploadQueue queueWith({
+    Duration initialBackoff = const Duration(seconds: 30),
+    Duration tickInterval = const Duration(seconds: 30),
+    int maxConcurrentUploads = 4,
+    Stream<bool>? onlineSignal,
+    int Function()? now,
+  }) => newQueue(
+    cache: cache,
+    store: store,
+    httpClient: fake.client,
+    accounts: accounts,
+    initialBackoff: initialBackoff,
+    tickInterval: tickInterval,
+    maxConcurrentUploads: maxConcurrentUploads,
+    onlineSignal: onlineSignal,
+    now: now,
+  );
+
+  /// Puts [count] more blobs in the cache and gives their hashes.
+  Future<List<String>> moreBlobs(int count) async => [
+    for (var i = 0; i < count; i++)
+      await () async {
+        final hash = '${'c' * 63}$i';
+        await cache.put(blobBytes(), sha256: hash, type: 'image/png');
+        return hash;
+      }(),
+  ];
+
+  group('enqueue and sync', () {
+    test('enqueue touches no network', () async {
+      fake.ackAll(['https://a']);
+      final queue = queueWith();
+
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await Future.delayed(const Duration(milliseconds: 20));
+
+      expect(fake.calls, isEmpty);
+      expect((await queue.get(sha))!.attempts, 0);
+
+      await queue.dispose();
+    });
+
+    test('sync attempts and reports each record', () async {
+      fake
+        ..ackAll(['https://a'])
+        ..fail('https://b')
+        ..answer('https://c', 413);
+      final [delivered, failed, rejected] = await moreBlobs(3);
+      final queue = queueWith();
+
+      await queue.enqueue(sha256: delivered, serverSet: _a);
+      await queue.enqueue(
+        sha256: failed,
+        serverSet: const UrlSet.explicit(['https://b']),
+      );
+      await queue.enqueue(
+        sha256: rejected,
+        serverSet: const UrlSet.explicit(['https://c']),
+      );
+
+      final report = await queue.sync();
+      expect(report.delivered.map((r) => r.sha256), [delivered]);
+      expect(report.failed.map((r) => r.sha256), [failed]);
+      expect(report.rejected.map((r) => r.sha256), [rejected]);
+      expect(report.skipped, isEmpty);
+      expect(report.failed.single.lastErrors.keys, ['https://b']);
+
+      await queue.dispose();
+    });
+
+    test('sync ignores the backoff', () async {
+      fake.fail('https://a');
+      final queue = queueWith(initialBackoff: const Duration(hours: 1));
+
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.sync();
+      await queue.retryNow();
+      expect(
+        (await queue.get(sha))!.attempts,
+        1,
+        reason: 'retryNow respects the backoff',
+      );
+
+      fake.ackAll(['https://a']);
+      final report = await queue.sync();
+      expect(report.delivered.single.attempts, 2);
+
+      await queue.dispose();
+    });
+
+    test('sync skips the records whose account cannot sign', () async {
+      fake.ackAll(['https://a']);
+      accounts.signers[bob]!.signable = false;
+      final queue = queueWith();
+
+      await queue.enqueue(sha256: sha, serverSet: _a, account: alice);
+      await queue.enqueue(sha256: sha, serverSet: _a, account: bob);
+
+      final report = await queue.sync();
+      expect(report.delivered.single.account, alice);
+      expect(report.skipped.single.account, bob);
+      expect(report.skipped.single.attempts, 0);
+      expect(fake.calls.map((c) => c.pubkey), [alice]);
+
+      await queue.dispose();
+    });
+
+    test('sync(account:) only attempts the records of that account', () async {
+      fake.ackAll(['https://a']);
+      final queue = queueWith();
+
+      await queue.enqueue(sha256: sha, serverSet: _a, account: alice);
+      await queue.enqueue(sha256: sha, serverSet: _a, account: bob);
+      await queue.enqueue(sha256: sha, serverSet: _a);
+
+      final report = await queue.sync(account: bob);
+      expect(report.delivered.map((r) => r.account), [bob]);
+      expect(fake.calls.map((c) => c.pubkey), [bob]);
+      expect(
+        (await queue.get(sha, account: alice))!.status,
+        QueuedUploadStatus.pending,
+      );
+      expect((await queue.get(sha))!.status, QueuedUploadStatus.pending);
+
+      await queue.dispose();
+    });
+
+    test('sync leaves settled records alone', () async {
+      fake.ackAll(['https://a']);
+      final queue = queueWith();
+
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.sync();
+      final report = await queue.sync();
+
+      expect(report.delivered, isEmpty);
+      expect(fake.calls, hasLength(1));
+
+      await queue.dispose();
+    });
+
+    test('sync includes a delivered record awaiting a reupload', () async {
+      fake.ackAll(['https://a']);
+      final queue = queueWith();
+
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.sync();
+      final gate = Completer<void>();
+      fake.beforeUpload = (_) => gate.future;
+      await queue.reupload(sha);
+      await Future.delayed(const Duration(milliseconds: 20));
+      gate.complete();
+      fake.beforeUpload = null;
+
+      final report = await queue.sync();
+      expect(report.delivered.single.forcedServers, isNull);
+      expect(fake.calls, hasLength(2));
+
+      await queue.dispose();
+    });
+
+    test('sync joins the attempt in flight instead of starting one', () async {
+      final gate = Completer<void>();
+      fake
+        ..ackAll(['https://a'])
+        ..beforeUpload = (_) => gate.future;
+      final queue = queueWith();
+
+      await queue.upload(sha256: sha, serverSet: _a);
+      await Future.delayed(const Duration(milliseconds: 20));
+      final syncing = queue.sync();
+      gate.complete();
+      final report = await syncing;
+
+      expect(report.delivered.single.attempts, 1);
+      expect(fake.calls, hasLength(1));
+
+      await queue.dispose();
+    });
+
+    test('attempts never exceed maxConcurrentUploads', () async {
+      var running = 0;
+      var peak = 0;
+      fake
+        ..ackAll(['https://a'])
+        ..beforeUpload = (_) async {
+          running++;
+          if (running > peak) peak = running;
+          await Future.delayed(const Duration(milliseconds: 10));
+          running--;
+        };
+      final hashes = await moreBlobs(6);
+      final queue = queueWith(maxConcurrentUploads: 2);
+
+      for (final hash in hashes) {
+        await queue.enqueue(sha256: hash, serverSet: _a);
+      }
+      final report = await queue.sync();
+
+      expect(report.delivered, hasLength(6));
+      expect(peak, 2);
+
+      await queue.dispose();
+    });
+
+    test('sync reports in the order records were queued', () async {
+      fake.ackAll(['https://a']);
+      final hashes = await moreBlobs(3);
+      final queue = queueWith(maxConcurrentUploads: 1);
+
+      for (final hash in hashes.reversed) {
+        await queue.enqueue(sha256: hash, serverSet: _a);
+      }
+      final report = await queue.sync();
+
+      expect(report.delivered.map((r) => r.sha256), hashes.reversed);
+      expect(fake.calls.map((c) => c.sha256), hashes.reversed);
+
+      await queue.dispose();
+    });
+  });
+
+  group('scheduling', () {
+    test('retryNow sends what is due and leaves what waits', () async {
+      fake.fail('https://a');
+      final queue = queueWith(initialBackoff: const Duration(hours: 1));
+
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.retryNow();
+      await waitFor(queue, sha, (r) => r.attempts == 1);
+      await queue.retryNow();
+      await Future.delayed(const Duration(milliseconds: 20));
+
+      expect((await queue.get(sha))!.attempts, 1);
+      expect(fake.calls, hasLength(1));
+
+      await queue.dispose();
+    });
+
+    test('backs off after a failure', () async {
+      var clock = 1700000000000;
+      fake.fail('https://a');
+      final queue = queueWith(
+        initialBackoff: const Duration(seconds: 10),
+        now: () => clock,
+      );
+
+      await queue.upload(sha256: sha, serverSet: _a);
+      final failed = await waitFor(queue, sha, (r) => r.attempts == 1);
+      final wait = failed.nextAttemptAt - clock;
+      expect(wait, inInclusiveRange(10000, 12500));
+
+      clock += wait - 1;
+      await queue.retryNow();
+      await Future.delayed(const Duration(milliseconds: 20));
+      expect((await queue.get(sha))!.attempts, 1);
+
+      clock += 1;
+      await queue.retryNow();
+      await waitFor(queue, sha, (r) => r.attempts == 2);
+
+      await queue.dispose();
+    });
+
+    test('a clock set back ends the wait', () async {
+      var clock = 1700000000000;
+      fake.fail('https://a');
+      final queue = queueWith(
+        initialBackoff: const Duration(seconds: 10),
+        now: () => clock,
+      );
+
+      await queue.upload(sha256: sha, serverSet: _a);
+      await waitFor(queue, sha, (r) => r.attempts == 1);
+
+      clock -= const Duration(days: 1).inMilliseconds;
+      await queue.retryNow();
+      await waitFor(queue, sha, (r) => r.attempts == 2);
+
+      await queue.dispose();
+    });
+
+    test('start replays what is due, then ticks', () async {
+      fake.ackAll(['https://a']);
+      final queue = queueWith(tickInterval: const Duration(milliseconds: 20));
+
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      queue
+        ..start()
+        ..start();
+      await waitFor(
+        queue,
+        sha,
+        (r) => r.status == QueuedUploadStatus.delivered,
+      );
+
+      final [later] = await moreBlobs(1);
+      await queue.enqueue(sha256: later, serverSet: _a);
+      await waitFor(
+        queue,
+        later,
+        (r) => r.status == QueuedUploadStatus.delivered,
+      );
+      expect(fake.calls, hasLength(2));
+
+      await queue.dispose();
+    });
+
+    test('ticks wait while offline, and coming online retries', () async {
+      fake.ackAll(['https://a']);
+      final online = StreamController<bool>();
+      final queue = queueWith(
+        tickInterval: const Duration(milliseconds: 10),
+        onlineSignal: online.stream,
+      );
+
+      queue.start();
+      online.add(false);
+      await Future.delayed(const Duration(milliseconds: 10));
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await Future.delayed(const Duration(milliseconds: 50));
+      expect(fake.calls, isEmpty);
+
+      online.add(true);
+      await waitFor(
+        queue,
+        sha,
+        (r) => r.status == QueuedUploadStatus.delivered,
+      );
+
+      await queue.dispose();
+      await online.close();
+    });
+
+    test('the online signal does not hold back retryNow or sync', () async {
+      fake.ackAll(['https://a']);
+      final queue = queueWith(onlineSignal: Stream.value(false));
+
+      queue.start();
+      await Future.delayed(const Duration(milliseconds: 10));
+      final [other] = await moreBlobs(1);
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha256: other, serverSet: _a);
+
+      await queue.retryNow();
+      await waitFor(
+        queue,
+        sha,
+        (r) => r.status == QueuedUploadStatus.delivered,
+      );
+      expect((await queue.sync()).delivered, isEmpty);
+
+      await queue.dispose();
+    });
+
+    test('an upload during an attempt is not put off by it', () async {
+      final gate = Completer<void>();
+      fake
+        ..fail('https://a')
+        ..beforeUpload = (_) => gate.future;
+      final queue = queueWith(initialBackoff: const Duration(hours: 1));
+
+      await queue.upload(sha256: sha, serverSet: _a);
+      await Future.delayed(const Duration(milliseconds: 20));
+      await queue.upload(
+        sha256: sha,
+        serverSet: const UrlSet.explicit(['https://b']),
+      );
+      fake
+        ..beforeUpload = null
+        ..ackAll(['https://a', 'https://b']);
+      gate.complete();
+
+      final delivered = await waitFor(
+        queue,
+        sha,
+        (r) => r.status == QueuedUploadStatus.delivered,
+      );
+      expect(delivered.attempts, 2);
+      expect(
+        delivered.ackedServers,
+        unorderedEquals(['https://a', 'https://b']),
+      );
+
+      await queue.dispose();
+    });
+
+    test('a reupload during an attempt is not consumed by it', () async {
+      final gate = Completer<void>();
+      fake
+        ..ackAll(['https://a'])
+        ..beforeUpload = (_) => gate.future;
+      final queue = queueWith();
+
+      await queue.upload(sha256: sha, serverSet: _a);
+      await Future.delayed(const Duration(milliseconds: 20));
+      await queue.reupload(sha);
+      expect((await queue.get(sha))!.forcedServers, ['https://a']);
+      fake.beforeUpload = null;
+      gate.complete();
+
+      await waitFor(
+        queue,
+        sha,
+        (r) => r.attempts == 2 && r.forcedServers == null,
+      );
+      expect(fake.calls, hasLength(2));
+
+      await queue.dispose();
+    });
+
+    test('a write refused in the background reaches onError', () async {
+      fake.ackAll(['https://a']);
+      final errors = <Object>[];
+      final queue = UploadQueue(
+        cache: cache,
+        store: _RefusingStore(store),
+        httpClient: fake.client,
+        accounts: accounts,
+        onError: (error, _) => errors.add(error),
+      );
+
+      await queue.upload(sha256: sha, serverSet: _a, account: alice);
+      await Future.delayed(const Duration(milliseconds: 50));
+
+      expect(errors, isNotEmpty);
+      expect(errors, everyElement(isA<StateError>()));
+      final record = (await storedRecord(
+        store,
+        QueuedUpload.keyFor(sha256: sha, account: alice),
+      ))!;
+      expect(record.attempts, 0, reason: 'the record stays as last stored');
+      expect(record.status, QueuedUploadStatus.pending);
+
+      await queue.dispose();
+    });
+  });
+}
+
+/// Accepts the first write, then refuses every other one.
+class _RefusingStore implements UploadQueueStore {
+  _RefusingStore(this._inner);
+
+  final UploadQueueStore _inner;
+  var _writes = 0;
+
+  @override
+  Stream<MapEntry<String, Map<String, Object?>>> readAll() => _inner.readAll();
+
+  @override
+  Future<Map<String, Object?>?> read(String key) => _inner.read(key);
+
+  @override
+  Future<void> put(Map<String, Map<String, Object?>> records) {
+    if (_writes++ > 0) throw StateError('disk full');
+    return _inner.put(records);
+  }
+
+  @override
+  Future<void> delete(List<String> keys) => _inner.delete(keys);
+}

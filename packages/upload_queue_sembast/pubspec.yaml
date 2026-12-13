@@ -1,0 +1,30 @@
+name: dostr_upload_queue_sembast
+description: Keeps the queue of dostr_upload_queue in a sembast database, so queued Blossom uploads survive a restart, and loads the queues blossom_upload_queue_shim_for_ndk stored.
+version: 0.1.0
+homepage: https://github.com/nogringo/dostr
+repository: https://github.com/nogringo/dostr
+
+topics:
+  - nostr
+  - dostr
+  - blossom
+  - offline-first
+  - sembast
+
+environment:
+  sdk: ">=3.11.5 <4.0.0"
+
+resolution: workspace
+
+dependencies:
+  dostr_upload_queue: ^0.1.0
+  sembast: ^3.8.7
+
+dev_dependencies:
+  blossom_cache: ^0.5.0
+  dostr_bip340: ^0.1.0
+  dostr_url_set: ^0.1.0
+  http: ^1.6.0
+  idb_shim: ^2.9.2
+  lints: ^6.1.0
+  test: ^1.31.1

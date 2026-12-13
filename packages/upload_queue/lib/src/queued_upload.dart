@@ -1,0 +1,342 @@
+import 'dart:collection';
+
+import 'package:dostr_blossom_url/dostr_blossom_url.dart';
+import 'package:dostr_url_set/dostr_url_set.dart';
+
+/// Status of a queued upload.
+enum QueuedUploadStatus {
+  /// The queue still sends the blob to at least one server, or still has to
+  /// find its servers.
+  pending,
+
+  /// Every server in `servers` has accepted the blob at least once.
+  /// Monotonic: once a record reaches this state the queue never demotes it
+  /// back to `pending` on its own.
+  delivered,
+
+  /// Every server in `servers` has accepted the blob or refused it for good,
+  /// and at least one refused: see [QueuedUpload.rejectedServers]. Settled
+  /// like [delivered]: the queue stops sending the blob and releases its pin.
+  rejected,
+}
+
+/// A single blob upload tracked by `UploadQueue`.
+///
+/// Immutable: its lists and maps cannot be changed, and only the queue makes
+/// new versions of it. The blob itself lives in the `BlossomCache` of the
+/// queue, under [sha256]: the record only holds what the queue knows of its
+/// delivery.
+class QueuedUpload {
+  /// The sha256 of the blob, in lowercase hex. Combined with [account] it
+  /// forms the record [key].
+  final String sha256;
+
+  /// Pubkey of the local account the upload was queued under, or `null` when
+  /// it is bound to no account. Every attempt is signed by that account, and
+  /// the same blob queued under two accounts is two independent records.
+  /// `UploadQueue.clearLocalAccountData` matches on this field.
+  final String? account;
+
+  /// MIME type sent to the servers, if any. Read from the cache when the
+  /// caller gives none.
+  final String? contentType;
+
+  /// The servers this blob must reach. Grows when [pendingServerSet]
+  /// resolves, when `enqueue` merges more servers, or when
+  /// `reupload(sha256, server: ...)` introduces a new server.
+  final List<BlossomServerUrl> servers;
+
+  /// Server set still to resolve, or `null` once its servers are frozen into
+  /// [servers]. While non-null the record is [QueuedUploadStatus.pending].
+  final UrlSet? pendingServerSet;
+
+  /// Resolutions of [pendingServerSet] that did not conclude since it was
+  /// set. Drives the backoff between them.
+  final int resolutionAttempts;
+
+  /// Why the last resolution of [pendingServerSet] did not produce servers:
+  /// a lookup was unavailable, or the set resolved to no server.
+  final String? resolutionError;
+
+  /// Subset of [servers] that have accepted the blob at least once across all
+  /// attempts.
+  final List<BlossomServerUrl> ackedServers;
+
+  /// Last error seen per server still owed an answer. Cleared on ack.
+  final Map<BlossomServerUrl, String> lastErrors;
+
+  /// Servers that refused the blob for good, with their answer: an HTTP 413
+  /// (too large) or 415 (type not accepted), to the upload or to the BUD-06
+  /// check before it. They are no longer sent the blob until `reupload`
+  /// clears the refusal.
+  final Map<BlossomServerUrl, String> rejectedServers;
+
+  /// Number of delivery attempts that have completed (success or failure)
+  /// since the record was created.
+  final int attempts;
+
+  /// Wall-clock millis (since epoch) of the first attempt for this record,
+  /// or null if none has run yet.
+  final int? firstAttemptAt;
+
+  /// Wall-clock millis (since epoch) of the most recent attempt, or null if
+  /// none has run yet.
+  final int? lastAttemptAt;
+
+  /// Wall-clock millis (since epoch) at which the worker should attempt this
+  /// record next. The periodic tick picks up records whose value is <= now.
+  final int nextAttemptAt;
+
+  /// Wall-clock millis (since epoch) of the first time every server in
+  /// [servers] had accepted the blob or refused it for good. Monotonic: once
+  /// set, never cleared by an attempt; only `reupload` adding a server or
+  /// trying a refused one again, or `enqueue` merging in a server still owed
+  /// an answer, clears it.
+  final int? deliveredAt;
+
+  /// Wall-clock millis (since epoch) when this record was first persisted.
+  final int createdAt;
+
+  /// Override for the *next* attempt only: when non-null, the worker sends
+  /// the blob to these servers, even those that already accepted it. Set by
+  /// `UploadQueue.reupload`, cleared by the attempt that sends it. Existence
+  /// is what makes a delivered entry eligible for one more push without
+  /// rewriting its history.
+  final List<BlossomServerUrl>? forcedServers;
+
+  /// Pushes `reupload` queued in this run, so that an attempt consumes only
+  /// the push it sent. Not stored: no attempt outlives the process.
+  final int _pushes;
+
+  QueuedUpload._({
+    required this.sha256,
+    required this.account,
+    required this.contentType,
+    required List<BlossomServerUrl> servers,
+    required this.pendingServerSet,
+    required this.resolutionAttempts,
+    required this.resolutionError,
+    required List<BlossomServerUrl> ackedServers,
+    required Map<BlossomServerUrl, String> lastErrors,
+    required Map<BlossomServerUrl, String> rejectedServers,
+    required this.attempts,
+    required this.firstAttemptAt,
+    required this.lastAttemptAt,
+    required this.nextAttemptAt,
+    required this.deliveredAt,
+    required this.createdAt,
+    required List<BlossomServerUrl>? forcedServers,
+    required int pushes,
+  }) : servers = _FrozenList.of(servers),
+       ackedServers = _FrozenList.of(ackedServers),
+       lastErrors = _FrozenMap.of(lastErrors),
+       rejectedServers = _FrozenMap.of(rejectedServers),
+       forcedServers = forcedServers == null
+           ? null
+           : _FrozenList.of(forcedServers),
+       _pushes = pushes;
+
+  /// The key that identifies this record in its store.
+  String get key => keyFor(sha256: sha256, account: account);
+
+  /// Builds the record key for a (blob, account) pair: `account|sha256` when
+  /// bound to an account, the bare sha256 otherwise.
+  static String keyFor({required String sha256, String? account}) =>
+      account == null ? sha256 : '$account|$sha256';
+
+  /// `pending` while a server still owes an answer, then `rejected` if one
+  /// refused the blob for good, `delivered` otherwise.
+  QueuedUploadStatus get status => deliveredAt == null
+      ? QueuedUploadStatus.pending
+      : rejectedServers.isEmpty
+      ? QueuedUploadStatus.delivered
+      : QueuedUploadStatus.rejected;
+
+  /// Servers still owed an answer, i.e. [servers] minus [ackedServers] and
+  /// [rejectedServers].
+  List<BlossomServerUrl> get remainingServers {
+    final acked = ackedServers.toSet();
+    return servers
+        .where((s) => !acked.contains(s) && !rejectedServers.containsKey(s))
+        .toList(growable: false);
+  }
+}
+
+/// A record of the blob [sha256] queued at [now] under [account], never
+/// attempted.
+QueuedUpload newQueuedUpload({
+  required String sha256,
+  required String? account,
+  required String? contentType,
+  required List<BlossomServerUrl> servers,
+  required UrlSet? pendingServerSet,
+  required int now,
+}) => QueuedUpload._(
+  sha256: sha256,
+  account: account,
+  contentType: contentType,
+  servers: servers,
+  pendingServerSet: pendingServerSet,
+  resolutionAttempts: 0,
+  resolutionError: null,
+  ackedServers: const [],
+  lastErrors: const {},
+  rejectedServers: const {},
+  attempts: 0,
+  firstAttemptAt: null,
+  lastAttemptAt: null,
+  nextAttemptAt: now,
+  deliveredAt: null,
+  createdAt: now,
+  forcedServers: null,
+  pushes: 0,
+);
+
+/// Inverse of [QueuedUploadInternals.toMap]. Reads the records of
+/// `blossom_upload_queue_shim_for_ndk` too, and drops the server urls
+/// `BlossomServerUrl.tryParse` refuses.
+QueuedUpload queuedUploadFromMap(Map<String, Object?> map) {
+  return QueuedUpload._(
+    sha256: map['sha256'] as String,
+    account: map['pubkey'] as String?,
+    contentType: map['contentType'] as String?,
+    servers: _serverList(map['servers']),
+    pendingServerSet: map['pendingServerSet'] == null
+        ? null
+        : UrlSet.fromMap(map['pendingServerSet'] as Map),
+    resolutionAttempts: (map['resolutionAttempts'] as int?) ?? 0,
+    resolutionError: map['resolutionError'] as String?,
+    ackedServers: _serverList(map['ackedServers']),
+    lastErrors: _serverMap(map['lastErrors']),
+    rejectedServers: _serverMap(map['rejectedServers']),
+    attempts: map['attempts'] as int,
+    firstAttemptAt: map['firstAttemptAt'] as int?,
+    lastAttemptAt: map['lastAttemptAt'] as int?,
+    nextAttemptAt: map['nextAttemptAt'] as int,
+    deliveredAt: map['deliveredAt'] as int?,
+    createdAt: map['createdAt'] as int,
+    forcedServers: map['forcedServers'] == null
+        ? null
+        : _serverList(map['forcedServers']),
+    pushes: 0,
+  );
+}
+
+List<BlossomServerUrl> _serverList(Object? urls) => {
+  for (final url in (urls as List?) ?? const [])
+    ?BlossomServerUrl.tryParse(url as String),
+}.toList();
+
+Map<BlossomServerUrl, String> _serverMap(Object? map) => {
+  for (final MapEntry(:key, :value) in ((map as Map?) ?? const {}).entries)
+    ?BlossomServerUrl.tryParse(key as String): value as String,
+};
+
+/// What only the queue does with a record.
+extension QueuedUploadInternals on QueuedUpload {
+  /// Pushes `reupload` queued on the record in this run.
+  int get pushes => _pushes;
+
+  /// Returns a copy of this record with the given fields replaced.
+  ///
+  /// Use `clearDelivered: true` to force-clear [QueuedUpload.deliveredAt]
+  /// (`null` arg alone is ambiguous with "leave as-is" for nullable fields).
+  /// Same idea for `clearForcedServers`, `clearPendingServerSet` and
+  /// `clearResolutionError`.
+  QueuedUpload copyWith({
+    String? contentType,
+    List<BlossomServerUrl>? servers,
+    UrlSet? pendingServerSet,
+    int? resolutionAttempts,
+    String? resolutionError,
+    List<BlossomServerUrl>? ackedServers,
+    Map<BlossomServerUrl, String>? lastErrors,
+    Map<BlossomServerUrl, String>? rejectedServers,
+    int? attempts,
+    int? firstAttemptAt,
+    int? lastAttemptAt,
+    int? nextAttemptAt,
+    int? deliveredAt,
+    List<BlossomServerUrl>? forcedServers,
+    int? pushes,
+    bool clearDelivered = false,
+    bool clearForcedServers = false,
+    bool clearPendingServerSet = false,
+    bool clearResolutionError = false,
+  }) {
+    return QueuedUpload._(
+      sha256: sha256,
+      account: account,
+      contentType: contentType ?? this.contentType,
+      servers: servers ?? this.servers,
+      pendingServerSet: clearPendingServerSet
+          ? null
+          : (pendingServerSet ?? this.pendingServerSet),
+      resolutionAttempts: resolutionAttempts ?? this.resolutionAttempts,
+      resolutionError: clearResolutionError
+          ? null
+          : (resolutionError ?? this.resolutionError),
+      ackedServers: ackedServers ?? this.ackedServers,
+      lastErrors: lastErrors ?? this.lastErrors,
+      rejectedServers: rejectedServers ?? this.rejectedServers,
+      attempts: attempts ?? this.attempts,
+      firstAttemptAt: firstAttemptAt ?? this.firstAttemptAt,
+      lastAttemptAt: lastAttemptAt ?? this.lastAttemptAt,
+      nextAttemptAt: nextAttemptAt ?? this.nextAttemptAt,
+      deliveredAt: clearDelivered ? null : (deliveredAt ?? this.deliveredAt),
+      createdAt: createdAt,
+      forcedServers: clearForcedServers
+          ? null
+          : (forcedServers ?? this.forcedServers),
+      pushes: pushes ?? _pushes,
+    );
+  }
+
+  /// Whether every server accepted the blob or refused it for good, and no
+  /// server set is left to resolve.
+  bool get answeredByAll =>
+      pendingServerSet == null &&
+      servers.every(
+        (s) => ackedServers.contains(s) || rejectedServers.containsKey(s),
+      );
+
+  /// The record as JSON-compatible values, as its store keeps it, under the
+  /// field names `blossom_upload_queue_shim_for_ndk` gave them.
+  Map<String, Object?> toMap() {
+    return {
+      'sha256': sha256,
+      'pubkey': account,
+      'contentType': contentType,
+      'servers': servers,
+      'ackedServers': ackedServers,
+      'lastErrors': lastErrors,
+      'rejectedServers': rejectedServers,
+      'attempts': attempts,
+      'firstAttemptAt': firstAttemptAt,
+      'lastAttemptAt': lastAttemptAt,
+      'nextAttemptAt': nextAttemptAt,
+      'deliveredAt': deliveredAt,
+      'createdAt': createdAt,
+      'forcedServers': forcedServers,
+      'pendingServerSet': pendingServerSet?.toMap(),
+      'resolutionAttempts': resolutionAttempts,
+      'resolutionError': resolutionError,
+    };
+  }
+}
+
+/// A list copied once and never changed. Passed again, it is kept as is, so
+/// an unchanged list is not copied again by `copyWith`.
+final class _FrozenList<E> extends UnmodifiableListView<E> {
+  _FrozenList(Iterable<E> source) : super(List.of(source, growable: false));
+
+  static List<E> of<E>(List<E> list) =>
+      list is _FrozenList<E> ? list : _FrozenList(list);
+}
+
+final class _FrozenMap<K, V> extends UnmodifiableMapView<K, V> {
+  _FrozenMap(Map<K, V> source) : super(Map.of(source));
+
+  static Map<K, V> of<K, V>(Map<K, V> map) =>
+      map is _FrozenMap<K, V> ? map : _FrozenMap(map);
+}

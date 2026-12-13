@@ -1,133 +1,141 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1342.8 392.0" width="1342.8" height="392.0" role="img" aria-label="Dependency graph of the 36 workspace packages, in 5 layers">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1457.2 392.0" width="1457.2" height="392.0" role="img" aria-label="Dependency graph of the 38 workspace packages, in 5 layers">
 <style>
 svg{--bg:#ffffff;--box:#f6f8fa;--line:#d0d7de;--edge:#8c959f;--text:#1f2328;--muted:#656d76}
 @media (prefers-color-scheme:dark){svg{--bg:#0d1117;--box:#161b22;--line:#3d444d;--edge:#6e7681;--text:#e6edf3;--muted:#9198a1}}
 .bg{fill:var(--bg)}.box{fill:var(--box);stroke:var(--line)}.edge{fill:none;stroke:var(--edge);stroke-opacity:.7}.head{fill:var(--edge)}text{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:var(--text)}.layer{fill:var(--muted);font-size:11px}
 </style>
 <defs><marker id="head" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path class="head" d="M0 0L8 4L0 8z"/></marker></defs>
-<rect class="bg" width="1342.8" height="392.0" rx="8"/>
+<rect class="bg" width="1457.2" height="392.0" rx="8"/>
 <text class="layer" x="16.0" y="364.0" dominant-baseline="central">layer 0</text>
 <text class="layer" x="16.0" y="280.0" dominant-baseline="central">layer 1</text>
 <text class="layer" x="16.0" y="196.0" dominant-baseline="central">layer 2</text>
 <text class="layer" x="16.0" y="112.0" dominant-baseline="central">layer 3</text>
 <text class="layer" x="16.0" y="28.0" dominant-baseline="central">layer 4</text>
-<path class="edge" marker-end="url(#head)" d="M950.6 40.0C950.6 70.0 950.6 70.0 950.6 100.0"/>
-<path class="edge" marker-end="url(#head)" d="M754.8 40.0C754.8 112.0 692.0 112.0 692.0 184.0"/>
-<path class="edge" marker-end="url(#head)" d="M784.8 40.0C784.8 70.0 857.8 70.0 857.8 100.0"/>
-<path class="edge" marker-end="url(#head)" d="M571.8 40.0C571.8 112.0 368.2 112.0 368.2 184.0"/>
-<path class="edge" marker-end="url(#head)" d="M599.2 40.0C599.2 112.0 671.6 112.0 671.6 184.0"/>
-<path class="edge" marker-end="url(#head)" d="M612.9 40.0C612.9 70.0 783.0 70.0 783.0 100.0"/>
-<path class="edge" marker-end="url(#head)" d="M619.7 40.0C619.7 154.0 946.2 154.0 946.2 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M578.7 40.0C578.7 112.0 443.0 112.0 443.0 184.0"/>
-<path class="edge" marker-end="url(#head)" d="M606.0 40.0C606.0 70.0 708.2 70.0 708.2 100.0"/>
-<path class="edge" marker-end="url(#head)" d="M565.0 40.0C565.0 112.0 293.4 112.0 293.4 184.0"/>
-<path class="edge" marker-end="url(#head)" d="M585.5 40.0C585.5 112.0 507.0 112.0 507.0 184.0"/>
-<path class="edge" marker-end="url(#head)" d="M592.3 40.0C592.3 196.0 600.2 196.0 600.2 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M932.0 124.0C932.0 154.0 838.2 154.0 838.2 184.0"/>
-<path class="edge" marker-end="url(#head)" d="M969.2 124.0C969.2 238.0 879.2 238.0 879.2 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M857.8 124.0C857.8 154.0 828.9 154.0 828.9 184.0"/>
-<path class="edge" marker-end="url(#head)" d="M708.2 124.0C708.2 154.0 810.2 154.0 810.2 184.0"/>
-<path class="edge" marker-end="url(#head)" d="M775.5 124.0C775.5 238.0 791.2 238.0 791.2 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M790.6 124.0C790.6 154.0 819.5 154.0 819.5 184.0"/>
-<path class="edge" marker-end="url(#head)" d="M760.3 124.0C760.3 154.0 592.6 154.0 592.6 184.0"/>
-<path class="edge" marker-end="url(#head)" d="M805.7 124.0C805.7 238.0 856.4 238.0 856.4 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M1311.2 208.0C1311.2 280.0 978.2 280.0 978.2 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M1295.6 208.0C1295.6 238.0 904.1 238.0 904.1 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M1199.8 208.0C1199.8 238.0 899.0 238.0 899.0 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M507.0 208.0C507.0 238.0 868.4 238.0 868.4 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M1092.6 208.0C1092.6 238.0 893.9 238.0 893.9 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M284.4 208.0C284.4 238.0 516.1 238.0 516.1 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M302.4 208.0C302.4 238.0 853.1 238.0 853.1 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M443.0 208.0C443.0 238.0 863.3 238.0 863.3 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M576.4 208.0C576.4 238.0 534.1 238.0 534.1 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M608.8 208.0C608.8 280.0 928.6 280.0 928.6 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M956.6 208.0C956.6 238.0 888.8 238.0 888.8 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M168.2 208.0C168.2 238.0 428.8 238.0 428.8 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M832.0 208.0C832.0 280.0 945.1 280.0 945.1 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M816.4 208.0C816.4 238.0 883.7 238.0 883.7 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M745.2 208.0C745.2 280.0 758.8 280.0 758.8 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M768.0 208.0C768.0 238.0 878.6 238.0 878.6 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M692.0 208.0C692.0 238.0 1010.2 238.0 1010.2 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M671.6 208.0C671.6 238.0 873.5 238.0 873.5 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M368.2 208.0C368.2 238.0 858.2 238.0 858.2 268.0"/>
-<path class="edge" marker-end="url(#head)" d="M878.6 292.0C878.6 322.0 707.4 322.0 707.4 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M782.2 292.0C782.2 322.0 698.4 322.0 698.4 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M1010.2 292.0C1010.2 322.0 1112.6 322.0 1112.6 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M525.1 292.0C525.1 322.0 680.4 322.0 680.4 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M689.4 292.0C689.4 322.0 689.4 322.0 689.4 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M946.2 292.0C946.2 322.0 961.7 322.0 961.7 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M428.8 292.0C428.8 322.0 671.4 322.0 671.4 352.0"/>
-<path class="edge" marker-end="url(#head)" d="M1126.4 292.0C1126.4 322.0 1140.2 322.0 1140.2 352.0"/>
-<rect class="box" x="726.4" y="352.0" width="97.2" height="24.0" rx="4"/>
-<text x="775.0" y="364.0" text-anchor="middle" dominant-baseline="central">blossom_url</text>
-<rect class="box" x="662.4" y="352.0" width="54.0" height="24.0" rx="4"/>
-<text x="689.4" y="364.0" text-anchor="middle" dominant-baseline="central">nip01</text>
-<rect class="box" x="484.0" y="352.0" width="54.0" height="24.0" rx="4"/>
-<text x="511.0" y="364.0" text-anchor="middle" dominant-baseline="central">nip11</text>
-<rect class="box" x="1021.0" y="352.0" width="54.0" height="24.0" rx="4"/>
-<text x="1048.0" y="364.0" text-anchor="middle" dominant-baseline="central">nip49</text>
-<rect class="box" x="912.0" y="352.0" width="82.8" height="24.0" rx="4"/>
-<text x="953.4" y="364.0" text-anchor="middle" dominant-baseline="central">relay_url</text>
-<rect class="box" x="1085.0" y="352.0" width="82.8" height="24.0" rx="4"/>
-<text x="1126.4" y="364.0" text-anchor="middle" dominant-baseline="central">secp256k1</text>
-<rect class="box" x="548.0" y="352.0" width="104.4" height="24.0" rx="4"/>
-<text x="600.2" y="364.0" text-anchor="middle" dominant-baseline="central">string_color</text>
-<rect class="box" x="833.6" y="352.0" width="68.4" height="24.0" rx="4"/>
-<text x="867.8" y="364.0" text-anchor="middle" dominant-baseline="central">url_set</text>
-<rect class="box" x="1067.0" y="268.0" width="118.8" height="24.0" rx="4"/>
-<text x="1126.4" y="280.0" text-anchor="middle" dominant-baseline="central">cashu_protocol</text>
-<rect class="box" x="380.2" y="268.0" width="97.2" height="24.0" rx="4"/>
-<text x="428.8" y="280.0" text-anchor="middle" dominant-baseline="central">event_store</text>
-<rect class="box" x="919.2" y="268.0" width="54.0" height="24.0" rx="4"/>
-<text x="946.2" y="280.0" text-anchor="middle" dominant-baseline="central">nip05</text>
-<rect class="box" x="662.4" y="268.0" width="54.0" height="24.0" rx="4"/>
-<text x="689.4" y="280.0" text-anchor="middle" dominant-baseline="central">nip13</text>
-<rect class="box" x="498.1" y="268.0" width="54.0" height="24.0" rx="4"/>
-<text x="525.1" y="280.0" text-anchor="middle" dominant-baseline="central">nip19</text>
-<rect class="box" x="983.2" y="268.0" width="54.0" height="24.0" rx="4"/>
-<text x="1010.2" y="280.0" text-anchor="middle" dominant-baseline="central">nip44</text>
-<rect class="box" x="726.4" y="268.0" width="111.6" height="24.0" rx="4"/>
-<text x="782.2" y="280.0" text-anchor="middle" dominant-baseline="central">rust_verifier</text>
-<rect class="box" x="848.0" y="268.0" width="61.2" height="24.0" rx="4"/>
-<text x="878.6" y="280.0" text-anchor="middle" dominant-baseline="central">signer</text>
-<rect class="box" x="330.4" y="184.0" width="75.6" height="24.0" rx="4"/>
-<text x="368.2" y="196.0" text-anchor="middle" dominant-baseline="central">accounts</text>
-<rect class="box" x="651.2" y="184.0" width="61.2" height="24.0" rx="4"/>
-<text x="681.8" y="196.0" text-anchor="middle" dominant-baseline="central">bip340</text>
-<rect class="box" x="722.4" y="184.0" width="68.4" height="24.0" rx="4"/>
-<text x="756.6" y="196.0" text-anchor="middle" dominant-baseline="central">blossom</text>
-<rect class="box" x="800.8" y="184.0" width="46.8" height="24.0" rx="4"/>
-<text x="824.2" y="196.0" text-anchor="middle" dominant-baseline="central">core</text>
+<path class="edge" marker-end="url(#head)" d="M878.3 40.0C878.3 70.0 795.7 70.0 795.7 100.0"/>
+<path class="edge" marker-end="url(#head)" d="M753.7 40.0C753.7 112.0 805.6 112.0 805.6 184.0"/>
+<path class="edge" marker-end="url(#head)" d="M723.7 40.0C723.7 70.0 587.3 70.0 587.3 100.0"/>
+<path class="edge" marker-end="url(#head)" d="M635.8 40.0C635.8 112.0 589.0 112.0 589.0 184.0"/>
+<path class="edge" marker-end="url(#head)" d="M676.9 40.0C676.9 112.0 785.2 112.0 785.2 184.0"/>
+<path class="edge" marker-end="url(#head)" d="M656.3 40.0C656.3 70.0 692.1 70.0 692.1 100.0"/>
+<path class="edge" marker-end="url(#head)" d="M642.7 40.0C642.7 154.0 632.2 154.0 632.2 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M649.5 40.0C649.5 112.0 663.8 112.0 663.8 184.0"/>
+<path class="edge" marker-end="url(#head)" d="M629.0 40.0C629.0 70.0 523.3 70.0 523.3 100.0"/>
+<path class="edge" marker-end="url(#head)" d="M622.1 40.0C622.1 112.0 514.2 112.0 514.2 184.0"/>
+<path class="edge" marker-end="url(#head)" d="M670.0 40.0C670.0 112.0 727.8 112.0 727.8 184.0"/>
+<path class="edge" marker-end="url(#head)" d="M663.2 40.0C663.2 196.0 707.8 196.0 707.8 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M1360.2 124.0C1360.2 154.0 1389.0 154.0 1389.0 184.0"/>
+<path class="edge" marker-end="url(#head)" d="M777.1 124.0C777.1 154.0 411.0 154.0 411.0 184.0"/>
+<path class="edge" marker-end="url(#head)" d="M814.3 124.0C814.3 238.0 974.6 238.0 974.6 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M587.3 124.0C587.3 154.0 392.3 154.0 392.3 184.0"/>
+<path class="edge" marker-end="url(#head)" d="M523.3 124.0C523.3 154.0 383.0 154.0 383.0 184.0"/>
+<path class="edge" marker-end="url(#head)" d="M714.8 124.0C714.8 238.0 1100.3 238.0 1100.3 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M684.6 124.0C684.6 154.0 401.7 154.0 401.7 184.0"/>
+<path class="edge" marker-end="url(#head)" d="M669.5 124.0C669.5 154.0 315.0 154.0 315.0 184.0"/>
+<path class="edge" marker-end="url(#head)" d="M699.7 124.0C699.7 238.0 957.5 238.0 957.5 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M446.0 208.0C446.0 280.0 457.8 280.0 457.8 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M461.6 208.0C461.6 238.0 965.0 238.0 965.0 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M1415.1 208.0C1415.1 280.0 1148.9 280.0 1148.9 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M1389.0 208.0C1389.0 238.0 1012.1 238.0 1012.1 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M1362.9 208.0C1362.9 280.0 991.7 280.0 991.7 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M1178.2 208.0C1178.2 238.0 1002.7 238.0 1002.7 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M727.8 208.0C727.8 238.0 983.8 238.0 983.8 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M1071.0 208.0C1071.0 238.0 998.0 238.0 998.0 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M505.2 208.0C505.2 238.0 577.2 238.0 577.2 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M523.2 208.0C523.2 238.0 969.7 238.0 969.7 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M663.8 208.0C663.8 238.0 979.1 238.0 979.1 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M331.2 208.0C331.2 238.0 559.2 238.0 559.2 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M298.8 208.0C298.8 280.0 424.7 280.0 424.7 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M935.0 208.0C935.0 238.0 993.3 238.0 993.3 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M168.2 208.0C168.2 238.0 482.6 238.0 482.6 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M389.2 208.0C389.2 280.0 441.2 280.0 441.2 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M404.8 208.0C404.8 238.0 960.3 238.0 960.3 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M1304.0 208.0C1304.0 280.0 1124.6 280.0 1124.6 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M1281.2 208.0C1281.2 238.0 1007.4 238.0 1007.4 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M805.6 208.0C805.6 238.0 1053.8 238.0 1053.8 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M785.2 208.0C785.2 238.0 988.6 238.0 988.6 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M589.0 208.0C589.0 238.0 974.4 238.0 974.4 268.0"/>
+<path class="edge" marker-end="url(#head)" d="M986.2 292.0C986.2 322.0 815.0 322.0 815.0 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M889.8 292.0C889.8 322.0 806.0 322.0 806.0 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M1053.8 292.0C1053.8 322.0 1210.8 322.0 1210.8 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M568.2 292.0C568.2 322.0 788.0 322.0 788.0 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M797.0 292.0C797.0 322.0 797.0 322.0 797.0 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M632.2 292.0C632.2 322.0 474.3 322.0 474.3 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M482.6 292.0C482.6 322.0 779.0 322.0 779.0 352.0"/>
+<path class="edge" marker-end="url(#head)" d="M1224.6 292.0C1224.6 322.0 1238.4 322.0 1238.4 352.0"/>
+<rect class="box" x="1076.0" y="352.0" width="97.2" height="24.0" rx="4"/>
+<text x="1124.6" y="364.0" text-anchor="middle" dominant-baseline="central">blossom_url</text>
+<rect class="box" x="770.0" y="352.0" width="54.0" height="24.0" rx="4"/>
+<text x="797.0" y="364.0" text-anchor="middle" dominant-baseline="central">nip01</text>
+<rect class="box" x="591.6" y="352.0" width="54.0" height="24.0" rx="4"/>
+<text x="618.6" y="364.0" text-anchor="middle" dominant-baseline="central">nip11</text>
+<rect class="box" x="876.4" y="352.0" width="54.0" height="24.0" rx="4"/>
+<text x="903.4" y="364.0" text-anchor="middle" dominant-baseline="central">nip49</text>
+<rect class="box" x="408.1" y="352.0" width="82.8" height="24.0" rx="4"/>
+<text x="449.5" y="364.0" text-anchor="middle" dominant-baseline="central">relay_url</text>
+<rect class="box" x="1183.2" y="352.0" width="82.8" height="24.0" rx="4"/>
+<text x="1224.6" y="364.0" text-anchor="middle" dominant-baseline="central">secp256k1</text>
+<rect class="box" x="655.6" y="352.0" width="104.4" height="24.0" rx="4"/>
+<text x="707.8" y="364.0" text-anchor="middle" dominant-baseline="central">string_color</text>
+<rect class="box" x="940.4" y="352.0" width="68.4" height="24.0" rx="4"/>
+<text x="974.6" y="364.0" text-anchor="middle" dominant-baseline="central">url_set</text>
+<rect class="box" x="1165.2" y="268.0" width="118.8" height="24.0" rx="4"/>
+<text x="1224.6" y="280.0" text-anchor="middle" dominant-baseline="central">cashu_protocol</text>
+<rect class="box" x="434.0" y="268.0" width="97.2" height="24.0" rx="4"/>
+<text x="482.6" y="280.0" text-anchor="middle" dominant-baseline="central">event_store</text>
+<rect class="box" x="605.2" y="268.0" width="54.0" height="24.0" rx="4"/>
+<text x="632.2" y="280.0" text-anchor="middle" dominant-baseline="central">nip05</text>
+<rect class="box" x="770.0" y="268.0" width="54.0" height="24.0" rx="4"/>
+<text x="797.0" y="280.0" text-anchor="middle" dominant-baseline="central">nip13</text>
+<rect class="box" x="541.2" y="268.0" width="54.0" height="24.0" rx="4"/>
+<text x="568.2" y="280.0" text-anchor="middle" dominant-baseline="central">nip19</text>
+<rect class="box" x="1026.8" y="268.0" width="54.0" height="24.0" rx="4"/>
+<text x="1053.8" y="280.0" text-anchor="middle" dominant-baseline="central">nip44</text>
+<rect class="box" x="834.0" y="268.0" width="111.6" height="24.0" rx="4"/>
+<text x="889.8" y="280.0" text-anchor="middle" dominant-baseline="central">rust_verifier</text>
+<rect class="box" x="955.6" y="268.0" width="61.2" height="24.0" rx="4"/>
+<text x="986.2" y="280.0" text-anchor="middle" dominant-baseline="central">signer</text>
+<rect class="box" x="551.2" y="184.0" width="75.6" height="24.0" rx="4"/>
+<text x="589.0" y="196.0" text-anchor="middle" dominant-baseline="central">accounts</text>
+<rect class="box" x="764.8" y="184.0" width="61.2" height="24.0" rx="4"/>
+<text x="795.4" y="196.0" text-anchor="middle" dominant-baseline="central">bip340</text>
+<rect class="box" x="1258.4" y="184.0" width="68.4" height="24.0" rx="4"/>
+<text x="1292.6" y="196.0" text-anchor="middle" dominant-baseline="central">blossom</text>
+<rect class="box" x="373.6" y="184.0" width="46.8" height="24.0" rx="4"/>
+<text x="397.0" y="196.0" text-anchor="middle" dominant-baseline="central">core</text>
 <rect class="box" x="80.0" y="184.0" width="176.4" height="24.0" rx="4"/>
 <text x="168.2" y="196.0" text-anchor="middle" dominant-baseline="central">event_store_test_suite</text>
-<rect class="box" x="857.6" y="184.0" width="198.0" height="24.0" rx="4"/>
-<text x="956.6" y="196.0" text-anchor="middle" dominant-baseline="central">event_verifier_test_suite</text>
-<rect class="box" x="544.0" y="184.0" width="97.2" height="24.0" rx="4"/>
-<text x="592.6" y="196.0" text-anchor="middle" dominant-baseline="central">home_relays</text>
-<rect class="box" x="416.0" y="184.0" width="54.0" height="24.0" rx="4"/>
-<text x="443.0" y="196.0" text-anchor="middle" dominant-baseline="central">nip07</text>
-<rect class="box" x="266.4" y="184.0" width="54.0" height="24.0" rx="4"/>
-<text x="293.4" y="196.0" text-anchor="middle" dominant-baseline="central">nip55</text>
-<rect class="box" x="1065.6" y="184.0" width="54.0" height="24.0" rx="4"/>
-<text x="1092.6" y="196.0" text-anchor="middle" dominant-baseline="central">nip59</text>
-<rect class="box" x="480.0" y="184.0" width="54.0" height="24.0" rx="4"/>
-<text x="507.0" y="196.0" text-anchor="middle" dominant-baseline="central">noble</text>
-<rect class="box" x="1129.6" y="184.0" width="140.4" height="24.0" rx="4"/>
-<text x="1199.8" y="196.0" text-anchor="middle" dominant-baseline="central">signer_test_suite</text>
-<rect class="box" x="1280.0" y="184.0" width="46.8" height="24.0" rx="4"/>
-<text x="1303.4" y="196.0" text-anchor="middle" dominant-baseline="central">zaps</text>
-<rect class="box" x="745.2" y="100.0" width="75.6" height="24.0" rx="4"/>
-<text x="783.0" y="112.0" text-anchor="middle" dominant-baseline="central">fetchers</text>
-<rect class="box" x="681.2" y="100.0" width="54.0" height="24.0" rx="4"/>
-<text x="708.2" y="112.0" text-anchor="middle" dominant-baseline="central">nip46</text>
-<rect class="box" x="830.8" y="100.0" width="54.0" height="24.0" rx="4"/>
-<text x="857.8" y="112.0" text-anchor="middle" dominant-baseline="central">nip77</text>
-<rect class="box" x="894.8" y="100.0" width="111.6" height="24.0" rx="4"/>
-<text x="950.6" y="112.0" text-anchor="middle" dominant-baseline="central">publish_queue</text>
-<rect class="box" x="558.1" y="16.0" width="68.4" height="24.0" rx="4"/>
-<text x="592.3" y="28.0" text-anchor="middle" dominant-baseline="central">flutter</text>
-<rect class="box" x="724.8" y="16.0" width="90.0" height="24.0" rx="4"/>
-<text x="769.8" y="28.0" text-anchor="middle" dominant-baseline="central">mock_relay</text>
-<rect class="box" x="866.0" y="16.0" width="169.2" height="24.0" rx="4"/>
-<text x="950.6" y="28.0" text-anchor="middle" dominant-baseline="central">publish_queue_sembast</text>
+<rect class="box" x="836.0" y="184.0" width="198.0" height="24.0" rx="4"/>
+<text x="935.0" y="196.0" text-anchor="middle" dominant-baseline="central">event_verifier_test_suite</text>
+<rect class="box" x="266.4" y="184.0" width="97.2" height="24.0" rx="4"/>
+<text x="315.0" y="196.0" text-anchor="middle" dominant-baseline="central">home_relays</text>
+<rect class="box" x="636.8" y="184.0" width="54.0" height="24.0" rx="4"/>
+<text x="663.8" y="196.0" text-anchor="middle" dominant-baseline="central">nip07</text>
+<rect class="box" x="487.2" y="184.0" width="54.0" height="24.0" rx="4"/>
+<text x="514.2" y="196.0" text-anchor="middle" dominant-baseline="central">nip55</text>
+<rect class="box" x="1044.0" y="184.0" width="54.0" height="24.0" rx="4"/>
+<text x="1071.0" y="196.0" text-anchor="middle" dominant-baseline="central">nip59</text>
+<rect class="box" x="700.8" y="184.0" width="54.0" height="24.0" rx="4"/>
+<text x="727.8" y="196.0" text-anchor="middle" dominant-baseline="central">noble</text>
+<rect class="box" x="1108.0" y="184.0" width="140.4" height="24.0" rx="4"/>
+<text x="1178.2" y="196.0" text-anchor="middle" dominant-baseline="central">signer_test_suite</text>
+<rect class="box" x="1336.8" y="184.0" width="104.4" height="24.0" rx="4"/>
+<text x="1389.0" y="196.0" text-anchor="middle" dominant-baseline="central">upload_queue</text>
+<rect class="box" x="430.4" y="184.0" width="46.8" height="24.0" rx="4"/>
+<text x="453.8" y="196.0" text-anchor="middle" dominant-baseline="central">zaps</text>
+<rect class="box" x="654.3" y="100.0" width="75.6" height="24.0" rx="4"/>
+<text x="692.1" y="112.0" text-anchor="middle" dominant-baseline="central">fetchers</text>
+<rect class="box" x="496.3" y="100.0" width="54.0" height="24.0" rx="4"/>
+<text x="523.3" y="112.0" text-anchor="middle" dominant-baseline="central">nip46</text>
+<rect class="box" x="560.3" y="100.0" width="54.0" height="24.0" rx="4"/>
+<text x="587.3" y="112.0" text-anchor="middle" dominant-baseline="central">nip77</text>
+<rect class="box" x="739.9" y="100.0" width="111.6" height="24.0" rx="4"/>
+<text x="795.7" y="112.0" text-anchor="middle" dominant-baseline="central">publish_queue</text>
+<rect class="box" x="1279.2" y="100.0" width="162.0" height="24.0" rx="4"/>
+<text x="1360.2" y="112.0" text-anchor="middle" dominant-baseline="central">upload_queue_sembast</text>
+<rect class="box" x="615.3" y="16.0" width="68.4" height="24.0" rx="4"/>
+<text x="649.5" y="28.0" text-anchor="middle" dominant-baseline="central">flutter</text>
+<rect class="box" x="693.7" y="16.0" width="90.0" height="24.0" rx="4"/>
+<text x="738.7" y="28.0" text-anchor="middle" dominant-baseline="central">mock_relay</text>
+<rect class="box" x="793.7" y="16.0" width="169.2" height="24.0" rx="4"/>
+<text x="878.3" y="28.0" text-anchor="middle" dominant-baseline="central">publish_queue_sembast</text>
 </svg>

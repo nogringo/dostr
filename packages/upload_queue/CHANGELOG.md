@@ -1,0 +1,24 @@
+## 0.1.0
+
+ - Initial release, moved out of `blossom_upload_queue_shim_for_ndk` 0.12.0 onto dostr. Stored queues keep the same format.
+ - `OfflineBlossomUpload` is `UploadQueue`, with a single constructor in place of `withNdk`. `QueuedBlobUpload` is `QueuedUpload`, and `BlobUploadStatus` is `QueuedUploadStatus`.
+ - `UploadQueue` signs the records queued under an account with `accounts`, an `AuthAccounts`, in place of `signEvent` and `canSignFor`, and the others with a throwaway key `signerFactory` makes. Queuing under an account without `accounts`, or under none without `signerFactory`, throws a `StateError`.
+ - `UploadQueue` looks the server lists up with `serverListFn`, such as `fetcherUrlListFn` of `dostr_fetchers`, where `withNdk` did it itself, and reads the network from `onlineSignal` alone.
+ - `UploadQueueStore` keeps maps of JSON-compatible values under string keys, which the queue reads and writes itself: it has no `name`, `update`, `watch` or `watchPending`. `SembastUploadQueueStore` of `dostr_upload_queue_sembast` keeps the queue in sembast in the same format, and `MemoryUploadQueueStore`, formerly `InMemoryUploadQueueStore`, keeps it in memory. `QueuedUpload` has no public constructor, `copyWith`, `toMap` or `fromMap`.
+ - The queue reads its store once, one record at a time from the stream `UploadQueueStore.readAll` gives, then keeps in memory the records it still sends and a summary of the others, which it reads again with `UploadQueueStore.read` when it needs them.
+ - A stored record the queue cannot read is reported to `onError` as a `FormatException` and skipped. It stays in the store, and `remove`, `clearLocalAccountData` and `clearAllLocalData` still delete it.
+ - The queue pins under `pinHolder`, `dostr_upload_queue` by default, in place of a holder named after its store.
+ - `pubkey` is `account` throughout the API. Stored records keep their `pubkey` field.
+ - `maxConcurrentUploads`, 4 by default, caps every attempt at once, in place of the `concurrency` of `sync`, which capped only its own. Due records take their turn in the order they were queued.
+ - `watchPending` spans every account, and with `listAll` gives the records in the order they were queued.
+ - `QueuedUpload` holds its servers as `BlossomServerUrl`s, normalized by `BlossomServerUrl.tryParse`, and drops urls that are not http or https urls. Its lists and maps cannot be changed.
+ - `UrlSet` comes from `dostr_url_set`, which is not re-exported.
+ - `upload` and `enqueue` throw an `ArgumentError` on a `sha256` that is not lowercase hex.
+ - `remove` returns the record it removed.
+ - `reupload(sha256, server: s)` on a pending record also retries the servers it still owes, instead of putting them off by a longer backoff.
+ - `upload`, `enqueue` and `reupload` made while an attempt is in flight are no longer undone by it: the record stays due, and the push `reupload` asks for follows the attempt.
+ - `onError` gets the errors of the work the queue does in the background, such as a write the store refuses.
+ - The backoff is drawn evenly between `initialBackoff` and its exponential cap, where most draws used to land on `initialBackoff`.
+ - A device clock set back no longer holds back a record: a wait that ends further ahead than the longer of `initialBackoff` and `maxBackoff` is over.
+ - `dispose` waits for the scans of due records and the writes to the store, so the database can be closed after it, and ends the streams of `watch` and `watchPending`.
+ - Records stored by the shim 0.8.0 or older, which carry `pinnedByShim`, no longer have their pin moved to the queue's holder.
