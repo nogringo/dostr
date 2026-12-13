@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dostr_core/dostr_core.dart' show RelayUrl;
 
 import 'attempt.dart';
+import 'deletion.dart';
 import 'publish_queue_store.dart';
 import 'queued_publish.dart';
 import 'replaceable.dart';
@@ -30,14 +31,36 @@ class QueueStore {
   final void Function(Object error, StackTrace stackTrace) _onUnreadable;
   final Map<String, QueuedPublish> _records = {};
 
+  /// When each record was first read or stored, to keep the queue order
+  /// between records queued in the same millisecond.
+  final Map<String, int> _sequence = {};
+  int _nextSequence = 0;
+
   /// Keys of the stored records that could not be read, left in the backend.
   final Set<String> _unreadable = {};
+
+  /// Keys of the records still to send: pending, or with a push queued by
+  /// `republish`.
+  final Set<String> _active = {};
+
+  /// Keys of the records by event id.
+  final Map<String, Set<String>> _byId = {};
 
   /// Keys of the records by replaceable or addressable address.
   final Map<String, Set<String>> _byAddress = {};
 
-  /// Keys of the pending or failed records that cut each relay off.
+  /// Keys of the deletion requests, not cancelled, by the ids and addresses
+  /// they name.
+  final Map<String, Set<String>> _deletions = {};
+
+  /// Keys of the pending or failed records that cut each relay off as
+  /// unreachable.
   final Map<RelayUrl, Set<String>> _cutOff = {};
+
+  /// Keys of the pending or failed records that cut relays off for asking an
+  /// identity.
+  final Set<String> _identityCutOff = {};
+
   final StreamController<Set<String>> _changes = StreamController.broadcast(
     sync: true,
   );
@@ -61,15 +84,21 @@ class QueueStore {
   }
 
   /// Writes the record [build] makes of the one stored at [key], or of null,
-  /// atomic with the other writes. A pending record whose relays all hold a
-  /// newer version is stored superseded. Returns the record as stored.
+  /// atomic with the other writes. At [now], a pending record that a
+  /// deletion request in the store deletes is stored cancelled, one whose
+  /// relays all hold a newer version superseded, and a deletion request
+  /// cancels the pending records it deletes. Returns the record as stored.
   Future<QueuedPublish> put(
     String key,
-    Future<QueuedPublish> Function(QueuedPublish? existing) build,
-  ) => _serialized(() async {
+    Future<QueuedPublish> Function(QueuedPublish? existing) build, {
+    required int now,
+  }) => _serialized(() async {
     final record = await build(_records[key]);
-    final stored = _supersededIfHeld(record) ?? record;
-    await _store([stored]);
+    final stored =
+        _cancelledIfDeleted(record, now) ??
+        _supersededIfHeld(record, now) ??
+        record;
+    await _store([stored, ..._cancelledBy(stored, now)]);
     return stored;
   });
 
@@ -93,17 +122,18 @@ class QueueStore {
   Coverage coverage(QueuedPublish record) =>
       _coverage(record, _newerVersions(record));
 
-  /// Marks the record at [key] superseded if newer versions hold every relay
-  /// it owes.
-  Future<void> supersede(String key) => update(key, _supersededIfHeld);
+  /// Marks the record at [key] superseded at [now] if newer versions hold
+  /// every relay it owes.
+  Future<void> supersede(String key, int now) =>
+      update(key, (record) => _supersededIfHeld(record, now));
 
-  QueuedPublish? _supersededIfHeld(QueuedPublish record) {
+  QueuedPublish? _supersededIfHeld(QueuedPublish record, int now) {
     final newer = _newerVersions(record);
     if (_coverage(record, newer) != Coverage.held) return null;
     final newest = newer
         .map((r) => r.event)
         .reduce((a, b) => replaces(b, a) ? b : a);
-    return record.copyWith(supersededBy: newest.id);
+    return record.copyWith(supersededBy: newest.id, supersededAt: now);
   }
 
   List<QueuedPublish> _newerVersions(QueuedPublish record) {
@@ -115,6 +145,39 @@ class QueueStore {
             when replaces(other.event, record.event))
           other,
     ];
+  }
+
+  /// [record] cancelled at [now] by a deletion request in the store that
+  /// deletes it, or null when it is not pending or none does.
+  QueuedPublish? _cancelledIfDeleted(QueuedPublish record, int now) {
+    if (record.status != QueuedPublishStatus.pending) return null;
+    for (final target in deletableAs(record.event)) {
+      for (final key in _deletions[target] ?? const <String>{}) {
+        final deletion = _records[key]!;
+        if (deletes(deletion.event, record.event)) {
+          return cancelled(record, now, deletedBy: deletion.id);
+        }
+      }
+    }
+    return null;
+  }
+
+  /// The records [deletion] cancels at [now] when it is a deletion request
+  /// not cancelled: the pending records of the events it deletes, and the
+  /// pushes `republish` queued on the others.
+  List<QueuedPublish> _cancelledBy(QueuedPublish deletion, int now) {
+    if (deletion.status == QueuedPublishStatus.cancelled) return const [];
+    final targets = <String, QueuedPublish>{};
+    for (final target in deletionTargets(deletion.event)) {
+      for (final key in {...?_byId[target], ...?_byAddress[target]}) {
+        final record = _records[key]!;
+        if (!deletes(deletion.event, record.event)) continue;
+        if (cancelled(record, now, deletedBy: deletion.id) case final next?) {
+          targets[key] = next;
+        }
+      }
+    }
+    return targets.values.toList();
   }
 
   /// Retries [relays] at [now] on the records that cut them off as
@@ -134,17 +197,16 @@ class QueueStore {
     return reopened.keys.toList();
   });
 
-  /// The keys of the records that cut each relay off, oldest first. Reads the
-  /// records in memory: call it once they are loaded.
+  /// The keys of the records that cut each relay off as unreachable, oldest
+  /// first. Reads the records in memory: call it once they are loaded.
   Map<RelayUrl, List<String>> cutOff() => {
     for (final MapEntry(key: relay, value: keys) in _cutOff.entries)
-      relay: [
-        for (final record in _inQueueOrder([
-          for (final key in keys) _records[key]!,
-        ]))
-          record.key,
-      ],
+      relay: [for (final record in _recordsAt(keys)) record.key],
   };
+
+  /// The records that cut relays off for asking an identity, oldest first.
+  /// Reads the records in memory: call it once they are loaded.
+  List<QueuedPublish> identityCutOff() => _recordsAt(_identityCutOff);
 
   /// A relay set still to resolve is only covered by a pending newer version
   /// that has the same set to resolve.
@@ -182,14 +244,13 @@ class QueueStore {
     return record;
   });
 
-  /// Deletes the records that are settled, with no push queued by
-  /// `republish`, and were created before [createdBefore].
-  Future<void> deleteSettled({required int createdBefore}) => _serialized(
+  /// Deletes the records that settled before [settledBefore], with no push
+  /// queued by `republish`.
+  Future<void> deleteSettled({required int settledBefore}) => _serialized(
     () => _remove([
       for (final record in _records.values)
-        if (record.createdAt < createdBefore &&
-            record.status != QueuedPublishStatus.pending &&
-            record.forcedRelays == null)
+        if (record.settledAt case final settledAt?
+            when settledAt < settledBefore && record.forcedRelays == null)
           record.key,
     ]),
   );
@@ -215,13 +276,11 @@ class QueueStore {
   /// Sorted in the order they were queued.
   Future<List<QueuedPublish>> findDue({required int now}) async {
     await _ensureLoaded();
-    return _inQueueOrder(
-      _records.values.where(
-        (r) =>
-            r.nextAttemptAt <= now &&
-            (r.status == QueuedPublishStatus.pending || r.forcedRelays != null),
-      ),
-    );
+    return _inQueueOrder([
+      for (final key in _active)
+        if (_records[key]! case final record when record.nextAttemptAt <= now)
+          record,
+    ]);
   }
 
   Future<List<QueuedPublish>> findAll() async {
@@ -241,9 +300,12 @@ class QueueStore {
             _records[key]?.status == QueuedPublishStatus.pending,
       ),
       () {
-        final pending = _inQueueOrder(
-          _records.values.where((r) => r.status == QueuedPublishStatus.pending),
-        );
+        final pending = _inQueueOrder([
+          for (final key in _active)
+            if (_records[key]! case final record
+                when record.status == QueuedPublishStatus.pending)
+              record,
+        ]);
         shown = {for (final r in pending) r.key};
         return pending;
       },
@@ -294,8 +356,7 @@ class QueueStore {
           );
           continue;
         }
-        _records[record.key] = record;
-        _index(record);
+        _set(record);
       }
     },
     onError: (Object error, StackTrace stackTrace) {
@@ -320,10 +381,8 @@ class QueueStore {
       for (final record in records) record.key: record.toMap(),
     });
     for (final record in records) {
-      if (_records[record.key] case final previous?) _unindex(previous);
-      _records[record.key] = record;
       _unreadable.remove(record.key);
-      _index(record);
+      _set(record);
     }
     _changed({for (final record in records) record.key});
   }
@@ -333,9 +392,18 @@ class QueueStore {
     await _backend.delete(keys);
     for (final key in keys) {
       if (_records.remove(key) case final record?) _unindex(record);
+      _sequence.remove(key);
       _unreadable.remove(key);
     }
     _changed(keys.toSet());
+  }
+
+  void _set(QueuedPublish record) {
+    final key = record.key;
+    if (_records[key] case final previous?) _unindex(previous);
+    _records[key] = record;
+    _sequence[key] ??= _nextSequence++;
+    _index(record);
   }
 
   void _changed(Set<String> keys) {
@@ -343,20 +411,36 @@ class QueueStore {
   }
 
   void _index(QueuedPublish record) {
+    final key = record.key;
+    (_byId[record.id] ??= {}).add(key);
     if (replaceableAddress(record.event) case final address?) {
-      (_byAddress[address] ??= {}).add(record.key);
+      (_byAddress[address] ??= {}).add(key);
     }
-    for (final relay in _cutOffRelays(record)) {
-      (_cutOff[relay] ??= {}).add(record.key);
+    if (_isActive(record)) _active.add(key);
+    for (final relay in _cutOffRelays(record, CutOff.unreachable)) {
+      (_cutOff[relay] ??= {}).add(key);
+    }
+    if (_cutOffRelays(record, CutOff.identity).isNotEmpty) {
+      _identityCutOff.add(key);
+    }
+    for (final target in _namedForDeletion(record)) {
+      (_deletions[target] ??= {}).add(key);
     }
   }
 
   void _unindex(QueuedPublish record) {
+    final key = record.key;
+    _drop(_byId, record.id, key);
     if (replaceableAddress(record.event) case final address?) {
-      _drop(_byAddress, address, record.key);
+      _drop(_byAddress, address, key);
     }
-    for (final relay in _cutOffRelays(record)) {
-      _drop(_cutOff, relay, record.key);
+    _active.remove(key);
+    for (final relay in _cutOffRelays(record, CutOff.unreachable)) {
+      _drop(_cutOff, relay, key);
+    }
+    _identityCutOff.remove(key);
+    for (final target in _namedForDeletion(record)) {
+      _drop(_deletions, target, key);
     }
   }
 
@@ -367,21 +451,32 @@ class QueueStore {
     if (keys.isEmpty) index.remove(at);
   }
 
-  static List<RelayUrl> _cutOffRelays(QueuedPublish record) =>
+  static bool _isActive(QueuedPublish record) =>
+      record.status == QueuedPublishStatus.pending ||
+      record.forcedRelays != null;
+
+  static List<RelayUrl> _cutOffRelays(QueuedPublish record, CutOff why) =>
       switch (record.status) {
         QueuedPublishStatus.pending ||
-        QueuedPublishStatus.failed => cutOffRelays(record),
+        QueuedPublishStatus.failed => cutOffRelays(record, why),
         _ => const [],
       };
 
+  static List<String> _namedForDeletion(QueuedPublish record) =>
+      record.status == QueuedPublishStatus.cancelled
+      ? const []
+      : deletionTargets(record.event);
+
+  List<QueuedPublish> _recordsAt(Iterable<String> keys) =>
+      _inQueueOrder([for (final key in keys) _records[key]!]);
+
   /// [records] by [QueuedPublish.createdAt], and at the same time in the order
-  /// they were read or first stored.
-  static List<QueuedPublish> _inQueueOrder(Iterable<QueuedPublish> records) {
-    final indexed = records.indexed.toList()
-      ..sort((a, b) {
-        final byCreation = a.$2.createdAt.compareTo(b.$2.createdAt);
-        return byCreation != 0 ? byCreation : a.$1.compareTo(b.$1);
+  /// they were first read or stored.
+  List<QueuedPublish> _inQueueOrder(Iterable<QueuedPublish> records) =>
+      records.toList()..sort((a, b) {
+        final byCreation = a.createdAt.compareTo(b.createdAt);
+        return byCreation != 0
+            ? byCreation
+            : _sequence[a.key]!.compareTo(_sequence[b.key]!);
       });
-    return [for (final (_, record) in indexed) record];
-  }
 }

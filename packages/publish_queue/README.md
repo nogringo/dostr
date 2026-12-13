@@ -10,13 +10,14 @@ This queue stores the event first, in the [store](#storage) you give it, then ke
  - **Full delivery.** An entry is only `delivered` once *every* targeted relay has accepted the event. A partial success keeps it pending and retries the relays still owed.
  - **Monotonic ack history.** A relay that accepted the event never un-acks, so a delivered entry never flips back to pending on a transient outage.
  - **Terminal refusals.** An `OK false` with a `blocked`, `invalid`, `mute`, `pow` or `restricted` prefix, an event too long for the relay, or a relay the `RelayManager` blocks, stops the retries on that relay and shows as `QueuedPublishStatus.failed`.
- - **Dead relay cutoff.** A relay unreachable for 12 online rounds in a row is cut off for that event, then tried again every `maxBackoff` until it answers. A relay found unreachable is tried once a round for every event owed to it, not once per event.
+ - **Dead relay cutoff.** A relay unreachable for 12 online rounds in a row, or asking 12 times in a row for an identity the auth policy does not give, is cut off for that event, then tried again every `maxBackoff`. A relay found unreachable is tried once a round for every event owed to it, not once per event.
  - **Relay sets resolved offline.** Target an account's NIP-65 outbox, its recipients' inboxes, NIP-17 DM relays or NIP-37 private relays with a [`dostr_url_set`](https://pub.dev/packages/dostr_url_set) `UrlSet`, without knowing the URLs yet. The set is stored as is, resolved once online, then frozen.
  - **Superseded versions.** An older version of a replaceable or addressable event still pending waits while newer versions head to all its relays, and is superseded once they hold them. It goes out if a newer version does not reach them.
+ - **Deletion requests honored offline.** A NIP-09 deletion request cancels the pending entries of the events it deletes, so a note deleted before it went out never goes out.
  - **No stale events.** `publish` refuses ephemeral events, which relays do not keep for later, and an event past its NIP-40 expiration is no longer sent.
  - **Ordered, capped publishing.** At most `maxConcurrentPublishes` entries publish at once, taken in the order they were queued, so a backlog piled up offline goes out in order.
  - **Cancellation and removal.** `cancel` stops one entry and keeps it in the store, `remove` drops it, `removeSettled` prunes the settled history, and `clearLocalAccountData` wipes one account's queue on logout.
- - **No auto-deletion.** Delivered entries stay in the store and can be published again later, to a freshly discovered relay for instance, until you remove them.
+ - **No auto-deletion by default.** Delivered entries stay in the store and can be published again later, to a freshly discovered relay for instance, until you remove them or set `removeSettledAfter`.
 
 ## Install
 
@@ -105,6 +106,8 @@ A relay set that needs a lookup is merged the same way once it resolves.
 Either way the entry is attempted right away and its backoff starts over, and the relays it cut off for staying unreachable are tried again from the first round.
 The same event queued under a different `account` is a separate record.
 
+A NIP-09 deletion request cancels the pending entries of the events it deletes, see [Deletion requests](#deletion-requests).
+
 `account` is optional and defaults to `null` (unattributed).
 See [Account-scoped clearing](#account-scoped-clearing) for what it buys you, and [Authentication](#authentication) for the publishes.
 
@@ -175,6 +178,24 @@ Older versions that were already delivered or failed keep their status.
 
 Edit a NIP-65 list twice offline, sending both versions to the same relays, and only the second version goes out once back online.
 
+### Deletion requests
+
+A NIP-09 deletion request (kind 5) queued with `publish` stops the pending entries of the events relays delete for it, whatever their `account`:
+
+ - the events it names in an `e` tag, signed by its signer;
+ - the gift wraps (kind 1059) it names in an `e` tag whose `p` tag is its signer, since NIP-59 leaves the deletion of a wrap to its recipient;
+ - the versions of the addresses it names in an `a` tag, signed by its signer, up to its `created_at`.
+
+Each of these entries still pending becomes `cancelled`, with `deletedBy` holding the id of the request, and leaves `watchPending()`.
+A push `republish` queued on any of them is dropped.
+Entries already delivered, failed or superseded keep their status: send the request to their relays to delete the event there.
+
+An event queued while a deletion request of it is in the store is stored cancelled and never sent.
+A cancelled request no longer counts, but leaves its targets cancelled: `publish` reopens them.
+A deletion request never deletes another one.
+
+Write a note and delete it offline, and the note never goes out.
+
 ### Account-scoped clearing
 
 `account` labels the local account an entry was queued under, by its pubkey, so its queue can be dropped on logout:
@@ -212,15 +233,30 @@ PublishQueue.withDostr(
 `AuthPolicy.allow` publishes anonymously first and authenticates once a relay refuses without an identity.
 A `null` policy publishes as `dostr_core` does by default.
 Never authenticate a gift wrap as its sender: that tells the recipient's relay who wrote to them.
+A relay that keeps asking for an identity the policy does not give is cut off for that event, see [Terminal failures](#terminal-failures).
 
 ### Connectivity
 
-An attempt counts as online when one of the queue's relays answered while it ran, or when the online signal said so both when it started and when it ended.
+The queue only cuts a relay off while the device is online, so it has to tell a dead relay from a device without network.
+An attempt counts as:
+
+ - **online** when one of the queue's relays answered while it ran, or when the online signal said so both when it started and when it ended;
+ - **offline** when it was not online and the online signal said so when it started or when it ended;
+ - neither otherwise.
+
 Only online attempts count towards the dead relay cutoff.
-An attempt the signal shows offline is retried after `initialBackoff` without growing the backoff, so everything goes out shortly after the network is back.
+An offline attempt is retried after `initialBackoff` without growing the backoff, so everything goes out shortly after the network is back.
 The backoff grows with the other attempts that leave relays owed, and starts over when `publish` queues the entry again or `republish` gives it a new relay.
 
-Pass the platform's connectivity as `onlineSignal`, such as a stream of `connectivity_plus`, to tell the queue when the device is offline:
+The online signal depends on how the queue was built:
+
+| Queue | Online signal | Pauses the periodic retries while offline |
+| --- | --- | --- |
+| `withDostr` or the default constructor, with `onlineSignal` | the stream you pass | yes |
+| `withDostr` without `onlineSignal` | the connections of the `RelayManager` | no |
+| the default constructor without `onlineSignal` | none: only the answers of relays tell | no |
+
+Pass the platform's connectivity as `onlineSignal`, such as a stream of `connectivity_plus`:
 
 ```dart
 PublishQueue.withDostr(
@@ -232,7 +268,7 @@ PublishQueue.withDostr(
 
 While its latest value is `false`, the periodic retries pause, and the `false -> true` edge replays everything due at once and gives the relays found unreachable, those cut off included, a fresh try.
 
-Without `onlineSignal`, `withDostr` reads the network from the connections of the `RelayManager`: online once a public relay is connected, offline once every connection to one failed or dropped.
+Without `onlineSignal`, `withDostr` counts the device online once a public relay is connected, and offline once every connection to one failed or dropped.
 Loopback, private, link-local and shared (CGNAT) addresses, IPv4-mapped IPv6 included, and `localhost`, mDNS `.local`, `.internal` and `.home.arpa` hosts are left out, so a connected dev relay does not mask an outage.
 `dostr_core` closes idle connections, so having none tells nothing: this signal never pauses the periodic retries.
 In a process without other open connections, an unreachable relay then looks like an offline device: it is retried every tick and never cut off.
@@ -266,48 +302,63 @@ It returns `null` if no such record exists.
  - An attempt already in flight still completes and records its acks.
  - Relays that acked keep the event. To remove it from them, publish a NIP-09 `kind:5` deletion.
  - `publish` with the same event and `account` reopens the entry. `republish` forces one push and the entry stays cancelled.
+ - A [deletion request](#deletion-requests) cancels the pending entries of the events it deletes the same way.
 
-### `remove(id, {String? account})` and `removeSettled({required DateTime queuedBefore})`
+### `remove(id, {String? account})` and `removeSettled({required DateTime settledBefore})`
 
 `remove` drops one entry for good, settled or not, and returns it, or `null` if no such record exists.
 An attempt in flight still completes, but records nothing.
 
-`removeSettled` drops the entries queued before `queuedBefore` that are delivered, failed, superseded or cancelled, across all accounts, unless a `republish` push is still queued.
-The queue keeps every record in memory, so call it from time to time to keep the history bounded:
+`removeSettled` drops the entries that settled before `settledBefore`, across all accounts: delivered, failed, superseded or cancelled before that date, as `QueuedPublish.settledAt` gives it, unless a `republish` push is still queued.
+The queue keeps every record in memory, so keep the history bounded. Call it from time to time:
 
 ```dart
 await queue.removeSettled(
-  queuedBefore: DateTime.now().subtract(const Duration(days: 30)),
+  settledBefore: DateTime.now().subtract(const Duration(days: 30)),
+);
+```
+
+Or let the queue do it at each tick:
+
+```dart
+PublishQueue.withDostr(
+  relayManager,
+  store: store,
+  removeSettledAfter: const Duration(days: 30),
 );
 ```
 
 ### Terminal failures
 
-NIP-01 requires failed `OK` messages to start with a machine-readable prefix followed by `:`.
-When a relay refuses the event with one of these prefixes, the queue records the message in `QueuedPublish.terminalErrors` and stops retrying that relay for the event:
+Each relay of an entry accepted the event, refused it for good, or is still tried.
+The entry becomes `QueuedPublishStatus.failed` once every relay accepted or refused for good, with at least one refusal, and leaves `watchPending()`.
+`QueuedPublish.terminalErrors` holds why each relay refused for good, and the queue stops sending it the event.
 
- - `blocked`
- - `invalid`
- - `mute`
- - `pow`
- - `restricted`
+A relay refuses an event for good when:
 
-An event longer than the relay reads (`RelayFailureKind.messageTooLong`) and a relay the `RelayManager` blocks (`RelayFailureKind.blocked`) are terminal too.
-If every target relay is either acked or terminally refused, and at least one is refused, the entry becomes `QueuedPublishStatus.failed` and leaves `watchPending()`.
+ - it answers `OK false` with one of these NIP-01 prefixes, which a machine reads before the `:`: `blocked`, `invalid`, `mute`, `pow` or `restricted`;
+ - the event is longer than it reads (`RelayFailureKind.messageTooLong`);
+ - the `RelayManager` blocks it (`RelayFailureKind.blocked`);
+ - the event passed its NIP-40 `expiration` before the relay accepted it: the error starts with `expired:`, and the relay set still to resolve and the push queued by `republish` are dropped.
 
-Other refusals, such as `rate-limited:`, `auth-required:` or `error:` (NIP-01's example is `error: could not connect to the database`), unknown prefixes and messages without a colon, stay retryable, and so do the failures of an identity (`cannotSign`, `authenticationFailed`, etc.) and the exceptions a `PublishFn` throws.
-A relay that could not be reached, dropped the connection or timed out stays retryable until it has been unreachable for `maxUnreachableRounds` (12) online rounds in a row.
-Once found unreachable while online, a relay waits out its backoff before the queue tries it again, for every event owed to it: the others skip it meanwhile and take its count.
+The queue also cuts a relay off an event itself, after `maxUnreachableRounds` (12) in a row of:
+
+ - **online rounds unreachable**: the relay could not be reached, dropped the connection or timed out. The error starts with `max-inaccessible-attempts:`, and `QueuedPublish.unreachableRounds` counts the rounds.
+ - **attempts asking for an identity**: the relay asked for a NIP-42 identity that the auth policy of the publish does not give (`RelayFailureKind.identityNotAllowed`), as a relay that only takes events from its members does with a gift wrap. The error starts with `max-identity-refusals:`, and `QueuedPublish.identityRefusals` counts the attempts.
+
+A relay cut off is tried again:
+
+ - **unreachable**: every `maxBackoff`, on one of the entries that cut it off, unless the queue knows the device is offline, and right away when the device comes back online or the queue starts. Once it answers an attempt, for any event, the entries that cut it off go back to pending and retry it right away, after a restart too.
+ - **asking for an identity**: every `maxBackoff` after the entry's last attempt, on each entry that cut it off, since the identity depends on the event and its account, unless the queue knows the device is offline. Answering other events does not reopen it.
+ - **either way**: right away when `publish` is called again for the entry.
+
+Everything else stays retryable with backoff: other refusals, such as `rate-limited:`, `auth-required:` or `error:` (NIP-01's example is `error: could not connect to the database`), unknown prefixes and messages without a colon, the other failures of an identity (`cannotSign`, `authenticationFailed`, etc.), a connection full of requests (`connectionFull`), and the exceptions a `PublishFn` throws.
+
+A relay found unreachable while online waits out its backoff before the queue tries it again, for every event owed to it: the others skip it meanwhile and take its count.
 So a dead relay is tried once a round rather than once per event, and a new event owed to it is cut off without trying it once that count is reached.
-A relay cut off is not lost for good.
-The queue tries it again every `maxBackoff`, on one of the entries that cut it off, unless it knows the device is offline, and right away when the device comes back online or the queue starts.
-Once it answers an attempt again, for any event, the entries that cut it off go back to pending and retry it right away, after a restart too.
-`publish` called again for an entry gives the relays it cut off a fresh start.
-
-An event past its NIP-40 `expiration` is no longer sent: the relays that did not accept it refuse it for good with an `expired:` error, the relay set still to resolve is dropped, and so is a push queued by `republish`.
 
 `republish` can still force another push.
-If a terminally refused relay later accepts the event, its terminal error is cleared and the entry can become `delivered`.
+If a relay later accepts an event it refused for good, its terminal error is cleared and the entry can become `delivered`.
 
 ### Background errors
 
@@ -328,8 +379,8 @@ Without `onError`, these errors are uncaught errors of the zone, which end a Dar
 ### What the queue does not do
 
  - **It never signs.** Sign the event before queuing it.
- - **It never auto-deletes records.** Even after full delivery, an entry stays in the store until `remove`, `removeSettled`, `clearLocalAccountData` or `clearAllLocalData` removes it.
- - **It applies no max-attempts limit.** Retryable failures continue with exponential backoff until they ack, are cancelled, are terminally refused, or hit the dead relay cutoff.
+ - **It never auto-deletes records** unless `removeSettledAfter` is set. Even after full delivery, an entry stays in the store until `remove`, `removeSettled`, `clearLocalAccountData` or `clearAllLocalData` removes it.
+ - **It applies no max-attempts limit.** Retryable failures continue with exponential backoff until they ack, are cancelled, are terminally refused, or are cut off.
 
 ## Tuning
 
@@ -341,8 +392,9 @@ PublishQueue.withDostr(
   tickInterval: const Duration(seconds: 30),   // periodic retry scan
   initialBackoff: const Duration(seconds: 5),  // backoff floor
   maxBackoff: const Duration(minutes: 30),     // backoff ceiling, and the wait between tries of a relay cut off
-  maxUnreachableRounds: 12,                    // cuts dead relays off while online
+  maxUnreachableRounds: 12,                    // cuts off dead relays, and those asking for an identity
   maxConcurrentPublishes: 10,                  // publishes at once, the others wait their turn
+  removeSettledAfter: null,                    // removes the records settled that long ago, see removeSettled
 );
 ```
 
@@ -353,6 +405,9 @@ caller.publish(event, relaySet)
         │
         ▼
   store write ────── durable, returns to caller here
+        │
+        ▼
+  deleted by a queued deletion request?  ────►  cancelled, never sent
         │
         ▼
   newer versions of the event?           ────►  wait while headed to its relays, superseded once held
@@ -373,10 +428,12 @@ caller.publish(event, relaySet)
   accepted into ackedRelays              ────►  delivered when ⊇ relays
   terminal refusal into terminalErrors   ────►  failed when all remaining are terminal
   unreachable while online               ────►  cut off after 12 online rounds, tried every maxBackoff
+  identity the auth policy does not give ────►  cut off after 12 attempts, tried every maxBackoff
   retryable error into lastErrors              (otherwise schedule backoff)
 ```
 
 A `Timer.periodic` scans for due entries every `tickInterval` and replays whatever is overdue, oldest entry first.
+It only reads the entries still to send, however many settled entries the store keeps.
 `retryNow()` runs the same scan immediately.
 
 ## Testing your integration

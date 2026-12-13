@@ -16,12 +16,16 @@ void main() {
     clock = 1000;
   });
 
-  PublishQueue newQueue({bool realClock = false}) => PublishQueue(
+  PublishQueue newQueue({
+    bool realClock = false,
+    Duration? removeSettledAfter,
+  }) => PublishQueue(
     publishFn: fake.fn,
     store: MemoryPublishQueueStore(),
     tickInterval: const Duration(milliseconds: 5),
     initialBackoff: const Duration(milliseconds: 5),
     maxBackoff: const Duration(milliseconds: 5),
+    removeSettledAfter: removeSettledAfter,
     now: realClock ? null : () => clock,
   );
 
@@ -49,40 +53,94 @@ void main() {
     await queue.dispose();
   });
 
+  test('removeSettled drops the records settled before a date', () async {
+    fake.ack('wss://a');
+    fake.fail('wss://b');
+    final queue = newQueue();
+    final old = makeEvent(seed: 1);
+    final pending = makeEvent(seed: 2);
+    final recent = makeEvent(seed: 3);
+
+    await queue.publish(old, relaySet: const UrlSet.explicit(['wss://a']));
+    await queue.publish(pending, relaySet: const UrlSet.explicit(['wss://b']));
+    final settled = await waitFor(
+      queue,
+      old.id,
+      (r) => r.status == QueuedPublishStatus.delivered,
+    );
+    expect(settled.settledAt, 1000);
+    clock = 2000;
+    await queue.publish(recent, relaySet: const UrlSet.explicit(['wss://a']));
+    await waitFor(
+      queue,
+      recent.id,
+      (r) => r.status == QueuedPublishStatus.delivered,
+    );
+
+    await queue.removeSettled(settledBefore: at(2000));
+    expect(
+      (await queue.listAll()).map((r) => r.id),
+      unorderedEquals([pending.id, recent.id]),
+    );
+
+    await queue.dispose();
+  });
+
   test(
-    'removeSettled drops the settled records queued before a date',
+    'removeSettled keeps a record queued long ago but settled late',
     () async {
-      fake.ack('wss://a');
-      fake.fail('wss://b');
+      fake.fail('wss://a');
       final queue = newQueue();
-      final old = makeEvent(seed: 1);
-      final pending = makeEvent(seed: 2);
-      final recent = makeEvent(seed: 3);
+      final event = makeEvent();
+      await queue.publish(event, relaySet: const UrlSet.explicit(['wss://a']));
+      await waitFor(queue, event.id, (r) => r.attempts >= 1);
 
-      await queue.publish(old, relaySet: const UrlSet.explicit(['wss://a']));
-      await queue.publish(
-        pending,
-        relaySet: const UrlSet.explicit(['wss://b']),
+      clock = 3000;
+      fake.ack('wss://a');
+      await queue.republish(event.id);
+      await waitFor(
+        queue,
+        event.id,
+        (r) => r.status == QueuedPublishStatus.delivered,
       );
-      clock = 2000;
-      await queue.publish(recent, relaySet: const UrlSet.explicit(['wss://a']));
-      for (final event in [old, recent]) {
-        await waitFor(
-          queue,
-          event.id,
-          (r) => r.status == QueuedPublishStatus.delivered,
-        );
-      }
-
-      await queue.removeSettled(queuedBefore: at(2000));
-      expect(
-        (await queue.listAll()).map((r) => r.id),
-        unorderedEquals([pending.id, recent.id]),
-      );
+      await queue.removeSettled(settledBefore: at(2000));
+      expect(await queue.get(event.id), isNotNull);
 
       await queue.dispose();
     },
   );
+
+  test('removeSettledAfter removes the records settled that long', () async {
+    fake.ack('wss://a');
+    fake.fail('wss://b');
+    final queue = newQueue(removeSettledAfter: const Duration(seconds: 1))
+      ..start();
+    final delivered = makeEvent(seed: 1);
+    final pending = makeEvent(seed: 2);
+    await queue.publish(
+      delivered,
+      relaySet: const UrlSet.explicit(['wss://a']),
+    );
+    await queue.publish(pending, relaySet: const UrlSet.explicit(['wss://b']));
+    await waitFor(
+      queue,
+      delivered.id,
+      (r) => r.status == QueuedPublishStatus.delivered,
+    );
+
+    clock = 1900;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(await queue.get(delivered.id), isNotNull);
+
+    clock = 2100;
+    for (var i = 0; i < 100 && await queue.get(delivered.id) != null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(await queue.get(delivered.id), isNull);
+    expect(await queue.get(pending.id), isNotNull);
+
+    await queue.dispose();
+  });
 
   test('removeSettled keeps a record with a republish queued', () async {
     fake.ack('wss://a');
@@ -97,7 +155,7 @@ void main() {
 
     fake.gate = Completer();
     await queue.republish(event.id);
-    await queue.removeSettled(queuedBefore: at(2000));
+    await queue.removeSettled(settledBefore: at(2000));
     expect(await queue.get(event.id), isNotNull);
 
     fake.gate!.complete(const {});

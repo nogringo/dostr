@@ -20,13 +20,16 @@
  - A relay found unreachable while online is tried once a round for every event owed to it: the other events skip it until its backoff runs out and take its count. The `false -> true` edge of `onlineSignal` gives these relays a fresh try.
  - A relay cut off for staying unreachable is tried again every `maxBackoff` on one of the entries that cut it off, unless the device is known offline, and right away when it comes back online or the queue starts. Once it answers, for any event, the entries that cut it off retry it, after a restart too.
  - `publish` called again for an entry gives the relays it cut off a fresh start, where they stayed cut off.
+ - A relay that keeps asking for an identity the auth policy does not give (`RelayFailureKind.identityNotAllowed`) is cut off for the event after `maxUnreachableRounds` attempts in a row, counted by `QueuedPublish.identityRefusals`, and tried again on it every `maxBackoff`. Such an answer shows the relay is reachable.
  - An older version of a replaceable or addressable event waits while newer versions hold, or are headed to, every relay it owes, and is superseded only once they hold them all. It goes out if they do not reach one, cancelled, removed or refused for good. `publish` reopens a superseded record.
+ - A NIP-09 deletion request cancels the pending records of the events relays delete for it, gift wraps addressed to its signer included, and an event queued while a deletion request of it is in the store is stored cancelled. `QueuedPublish.deletedBy` names the request.
  - `publish` and `republish` made while an attempt is in flight are no longer undone by it: the acks it records are kept, and the push they ask for follows it. Calls take effect in the order they are made, so a `publish` called before `clearLocalAccountData` is cleared with it.
- - `remove` drops one record, and `removeSettled` the settled records queued before a date.
+ - `remove` drops one record, and `removeSettled` the records settled before a date, as `QueuedPublish.settledAt` gives it. `removeSettledAfter` removes them at each tick once settled that long. `QueuedPublish.supersededAt` tells when a record was superseded.
  - `republish(id, relay: r)` on a pending entry also retries the relays it still owes, instead of putting them off by a longer backoff.
  - The lists and maps of `QueuedPublish` cannot be changed.
  - `clearLocalAccountData` and `clearAllLocalData` throw a `StateError` once the queue is disposed, as the other calls that change it do.
  - `onError` gets the errors of the work the queue does in the background, such as a write the store refuses.
+ - The backoff is drawn evenly between `initialBackoff` and its exponential cap, where most draws used to land on `initialBackoff`.
  - `maxConcurrentPublishes`, 10 by default, caps the publishes at once. Due entries take their turn in the order they were queued.
  - Without `onlineSignal`, `withDostr` reads the network from the connections of the `RelayManager` and never pauses the periodic retries, since `dostr_core` closes idle connections.
  - That connectivity also leaves out shared (CGNAT) addresses, `0.0.0.0`, IPv4-mapped IPv6 addresses of local hosts, and `.localhost`, `.internal` and `.home.arpa` hosts.

@@ -189,6 +189,24 @@ void main() {
     },
   );
 
+  test('a full connection does not count as unreachable', () async {
+    fake.fail('wss://a', kind: RelayFailureKind.connectionFull, detail: 'busy');
+    final queue = newQueue(
+      maxUnreachableRounds: 1,
+      onlineSignal: Stream.value(true),
+    )..start();
+    await Future<void>.delayed(Duration.zero);
+    final event = makeEvent();
+
+    await queue.publish(event, relaySet: const UrlSet.explicit(['wss://a']));
+    final pending = await waitFor(queue, event.id, (r) => r.attempts >= 1);
+    expect(pending.status, QueuedPublishStatus.pending);
+    expect(pending.unreachableRounds, isEmpty);
+    expect(pending.lastErrors, {'wss://a': 'connectionFull: busy'});
+
+    await queue.dispose();
+  });
+
   test('a relay that answers resets its unreachable count', () async {
     fake.fail('wss://a');
     final queue = newQueue(onlineSignal: Stream.value(true))..start();

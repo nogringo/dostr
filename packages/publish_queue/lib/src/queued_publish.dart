@@ -11,8 +11,9 @@ enum QueuedPublishStatus {
 
   /// Every relay has either accepted the event or refused it for good: a
   /// terminal NIP-01 OK prefix, an event too long for it, a relay the
-  /// `RelayManager` blocks, too many online rounds while unreachable, or an
-  /// event past its NIP-40 expiration.
+  /// `RelayManager` blocks, too many online rounds while unreachable, too
+  /// many attempts asking for an identity the auth policy does not give, or
+  /// an event past its NIP-40 expiration.
   failed,
 
   /// Every relay in `relays` has accepted the event at least once.
@@ -25,8 +26,9 @@ enum QueuedPublishStatus {
   /// [QueuedPublish.supersededBy].
   superseded,
 
-  /// The caller stopped its retries with `PublishQueue.cancel` before it
-  /// was settled. See [QueuedPublish.cancelledAt].
+  /// The caller stopped its retries with `PublishQueue.cancel`, or queued a
+  /// NIP-09 deletion request of the event, before it was settled. See
+  /// [QueuedPublish.cancelledAt] and [QueuedPublish.deletedBy].
   cancelled,
 }
 
@@ -83,6 +85,11 @@ class QueuedPublish {
   /// across every event owed to it. Reset when the relay answers.
   final Map<RelayUrl, int> unreachableRounds;
 
+  /// Attempts in a row each relay asked for an identity the auth policy of
+  /// this record did not give (NIP-42). Reset when the relay answers
+  /// otherwise.
+  final Map<RelayUrl, int> identityRefusals;
+
   /// Number of delivery attempts that have completed (success or failure)
   /// since the record was created.
   final int attempts;
@@ -130,10 +137,18 @@ class QueuedPublish {
   /// `publish` queues the same record again.
   final String? supersededBy;
 
-  /// Wall-clock millis (since epoch) when `PublishQueue.cancel` stopped
-  /// this record's retries, or `null`. Cleared when `publish` queues the
-  /// same record again.
+  /// Wall-clock millis (since epoch) when the record was superseded, or
+  /// `null`.
+  final int? supersededAt;
+
+  /// Wall-clock millis (since epoch) when `PublishQueue.cancel`, or a
+  /// deletion request, stopped this record's retries, or `null`. Cleared when
+  /// `publish` queues the same record again.
   final int? cancelledAt;
+
+  /// Id of the NIP-09 deletion request queued for this event that cancelled
+  /// it, or `null`.
+  final String? deletedBy;
 
   /// Pushes `republish` queued in this run, so that an attempt consumes only
   /// the push it sent. Not stored: no attempt outlives the process.
@@ -151,6 +166,7 @@ class QueuedPublish {
     required Map<RelayUrl, String> lastErrors,
     required Map<RelayUrl, String> terminalErrors,
     required Map<RelayUrl, int> unreachableRounds,
+    required Map<RelayUrl, int> identityRefusals,
     required this.attempts,
     required this.onlineFailures,
     required this.firstAttemptAt,
@@ -161,13 +177,16 @@ class QueuedPublish {
     required this.createdAt,
     required List<RelayUrl>? forcedRelays,
     required this.supersededBy,
+    required this.supersededAt,
     required this.cancelledAt,
+    required this.deletedBy,
     required int pushes,
   }) : relays = _FrozenList.of(relays),
        ackedRelays = _FrozenList.of(ackedRelays),
        lastErrors = _FrozenMap.of(lastErrors),
        terminalErrors = _FrozenMap.of(terminalErrors),
        unreachableRounds = _FrozenMap.of(unreachableRounds),
+       identityRefusals = _FrozenMap.of(identityRefusals),
        forcedRelays = forcedRelays == null
            ? null
            : _FrozenList.of(forcedRelays),
@@ -191,6 +210,16 @@ class QueuedPublish {
     if (failedAt != null) return QueuedPublishStatus.failed;
     return QueuedPublishStatus.pending;
   }
+
+  /// Wall-clock millis (since epoch) when the record took its current
+  /// status, or `null` while it is pending.
+  int? get settledAt => switch (status) {
+    QueuedPublishStatus.pending => null,
+    QueuedPublishStatus.failed => failedAt,
+    QueuedPublishStatus.delivered => deliveredAt,
+    QueuedPublishStatus.superseded => supersededAt,
+    QueuedPublishStatus.cancelled => cancelledAt,
+  };
 
   /// Relays still retryable, i.e. [relays] minus acks and terminal failures.
   List<RelayUrl> get remainingRelays {
@@ -221,6 +250,7 @@ QueuedPublish newQueuedPublish(
   lastErrors: const {},
   terminalErrors: const {},
   unreachableRounds: const {},
+  identityRefusals: const {},
   attempts: 0,
   onlineFailures: 0,
   firstAttemptAt: null,
@@ -231,7 +261,9 @@ QueuedPublish newQueuedPublish(
   createdAt: now,
   forcedRelays: null,
   supersededBy: null,
+  supersededAt: null,
   cancelledAt: null,
+  deletedBy: null,
   pushes: 0,
 );
 
@@ -253,6 +285,7 @@ QueuedPublish queuedPublishFromMap(Map<String, Object?> map) {
     lastErrors: _relayMap<String>(map['lastErrors']),
     terminalErrors: _relayMap<String>(map['terminalErrors']),
     unreachableRounds: _relayMap<int>(map['inaccessibleAttempts']),
+    identityRefusals: _relayMap<int>(map['identityRefusals']),
     attempts: map['attempts'] as int,
     onlineFailures: (map['onlineFailures'] as int?) ?? 0,
     firstAttemptAt: map['firstAttemptAt'] as int?,
@@ -265,7 +298,9 @@ QueuedPublish queuedPublishFromMap(Map<String, Object?> map) {
         ? null
         : _relayList(map['forcedRelays']),
     supersededBy: map['supersededBy'] as String?,
+    supersededAt: map['supersededAt'] as int?,
     cancelledAt: map['cancelledAt'] as int?,
+    deletedBy: map['deletedBy'] as String?,
     pushes: 0,
   );
 }
@@ -289,8 +324,11 @@ extension QueuedPublishInternals on QueuedPublish {
   ///
   /// Use `clearDelivered: true` to force-clear [QueuedPublish.deliveredAt]
   /// (`null` arg alone is ambiguous with "leave as-is" for nullable fields).
-  /// Same idea for `clearFailed`, `clearForcedRelays`, `clearPendingRelaySet`,
-  /// `clearResolutionError`, `clearSuperseded` and `clearCancelled`.
+  /// Same idea for `clearFailed`, `clearForcedRelays`, `clearPendingRelaySet`
+  /// and `clearResolutionError`. `clearSuperseded` clears
+  /// [QueuedPublish.supersededBy] and [QueuedPublish.supersededAt], and
+  /// `clearCancelled` [QueuedPublish.cancelledAt] and
+  /// [QueuedPublish.deletedBy].
   QueuedPublish copyWith({
     List<RelayUrl>? relays,
     UrlSet? pendingRelaySet,
@@ -300,6 +338,7 @@ extension QueuedPublishInternals on QueuedPublish {
     Map<RelayUrl, String>? lastErrors,
     Map<RelayUrl, String>? terminalErrors,
     Map<RelayUrl, int>? unreachableRounds,
+    Map<RelayUrl, int>? identityRefusals,
     int? attempts,
     int? onlineFailures,
     int? firstAttemptAt,
@@ -309,7 +348,9 @@ extension QueuedPublishInternals on QueuedPublish {
     int? failedAt,
     List<RelayUrl>? forcedRelays,
     String? supersededBy,
+    int? supersededAt,
     int? cancelledAt,
+    String? deletedBy,
     int? pushes,
     bool clearDelivered = false,
     bool clearFailed = false,
@@ -335,6 +376,7 @@ extension QueuedPublishInternals on QueuedPublish {
       lastErrors: lastErrors ?? this.lastErrors,
       terminalErrors: terminalErrors ?? this.terminalErrors,
       unreachableRounds: unreachableRounds ?? this.unreachableRounds,
+      identityRefusals: identityRefusals ?? this.identityRefusals,
       attempts: attempts ?? this.attempts,
       onlineFailures: onlineFailures ?? this.onlineFailures,
       firstAttemptAt: firstAttemptAt ?? this.firstAttemptAt,
@@ -349,7 +391,11 @@ extension QueuedPublishInternals on QueuedPublish {
       supersededBy: clearSuperseded
           ? null
           : (supersededBy ?? this.supersededBy),
+      supersededAt: clearSuperseded
+          ? null
+          : (supersededAt ?? this.supersededAt),
       cancelledAt: clearCancelled ? null : (cancelledAt ?? this.cancelledAt),
+      deletedBy: clearCancelled ? null : (deletedBy ?? this.deletedBy),
       pushes: pushes ?? _pushes,
     );
   }
@@ -368,6 +414,7 @@ extension QueuedPublishInternals on QueuedPublish {
       'lastErrors': lastErrors,
       'terminalErrors': terminalErrors,
       'inaccessibleAttempts': unreachableRounds,
+      'identityRefusals': identityRefusals,
       'attempts': attempts,
       'onlineFailures': onlineFailures,
       'firstAttemptAt': firstAttemptAt,
@@ -378,7 +425,9 @@ extension QueuedPublishInternals on QueuedPublish {
       'createdAt': createdAt,
       'forcedRelays': forcedRelays,
       'supersededBy': supersededBy,
+      'supersededAt': supersededAt,
       'cancelledAt': cancelledAt,
+      'deletedBy': deletedBy,
     };
   }
 }

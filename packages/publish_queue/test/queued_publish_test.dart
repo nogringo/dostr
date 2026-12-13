@@ -97,15 +97,21 @@ void main() {
     });
 
     test('toMap → fromMap roundtrip preserves the delivery state', () {
-      final original = _record(
-        relays: const ['wss://relay.example'],
-        lastErrors: const {'wss://relay.example': 'timed out'},
-        terminalErrors: const {'wss://other.example': 'blocked: banned'},
-        unreachableRounds: const {'wss://relay.example': 2},
-        attempts: 2,
-        onlineFailures: 1,
-        failedAt: 400,
-      );
+      final original =
+          _record(
+            relays: const ['wss://relay.example'],
+            lastErrors: const {'wss://relay.example': 'timed out'},
+            terminalErrors: const {'wss://other.example': 'blocked: banned'},
+            unreachableRounds: const {'wss://relay.example': 2},
+            attempts: 2,
+            onlineFailures: 1,
+            failedAt: 400,
+          ).copyWith(
+            identityRefusals: {_relay('wss://relay.example'): 1},
+            supersededAt: 500,
+            cancelledAt: 600,
+            deletedBy: 'deletion',
+          );
       final restored = queuedPublishFromMap(original.toMap());
       expect(restored.id, original.id);
       expect(restored.event.id, original.event.id);
@@ -117,6 +123,22 @@ void main() {
       expect(restored.attempts, original.attempts);
       expect(restored.onlineFailures, original.onlineFailures);
       expect(restored.failedAt, original.failedAt);
+      expect(restored.identityRefusals, original.identityRefusals);
+      expect(restored.supersededAt, 500);
+      expect(restored.cancelledAt, 600);
+      expect(restored.deletedBy, 'deletion');
+    });
+
+    test('settledAt is when the record took its status', () {
+      final base = _record(relays: const ['wss://a']);
+      expect(base.settledAt, isNull);
+      expect(base.copyWith(failedAt: 1).settledAt, 1);
+      expect(base.copyWith(deliveredAt: 2).settledAt, 2);
+      expect(
+        base.copyWith(supersededBy: 'newer', supersededAt: 3).settledAt,
+        3,
+      );
+      expect(base.copyWith(cancelledAt: 4).settledAt, 4);
     });
 
     test('fromMap reads a record of broadcast_queue_shim_for_ndk', () {
@@ -141,6 +163,7 @@ void main() {
       expect(restored.lastErrors, isEmpty);
       expect(restored.terminalErrors, isEmpty);
       expect(restored.unreachableRounds, isEmpty);
+      expect(restored.identityRefusals, isEmpty);
       expect(restored.onlineFailures, 0);
       expect(restored.failedAt, isNull);
     });

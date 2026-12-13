@@ -1,9 +1,10 @@
 import 'dart:math';
 
-/// Exponential backoff with full jitter.
+/// Exponential backoff with jitter.
 ///
 /// `attempts` is the number of failed attempts so far (0-indexed before the
-/// first retry). The returned delay is clamped to [initial, max].
+/// first retry). The delay is drawn evenly between [initial] and the
+/// exponential cap, itself at most [max].
 Duration computeBackoff({
   required int attempts,
   required Duration initial,
@@ -11,10 +12,11 @@ Duration computeBackoff({
   Random? random,
 }) {
   if (attempts <= 0) return initial;
+  final floor = initial.inMilliseconds.toDouble();
+  final cap = min(floor * pow(2.0, attempts - 1), max.inMilliseconds);
+  if (cap <= floor) return initial;
   final r = random ?? Random();
-  final exp = initial.inMilliseconds.toDouble() * pow(2.0, attempts - 1);
-  final capped = min(exp, max.inMilliseconds.toDouble());
-  final jittered = r.nextDouble() * capped;
-  final ms = jittered.clamp(initial.inMilliseconds.toDouble(), capped).toInt();
-  return Duration(milliseconds: ms);
+  return Duration(
+    milliseconds: (floor + r.nextDouble() * (cap - floor)).toInt(),
+  );
 }

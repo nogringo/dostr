@@ -429,6 +429,26 @@ void main() {
     await queue.dispose();
   });
 
+  test('an older version queued again with its set keeps waiting', () async {
+    final queue = newQueue(
+      relayListFn: (_, _) async => const UrlListLookup.unavailable('offline'),
+    );
+    final v1 = _version(createdAt: 100);
+    final v2 = _version(createdAt: 200);
+    final outbox = UrlSet.outbox(v1.pubkey);
+
+    await queue.publish(v1, relaySet: outbox);
+    await queue.publish(v2, relaySet: outbox);
+    await queue.publish(v1, relaySet: outbox);
+    await waitFor(queue, v2.id, (r) => r.resolutionAttempts >= 2);
+
+    final older = (await queue.get(v1.id))!;
+    expect(older.pendingRelaySet, outbox);
+    expect(older.resolutionAttempts, 0);
+
+    await queue.dispose();
+  });
+
   test('a newer version refused for good does not cover the relay', () async {
     fake.refuse('wss://a', message: 'invalid: bad tag');
     final queue = newQueue();
