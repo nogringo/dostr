@@ -1,14 +1,16 @@
 import 'dart:typed_data';
 
 import 'package:blossom_cache/blossom_cache.dart';
+import 'package:blossom_cache_test_suite/blossom_cache_test_suite.dart';
 import 'package:test/test.dart';
 
-import 'blossom_cache_contract.dart';
-
 void main() {
-  group('MemoryBlossomCache', () {
-    testBlossomCacheContract(() async => MemoryBlossomCache());
+  runBlossomCacheTestSuite(
+    name: 'MemoryBlossomCache',
+    createCache: MemoryBlossomCache.new,
+  );
 
+  group('MemoryBlossomCache', () {
     test('keeps its own copy of the bytes', () async {
       final cache = MemoryBlossomCache();
       final bytes = Uint8List.fromList([1, 2, 3]);

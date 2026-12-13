@@ -8,6 +8,8 @@
 - Export `sha256Hex`, so custom backends derive the same key as `put`.
 - Add `BlobDescriptor.toMap` and `BlobDescriptor.fromMap`, a lossless JSON-encodable round-trip for backends that persist descriptors. Unlike `toJson`, it keeps every holder and microsecond precision.
 - Add `BlossomCache.putStream` and `BlossomCache.getStream`, to write a blob from a stream and to read it, or a byte range of it, as a stream. Large blobs such as videos no longer have to fit in memory when the backend overrides them. Both default to `put` and `get`.
+- Read the time with `clock.now()` of `package:clock`, a new dependency, so a test sets it with `withClock`. Backends should do the same.
+- Move the tests every backend must pass to the new [`blossom_cache_test_suite`](https://pub.dev/packages/blossom_cache_test_suite) package, as `runBlossomCacheTestSuite`. It replaces `test/blossom_cache_contract.dart`, which backends had to copy, and also checks what a backend keeps once reopened.
 - Lower the minimum Dart SDK from 3.11.5 to 3.8.0.
 
 ## 0.5.1

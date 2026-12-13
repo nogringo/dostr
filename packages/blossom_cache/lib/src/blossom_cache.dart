@@ -12,6 +12,9 @@ import 'blob_descriptor.dart';
 /// All operations are asynchronous so the same interface fits sync and async
 /// backends uniformly.
 ///
+/// The current time is `clock.now()` of package:clock, read when a method is
+/// called, so a test sets it with `withClock`.
+///
 /// Backends should extend this class rather than implement it: methods added
 /// in later versions come with a default built on the existing ones, so a
 /// backend that extends keeps compiling.

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
+
 import 'blob_descriptor.dart';
 import 'blossom_cache.dart';
 import 'sha256_hex.dart';
@@ -22,7 +24,7 @@ class MemoryBlossomCache extends BlossomCache {
     final entry = _Entry(
       Uint8List.fromList(bytes).asUnmodifiableView(),
       type,
-      DateTime.now().toUtc(),
+      clock.now().toUtc(),
       {...?_entries[key]?.pinnedBy, ?pinBy},
     );
     _entries[key] = entry;
@@ -33,7 +35,7 @@ class MemoryBlossomCache extends BlossomCache {
   Future<Uint8List?> get(String sha256) async {
     final entry = _entries[sha256];
     if (entry == null) return null;
-    entry.lastAccessedAt = DateTime.now().toUtc();
+    entry.lastAccessedAt = clock.now().toUtc();
     return entry.bytes;
   }
 

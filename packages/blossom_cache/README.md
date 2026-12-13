@@ -111,7 +111,8 @@ Every implementation must follow these rules:
 - `delete` ignores pins. Eviction, if the backend does any, skips pinned blobs.
 - `pin` and `unpin` return `true` only when they changed something, and `false` for a missing blob. `unpinAll` returns the number of blobs that lost a pin.
 - `clearAllLocalData` removes everything, pinned blobs included, and leaves the cache usable.
+- The current time is `clock.now()` of [`package:clock`](https://pub.dev/packages/clock), read when a method is called, so a test sets it with `withClock`.
 
 To persist descriptors, `BlobDescriptor.toMap` and `BlobDescriptor.fromMap` round-trip them through JSON, holders and microseconds included. `toJson` is the Blossom protocol shape and drops both.
 
-`MemoryBlossomCache` is a short reference implementation. [`test/blossom_cache_contract.dart`](test/blossom_cache_contract.dart) checks every rule above: copy it into your tests and run `testBlossomCacheContract` against your backend.
+`MemoryBlossomCache` is a short reference implementation. [`blossom_cache_test_suite`](https://pub.dev/packages/blossom_cache_test_suite) checks every rule above, and what your backend keeps once reopened: add it as a dev dependency and run `runBlossomCacheTestSuite` against your backend.
