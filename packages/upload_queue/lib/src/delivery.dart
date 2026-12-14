@@ -82,7 +82,7 @@ class Delivery {
     Completer<void> cancellation,
   ) async {
     final descriptor = await _cache.head(record.sha256);
-    if (descriptor == null) throw const _MissingBlob();
+    if (descriptor == null) throw const MissingBlob();
     final header = await _header(record, targets, cancellation);
     return header == null ? null : (size: descriptor.size, header: header);
   }
@@ -120,7 +120,7 @@ class Delivery {
           _send(
             (abort, progress) async {
               final body = await _cache.getStream(record.sha256);
-              if (body == null) throw const _MissingBlob();
+              if (body == null) throw const MissingBlob();
               return blossom.upload(
                 _client,
                 server,
@@ -269,8 +269,9 @@ class Delivery {
   }
 }
 
-class _MissingBlob implements Exception {
-  const _MissingBlob();
+/// The blob of a record is no longer in the cache.
+class MissingBlob implements Exception {
+  const MissingBlob();
 
   @override
   String toString() => 'blob bytes missing from cache';

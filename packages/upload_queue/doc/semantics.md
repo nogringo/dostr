@@ -84,7 +84,7 @@ The blobs stay in the cache either way: only the queue's pins are released.
 
 The queue pins the blob in the `BlossomCache` while it still sends it: while a record is pending, or while a server `reupload` pushes to has not answered. It releases the pin once the record settles, `delivered` or `rejected`, and the push is over. It pins under its own holder, `pinHolder` (`dostr_upload_queue` by default), followed by `:` and the account for a record queued under one, so each record owns exactly one pin. **It never touches pins held by anyone else**: pin the blob yourself, before or after `upload()`, and your pin survives delivery. Keep `pinHolder` stable across restarts, and give each queue sharing a cache its own.
 
-A blob deleted from the cache while still pending fails its next attempt with `lastErrors[server] = 'blob bytes missing from cache'`. The record stays in the store, and no request is sent.
+A blob deleted from the cache while still pending fails its next attempt with `lastErrors[server] = 'blob bytes missing from cache'`, and no request is sent. The record stays in the store and is retried with backoff, in case the blob comes back, but these attempts count toward [`giveUpAfter`](#giving-up) whatever the network, since no network brings the blob back.
 
 ## Refusals
 
@@ -99,7 +99,7 @@ Blobs of at least `checkUploadMinSize` bytes (1 MiB by default) are first checke
 The queue also stops sending a blob on its own. It then lists each server the record still owes an answer, those a `reupload` push still owes included, in `rejectedServers`, after a prefix that tells it from a refusal of the server:
 
  - `signer-refused:` when the signer of the record's account turns the signature down (`SignerRequestRejectedException`) or the app cancels the request (`SignerRequestCancelledException`), followed by the exception. A refusal that comes back after `enqueue` or `reupload` made the record due again leaves it pending, its error in `lastErrors`.
- - `gave-up:` when an attempt known to run online leaves a server owed `giveUpAfter` after the first one that did, followed by the server's last error. `giveUpAfter` is 7 days by default, and `QueuedUpload.failingSince` holds when that first attempt started. An attempt counts as online as [Backoff](#backoff) says, and one the queue cannot tell never counts: a device without `onlineSignal` whose only server is down never gives up.
+ - `gave-up:` when an attempt known to run online leaves a server owed `giveUpAfter` after the first one that did, followed by the server's last error. `giveUpAfter` is 7 days by default, and `QueuedUpload.failingSince` holds when that first attempt started. An attempt counts as online as [Backoff](#backoff) says, and one the queue cannot tell never counts: a device without `onlineSignal` whose only server is down never gives up. An attempt that finds the blob missing from the cache counts whatever the network.
 
 The record settles as `rejected`, and the queue releases its pin, so that the cache may evict the blob. `upload` and `enqueue` try those servers again, `reupload` too, as for any refusal, and each of them starts the count toward `giveUpAfter` over. Pass `giveUpAfter: null` to keep sending forever. A record whose server set is still to resolve is never given up.
 

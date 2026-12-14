@@ -129,6 +129,7 @@ class AttemptRunner {
     Network? network;
     String? error;
     var signerRefused = false;
+    var blobMissing = false;
     if (targets.isNotEmpty) {
       try {
         final authorized = await _delivery.authorize(
@@ -158,6 +159,7 @@ class AttemptRunner {
         signerRefused =
             e is SignerRequestRejectedException ||
             e is SignerRequestCancelledException;
+        blobMissing = e is MissingBlob;
       }
     }
     final (:online, :offline) = network ?? observe();
@@ -169,6 +171,7 @@ class AttemptRunner {
       saved: answers.keys.toSet(),
       error: error,
       signerRefused: signerRefused,
+      blobMissing: blobMissing,
       offline: offline,
       online: online,
       startedAt: startedAt,

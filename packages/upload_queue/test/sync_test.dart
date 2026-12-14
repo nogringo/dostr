@@ -770,6 +770,26 @@ void main() {
       await queue.dispose();
     });
 
+    test('a blob gone from the cache counts, whatever the network', () async {
+      var clock = 1700000000000;
+      fake.ackAll(['https://a']);
+      final queue = queueWith(now: () => clock);
+
+      await queue.enqueue(sha, serverSet: _a);
+      await cache.delete(sha);
+      await queue.sync();
+      expect((await queue.get(sha))!.failingSince, clock);
+
+      clock += week.inMilliseconds;
+      final cut = (await queue.sync()).rejected.single;
+      expect(cut.rejectedServers, {
+        'https://a': 'gave-up: blob bytes missing from cache',
+      });
+      expect(fake.calls, isEmpty);
+
+      await queue.dispose();
+    });
+
     test('attempts not known to run online never count', () async {
       var clock = 1700000000000;
       fake.fail('https://a');

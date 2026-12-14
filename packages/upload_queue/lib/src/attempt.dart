@@ -29,6 +29,9 @@ final class Attempt {
   /// signature down, or the app cancelling the request.
   final bool signerRefused;
 
+  /// Whether [error] is the blob missing from the cache.
+  final bool blobMissing;
+
   /// Whether the device was offline during the attempt, as far as the queue
   /// knows.
   final bool offline;
@@ -46,6 +49,7 @@ final class Attempt {
     required this.saved,
     required this.error,
     required this.signerRefused,
+    this.blobMissing = false,
     required this.offline,
     required this.online,
     required this.startedAt,
@@ -70,7 +74,8 @@ bool isCutOff(String reason) =>
 ///
 /// The servers still owed are cut off, and the record settles, when the
 /// signer refused, or when the attempt ran online [giveUpAfter] after the
-/// first one that left a server owed.
+/// first one that left a server owed. An attempt that found the blob missing
+/// from the cache counts as online, since no network brings it back.
 QueuedUpload recordAttempt(
   QueuedUpload current,
   Attempt attempt, {
@@ -97,7 +102,8 @@ QueuedUpload recordAttempt(
   final onlineFailures = tried && owes && !attempt.offline
       ? current.onlineFailures + 1
       : current.onlineFailures;
-  final failingOnline = tried && owes && attempt.online && !madeDue;
+  final failingOnline =
+      tried && owes && (attempt.online || attempt.blobMissing) && !madeDue;
   final failingSince = switch (current.failingSince) {
     // A start ahead of the attempt means the clock was set back.
     final since? when since <= attempt.startedAt => since,
