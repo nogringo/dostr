@@ -207,7 +207,7 @@ A refusal moves it to `rejectedServers`, its ack kept, so the record settles as 
 It returns `null` if no such record exists, and throws a `StateError` if the blob is no longer in the cache, which may evict it once the record settled.
 
  - `reupload(sha256)`: schedules an immediate push to **every** server in the record's `servers` list, including those that already accepted it. Useful when you suspect a server dropped your blob. Acks and `deliveredAt` are kept regardless of the new attempt's outcome.
- - `reupload(sha256, server: s)`: pushes to that server, along with the servers the record still owes if it is pending. If `s` is new to the record, it joins the target list and the record goes back to pending until `s` answers. If `s` was already there, the historical state is kept. A `server` that is not an http or https url throws an `ArgumentError`.
+ - `reupload(sha256, server: s)`: pushes to that server, along with the servers the record still owes if it is pending and those an earlier `reupload` still pushes to. If `s` is new to the record, it joins the target list and the record goes back to pending until `s` answers. If `s` was already there, the historical state is kept. A `server` that is not an http or https url throws an `ArgumentError`.
 
 Both forms clear the refusals of the servers they push to, so a server that refused the blob is tried again, and the record is pending until it answers.
 Both reset the [backoff](#backoff).

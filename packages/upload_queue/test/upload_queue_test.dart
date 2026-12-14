@@ -219,6 +219,34 @@ void main() {
     await queue.dispose();
   });
 
+  test('reupload(sha, server:) keeps the push an earlier one owes', () async {
+    fake.ackAll(['https://a', 'https://b']);
+    final queue = queueWith(initialBackoff: const Duration(minutes: 5));
+
+    await queue.enqueue(
+      sha256: sha,
+      serverSet: const UrlSet.explicit(['https://a', 'https://b']),
+    );
+    await queue.sync();
+
+    fake.fail('https://b');
+    await queue.reupload(sha);
+    final owed = await waitFor(queue, sha, (r) => r.attempts == 2);
+    expect(owed.forcedServers, ['https://b']);
+
+    final pushed = await queue.reupload(sha, server: 'https://a');
+    expect(pushed!.forcedServers, ['https://b', 'https://a']);
+    await waitFor(queue, sha, (r) => r.attempts == 3);
+
+    fake.ackAll(['https://b']);
+    final report = await queue.sync();
+
+    expect(report.delivered.single.forcedServers, isNull);
+    expect(fake.calls.last.servers, ['https://b']);
+
+    await queue.dispose();
+  });
+
   test('reupload of a pending record retries what it owes too', () async {
     fake
       ..ackAll(['https://a'])

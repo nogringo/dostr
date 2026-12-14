@@ -18,7 +18,7 @@
  - `remove` returns the record it removed.
  - `reupload(sha256, server: s)` on a pending record also retries the servers it still owes, instead of putting them off by a longer backoff.
  - `reupload` checks the blob is in the cache and pins it in one step, so a blob evicted meanwhile leaves the record as it was.
- - A push `reupload` queues is no longer one-shot: each server it pushes to is owed an answer until it accepts or refuses the blob, retried with backoff, its failure in `lastErrors`, and the blob stays pinned meanwhile. A refusal moves it to `rejectedServers`, its ack kept. `sync` reports the record in `failed` until every such server has answered.
+ - A push `reupload` queues is no longer one-shot: each server it pushes to is owed an answer until it accepts or refuses the blob, retried with backoff, its failure in `lastErrors`, and the blob stays pinned meanwhile. A refusal moves it to `rejectedServers`, its ack kept. `sync` reports the record in `failed` until every such server has answered. A later `reupload(sha256, server: s)` adds `s` to the push rather than replacing it.
  - `reupload` throws a `StateError` when the blob is no longer in the cache, instead of a push that fails without a trace.
  - The attempts of a record queued under an account reuse its kind 24242 authorization for 12 hours, as long as it covers their servers, so a remote signer is no longer asked on every retry.
  - `upload`, `enqueue` and `reupload` made while an attempt is in flight are no longer undone by it: the record stays due, and the push `reupload` asks for follows the attempt.

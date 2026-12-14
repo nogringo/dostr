@@ -420,8 +420,9 @@ class UploadQueue {
   ///   Refusals are cleared, so refusing servers are tried again.
   ///   `deliveredAt` is preserved unless a server had refused.
   /// - `server != null`: adds [server] to the record's `servers` list if
-  ///   absent, clears its refusal, and schedules an immediate one-shot push
-  ///   to it. If the server is new or had refused, `deliveredAt` is cleared
+  ///   absent, clears its refusal, and schedules an immediate push to it,
+  ///   along with the servers an earlier `reupload` still pushes to. If the
+  ///   server is new or had refused, `deliveredAt` is cleared
   ///   (the record is pending again until the server answers); otherwise it
   ///   is preserved. Throws an [ArgumentError] when `BlossomServerUrl.tryParse`
   ///   refuses it.
@@ -482,7 +483,7 @@ class UploadQueue {
         final wasRejected = current.rejectedServers.containsKey(serverUrl);
         return current.copyWith(
           servers: isNew ? [...current.servers, serverUrl] : null,
-          forcedServers: [serverUrl],
+          forcedServers: {...?current.forcedServers, serverUrl}.toList(),
           rejectedServers: Map.of(current.rejectedServers)..remove(serverUrl),
           pushes: current.pushes + 1,
           onlineFailures: 0,
