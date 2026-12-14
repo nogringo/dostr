@@ -55,7 +55,8 @@ Matcher _mismatch({required String expected, required String actual}) =>
 /// the keys, the hash check and the times of [BlossomCache.put] and
 /// [BlossomCache.putStream], the reads of [BlossomCache.get] and
 /// [BlossomCache.getStream], the pins of each holder, [BlossomCache.delete],
-/// [BlossomCache.list] and [BlossomCache.clearAllLocalData].
+/// [BlossomCache.list], [BlossomCache.clearAllLocalData], and calls that
+/// overlap.
 ///
 /// [createCache] returns an empty cache for each test. A cache that must be
 /// closed registers it with `addTearDown`.
@@ -532,6 +533,102 @@ void runBlossomCacheTestSuite({
         final descriptor = (await cache.head(_helloSha))!;
         expect(descriptor.type, isNull);
         expect(descriptor.pinned, isFalse);
+      });
+    });
+
+    group('concurrent calls', () {
+      const holders = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+
+      test('pins of several holders all hold', () async {
+        await cache.put(_hello);
+
+        final pinned = await Future.wait([
+          for (final holder in holders) cache.pin(_helloSha, by: holder),
+        ]);
+
+        expect(pinned, everyElement(isTrue));
+        expect((await cache.head(_helloSha))!.pinnedBy, holders.toSet());
+      });
+
+      test('unpins of several holders all release', () async {
+        await cache.put(_hello);
+        for (final holder in holders) {
+          await cache.pin(_helloSha, by: holder);
+        }
+
+        final released = await Future.wait([
+          for (final holder in holders) cache.unpin(_helloSha, by: holder),
+        ]);
+
+        expect(released, everyElement(isTrue));
+        expect((await cache.head(_helloSha))!.pinned, isFalse);
+      });
+
+      test('puts of a new blob store it once with every holder', () async {
+        await Future.wait([
+          cache.put(_hello, pinBy: 'a'),
+          cache.putStream(_chunks(['he', 'llo']), pinBy: 'b'),
+          cache.put(_hello, sha256: _helloSha, pinBy: 'c'),
+          cache.putStream(_chunks(['hel', 'lo']), sha256: _helloSha),
+        ]);
+
+        expect((await cache.head(_helloSha))!.pinnedBy, {'a', 'b', 'c'});
+        expect(await cache.list().toList(), hasLength(1));
+        expect(await cache.get(_helloSha), _hello);
+      });
+
+      test('puts and pins of a stored blob keep every holder', () async {
+        await cache.put(_hello, pinBy: 'chat');
+
+        await Future.wait([
+          cache.put(_hello, pinBy: 'a'),
+          cache.pin(_helloSha, by: 'b'),
+          cache.putStream(_chunks(['he', 'llo']), pinBy: 'c'),
+          cache.pin(_helloSha, by: 'd'),
+        ]);
+
+        expect((await cache.head(_helloSha))!.pinnedBy, {
+          'chat',
+          'a',
+          'b',
+          'c',
+          'd',
+        });
+        expect(await cache.get(_helloSha), _hello);
+      });
+
+      test('unpinAll and pins of other holders all apply', () async {
+        await cache.put(_hello, pinBy: 'alice');
+        await cache.put(_world, pinBy: 'alice');
+
+        final (released, _, _) = await (
+          cache.unpinAll('alice'),
+          cache.pin(_helloSha, by: 'bob'),
+          cache.pin(_worldSha, by: 'carol'),
+        ).wait;
+
+        expect(released, 2);
+        expect((await cache.head(_helloSha))!.pinnedBy, {'bob'});
+        expect((await cache.head(_worldSha))!.pinnedBy, {'carol'});
+      });
+
+      test('puts of different blobs all land', () async {
+        final blobs = [for (var i = 0; i < 8; i++) _text('blob $i')];
+
+        final stored = await Future.wait([
+          for (final (i, blob) in blobs.indexed)
+            i.isEven
+                ? cache.put(blob, pinBy: 'chat')
+                : cache.putStream(Stream.value(blob), pinBy: 'chat'),
+        ]);
+
+        expect(
+          (await cache.list().toList()).map(_fields),
+          unorderedEquals(stored.map(_fields)),
+        );
+        for (final blob in blobs) {
+          expect(await cache.get(sha256Hex(blob)), blob);
+        }
       });
     });
 

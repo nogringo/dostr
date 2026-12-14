@@ -116,6 +116,7 @@ The interface has no size limit and records no read. A backend that needs a limi
 Every implementation must follow these rules:
 
 - Every method that takes a key throws an `ArgumentError` when it is not 64 lowercase hex characters. `checkSha256Hex` makes that check.
+- Each method is atomic: calls that overlap act as if they ran one after the other, so none of them loses what another one wrote, such as the holder a concurrent `pin` added. A backend that reads a record, changes it and writes it back does so in one transaction.
 - `put` and `putStream` store the bytes under the key `sha256Hex(bytes)` gives. When a `sha256` is given and the bytes hash to something else, they throw a `BlossomCacheHashMismatchException` and store nothing. A backend may hash however it likes, such as with `crypto.subtle.digest` on web, as long as it gets the same key. A backend that writes the chunks of `putStream` as they arrive hashes them with `Sha256HexSink`.
 - Putting a blob already stored keeps its bytes, refreshes `storedAt`, replaces the type only when one is given, and keeps the existing holders, plus `pinBy` if set.
 - `putStream` shows the blob only once the stream is done and its hash checked. If the stream fails, the cache is left as it was and the future completes with the stream's error.

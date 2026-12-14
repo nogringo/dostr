@@ -15,6 +15,11 @@ import 'sha256_hex.dart';
 /// All operations are asynchronous so the same interface fits sync and async
 /// backends uniformly.
 ///
+/// Each method is atomic: calls that overlap act as if they ran one after the
+/// other, so none of them loses what another one wrote, such as the holder a
+/// concurrent [pin] added. A backend that reads a record, changes it and
+/// writes it back does so in one transaction.
+///
 /// The current time is `clock.now()` of package:clock, read when a method is
 /// called, so a test sets it with `withClock`.
 ///
