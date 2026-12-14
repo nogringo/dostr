@@ -26,6 +26,15 @@ class FakeBlossom {
   /// `HEAD /upload` answers per server, 200 when absent.
   final Map<String, http.Response Function()> checkResponders = {};
 
+  /// BUD-13 `POST /<sha256>` answers per server, 404 when absent.
+  final Map<String, http.Response Function()> mirrorResponders = {};
+
+  /// BUD-04 `PUT /mirror` answers per server, 404 when absent.
+  final Map<String, http.Response Function()> legacyMirrorResponders = {};
+
+  /// Mirror requests, both kinds, in order.
+  final List<http.Request> mirrors = [];
+
   /// Thrown by every `HEAD /upload` until cleared.
   Object? checkError;
 
@@ -73,7 +82,14 @@ class FakeBlossom {
   });
 
   Future<http.Response> _answer(http.Request request) async {
-    final server = request.url.toString().replaceFirst(RegExp(r'/upload$'), '');
+    final server = request.url.origin;
+    if (request.method == 'POST' || request.url.path == '/mirror') {
+      mirrors.add(request);
+      final responders = request.method == 'POST'
+          ? mirrorResponders
+          : legacyMirrorResponders;
+      return responders[server]?.call() ?? http.Response('', 404);
+    }
     if (request.method == 'HEAD') {
       _checks.add(request);
       await beforeCheck?.call(server);
@@ -96,6 +112,13 @@ class FakeBlossom {
   void ackAll(List<String> servers) {
     for (final s in servers) {
       responders[s] = () => http.Response('{}', 201);
+    }
+  }
+
+  /// Has [servers] take every BUD-13 mirror request.
+  void mirrorAll(List<String> servers) {
+    for (final s in servers) {
+      mirrorResponders[s] = () => http.Response('{}', 201);
     }
   }
 

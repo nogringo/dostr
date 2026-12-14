@@ -22,11 +22,15 @@ class BlossomAnswer {
   /// than the one sent: the server altered the blob before storing it.
   final String? storedAs;
 
+  /// The http or https url the blob descriptor of a 2xx gives the blob.
+  final String? url;
+
   const BlossomAnswer({
     this.statusCode,
     this.reason,
     this.error,
     this.storedAs,
+    this.url,
   });
 
   /// A 2xx that stored the blob sent.
@@ -51,6 +55,11 @@ class BlossomAnswer {
       statusCode == 502 ||
       statusCode == 503 ||
       statusCode == 504;
+
+  /// Not found (404), method not allowed (405) or not implemented (501): to a
+  /// mirror request, the server lacks that endpoint.
+  bool get isUnsupported =>
+      statusCode == 404 || statusCode == 405 || statusCode == 501;
 
   @override
   String toString() => switch (statusCode) {
@@ -144,6 +153,54 @@ Future<BlossomAnswer> upload(
   sent: sha256,
 );
 
+/// Asks [server] to fetch the blob [sha256] from [sources] itself (BUD-13
+/// `POST /<sha256>`). Completing [abort] aborts the request.
+Future<BlossomAnswer> mirror(
+  http.Client client,
+  BlossomServerUrl server, {
+  required String sha256,
+  required List<String> sources,
+  required String authorization,
+  Future<void>? abort,
+}) => _answer(
+  client,
+  http.AbortableRequest(
+      'POST',
+      Uri.parse(blobUrl(server, sha256)),
+      abortTrigger: abort,
+    )
+    ..headers.addAll({
+      'Authorization': authorization,
+      'Content-Type': 'text/plain; charset=utf-8',
+    })
+    ..body = sources.join('\n'),
+  sent: sha256,
+);
+
+/// Asks [server] to fetch the blob [sha256] from [source] itself, the way of
+/// the servers without BUD-13 (BUD-04 `PUT /mirror`). Completing [abort]
+/// aborts the request.
+Future<BlossomAnswer> legacyMirror(
+  http.Client client,
+  BlossomServerUrl server, {
+  required String sha256,
+  required String source,
+  required String authorization,
+  Future<void>? abort,
+}) => _answer(
+  client,
+  http.AbortableRequest('PUT', Uri.parse('$server/mirror'), abortTrigger: abort)
+    ..headers.addAll({
+      'Authorization': authorization,
+      'Content-Type': 'application/json',
+    })
+    ..body = jsonEncode({'url': source}),
+  sent: sha256,
+);
+
+/// Where [server] serves the blob [sha256] (BUD-01).
+String blobUrl(BlossomServerUrl server, String sha256) => '$server/$sha256';
+
 Uri _uploadEndpoint(BlossomServerUrl server) => Uri.parse('$server/upload');
 
 Stream<List<int>> _counted(
@@ -174,8 +231,8 @@ class _StreamedPut extends http.BaseRequest with http.Abortable {
   }
 }
 
-/// The answer to [request], which uploads the blob [sent] if given: its
-/// blob descriptor must then name that blob, or none.
+/// The answer to [request], which stores the blob [sent] if given: its blob
+/// descriptor must then name that blob, or none.
 Future<BlossomAnswer> _answer(
   http.Client client,
   http.BaseRequest request, {
@@ -184,12 +241,15 @@ Future<BlossomAnswer> _answer(
   try {
     final response = await http.Response.fromStream(await client.send(request));
     final code = response.statusCode;
+    final descriptor = sent != null && _is2xx(code)
+        ? _descriptor(response.body)
+        : null;
+    final stored = descriptor?.sha256;
     return BlossomAnswer(
       statusCode: code,
       reason: response.headers['x-reason'],
-      storedAs: sent != null && _is2xx(code)
-          ? _otherSha256(response.body, sent)
-          : null,
+      storedAs: stored != null && stored.toLowerCase() != sent ? stored : null,
+      url: descriptor?.url,
     );
   } catch (e) {
     return BlossomAnswer(error: e.toString());
@@ -198,16 +258,24 @@ Future<BlossomAnswer> _answer(
 
 bool _is2xx(int? code) => code != null && code >= 200 && code < 300;
 
-/// The sha256 the blob descriptor in [body] names, when it is not [sent].
-String? _otherSha256(String body, String sent) {
+/// The sha256 and the http or https url the blob descriptor in [body] gives,
+/// those it has.
+({String? sha256, String? url})? _descriptor(String body) {
   try {
-    if (jsonDecode(body) case {
-      'sha256': final String stored,
-    } when stored.toLowerCase() != sent) {
-      return stored;
+    if (jsonDecode(body) case final Map<String, Object?> descriptor) {
+      final (sha256, url) = (descriptor['sha256'], descriptor['url']);
+      return (
+        sha256: sha256 is String ? sha256 : null,
+        url: url is String && _isHttp(Uri.tryParse(url)) ? url : null,
+      );
     }
   } on FormatException {
     // Not a descriptor: BUD-02 asks for one, but the 2xx is what counts.
   }
   return null;
 }
+
+bool _isHttp(Uri? uri) =>
+    uri != null &&
+    uri.hasAuthority &&
+    (uri.scheme == 'https' || uri.scheme == 'http');

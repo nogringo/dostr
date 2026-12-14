@@ -8,7 +8,8 @@ final class UploadProgress {
   final int size;
 
   /// The bytes of the blob the HTTP client took so far for each server the
-  /// attempt sends it to.
+  /// attempt sends it to. A server asked to mirror the blob takes none from
+  /// the device.
   final Map<BlossomServerUrl, int> sent;
 
   UploadProgress._(this.size, Map<BlossomServerUrl, int> sent)

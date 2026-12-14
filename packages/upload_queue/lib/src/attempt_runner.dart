@@ -155,6 +155,10 @@ class AttemptRunner {
                 authorized,
                 stops,
                 save,
+                sources: [
+                  for (final server in record.ackedServers)
+                    if (forced == null || !forced.contains(server)) server,
+                ],
                 onProgress: (server, bytes) =>
                     _progress.update(key, server, bytes),
               );

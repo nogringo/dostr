@@ -60,8 +60,9 @@ final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 ///    account cannot sign. A record queued under none is signed by a
 ///    throwaway key.
 ///  - The queue talks to the servers itself: BUD-06 `HEAD /upload`, then
-///    BUD-02 `PUT /upload`, authorized by a kind 24242 event, which the later
-///    attempts of a record queued under an account reuse for 12 hours.
+///    BUD-02 `PUT /upload`, or with `mirrorMinSize` BUD-13 `POST /<sha256>`
+///    and BUD-04 `PUT /mirror`, authorized by a kind 24242 event, which the
+///    later attempts of a record queued under an account reuse for 12 hours.
 ///  - The signature has no timeout: a remote signer may wait on its user.
 ///    Nor has the upload, since a slow link may take hours: it ends when it
 ///    makes no progress for `stallTimeout`, when the network fails it, when
@@ -168,6 +169,13 @@ class UploadQueue {
   /// only a hint: when it fails, gets no answer within [checkUploadTimeout],
   /// or a server does not support it, the upload goes ahead.
   ///
+  /// Blobs of at least [mirrorMinSize] bytes leave the device once: the
+  /// servers that do not hold them yet are asked to mirror them from those
+  /// that do (BUD-13 `POST /<sha256>`, else BUD-04 `PUT /mirror`), after an
+  /// upload to the first of them when none does. A server that cannot
+  /// mirror a blob, or does not answer within [stallTimeout], gets the
+  /// upload. Null, the default, uploads every blob to each server.
+  ///
   /// [giveUpAfter] stops sending a blob to the servers it still owes once an
   /// attempt known to run online fails them that long after the first one
   /// that did, 7 days by default, so that its pin is released. The record
@@ -202,6 +210,7 @@ class UploadQueue {
     int checkUploadMinSize = 1024 * 1024,
     Duration checkUploadTimeout = const Duration(seconds: 30),
     Duration? stallTimeout = defaultStallTimeout,
+    int? mirrorMinSize,
     Duration? giveUpAfter = const Duration(days: 7),
     Duration? removeSettledAfter = const Duration(days: 30),
     void Function(Object error, StackTrace stackTrace)? onError,
@@ -242,6 +251,7 @@ class UploadQueue {
         checkMinSize: checkUploadMinSize,
         checkTimeout: checkUploadTimeout,
         stallTimeout: stallTimeout,
+        mirrorMinSize: mirrorMinSize,
         now: _now,
       ),
       connectivity: _connectivity,

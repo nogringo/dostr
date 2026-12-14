@@ -38,5 +38,6 @@
  - `dispose` waits for the scans of due records and the writes to the store, so the database can be closed after it, and ends the streams of `watch` and `watchPending`.
  - Records stored by the shim 0.8.0 or older, which carry `pinnedByShim`, no longer have their pin moved to the queue's holder.
  - `watchProgress` follows the bytes the attempt in flight sent each server, kept in memory only.
+ - `mirrorMinSize` lets a blob of at least that many bytes leave the device once: the other servers mirror it from one that holds it (BUD-13 `POST /<sha256>`, else BUD-04 `PUT /mirror`), and get the upload when they cannot. Null, the default, uploads it to each.
  - `sync(timeout:)` returns once `timeout` passes, the records whose attempt has not finished in `SyncReport.unfinished`.
  - `QueuedUpload` has `==`, `hashCode` and `toString`.

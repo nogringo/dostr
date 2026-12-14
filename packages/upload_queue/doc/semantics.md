@@ -111,15 +111,25 @@ The queue talks to Blossom servers itself, over `package:http`. Each attempt:
 
 1. Signs one kind 24242 event (BUD-11): `t` set to `upload`, `x` set to the blob's sha256, an `expiration` 24 hours ahead, and one `server` tag per target domain, so the token is only valid for this blob on these servers. It travels in `Authorization: Nostr <token>`, base64url without padding. The later attempts of a record queued under an account reuse it for 12 hours, as long as it covers their servers, which leaves it 12 hours to run. A record queued under none gets a new throwaway key each attempt.
 2. For a blob of at least `checkUploadMinSize` bytes, sends `HEAD /upload` to every target with `X-SHA-256`, `X-Content-Length` and `X-Content-Type` (BUD-06).
-3. Sends `PUT /upload` to the targets that did not refuse or deny it, with `X-SHA-256` and `Content-Type` (BUD-02). A 2xx is an ack, unless its blob descriptor names another sha256.
+3. Sends `PUT /upload` to the targets that did not refuse or deny it, with `X-SHA-256` and `Content-Type` (BUD-02). A 2xx is an ack, unless its blob descriptor names another sha256. With `mirrorMinSize`, a large blob goes up to one target at most, and the others are asked to [mirror](#mirroring) it.
 
 With a remote signer, that is one prompt per record every 12 hours at most, however many servers it reaches and however many retries it takes, plus one when `enqueue` or `reupload` adds a server it does not cover. Each attempt sends the blob to every target at once, and each answer is saved as soon as it comes back, so a slow server does not hold back the acks of the others.
 
 The signature has no timeout: a remote signer may wait for its user to approve. It takes no upload slot meanwhile, so the other records go ahead. Nor has the upload as a whole: a slow link, such as Tor, may take hours to send a large blob, and any deadline would assume a minimum speed nobody knows. An upload is aborted instead once `stallTimeout` (5 minutes by default) passes without the HTTP client taking a byte of the blob or the server answering, as on a connection the network dropped without closing it. The error is `no progress for 300s`, and the attempt is retried with backoff. In a browser, `package:http` takes the whole blob before sending it, so a slow upload would look stalled: `defaultStallTimeout` is null there. An upload also ends when the network fails it, when the device [goes offline](#connectivity), or when `remove`, a `clear*` method or `dispose` aborts it. `dispose` does not wait for a pending signature either. An attempt it aborts does not count: the answers it got are kept, and the record stays due for the next launch.
 
+## Mirroring
+
+Pass `mirrorMinSize` so that a blob of at least that many bytes leaves the device once. An attempt then sends it to the servers the record owes in this way:
+
+1. The servers that accepted the blob already are its sources, but those a `reupload` pushes to. Without one, the attempt uploads the blob to the first server it owes, which becomes the source once it accepts it, at the url of its blob descriptor, or at `<server>/<sha256>` (BUD-01). If that upload fails, the attempt uploads the blob to the other servers too.
+2. Every other server is asked to fetch the blob from the sources: `POST /<sha256>` with one source url per line (BUD-13), or, for a server without it, `PUT /mirror` with the first source (BUD-04). A server answering 404, 405 or 501 lacks that endpoint, and is not asked with it again while the queue runs.
+3. A mirror that succeeds is an ack, and one refused for good (413, 415, or another blob stored) a [refusal](#refusals), as for an upload. Any other answer, a server without either endpoint, or no answer within `stallTimeout`, gives way to an upload to that server in the same attempt.
+
+The mirror requests carry the attempt's authorization: BUD-13 and BUD-04 take the same `upload` token. A source must be reachable from the server, so one on a private network serves no other. Without `mirrorMinSize`, the default, each server gets the blob from the device.
+
 ## Progress
 
-`watchProgress(sha256, account:)` emits the `UploadProgress` of the attempt in flight for the record: the blob's `size`, and for each server the attempt sends it to, the bytes the HTTP client took so far. It emits at once when listened to, then each time the client takes a chunk, and null while no attempt sends the blob. It counts what the client took, not what the server received: in a browser, `package:http` takes the whole blob at once. The progress is kept in memory only, starts over with each attempt, and its stream ends with `dispose`.
+`watchProgress(sha256, account:)` emits the `UploadProgress` of the attempt in flight for the record: the blob's `size`, and for each server the attempt sends it to, the bytes the HTTP client took so far. It emits at once when listened to, then each time the client takes a chunk, and null while no attempt sends the blob. A server asked to mirror the blob stays at 0. It counts what the client took, not what the server received: in a browser, `package:http` takes the whole blob at once. The progress is kept in memory only, starts over with each attempt, and its stream ends with `dispose`.
 
 ## Transport
 

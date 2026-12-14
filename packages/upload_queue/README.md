@@ -9,9 +9,10 @@ A Blossom upload sends a blob to the servers you pick once. If the network is do
  - **Servers found later.** Target an account's Blossom servers (kind 10063, BUD-03) with a [`dostr_url_set`](https://pub.dev/packages/dostr_url_set) `UrlSet`, offline included. The set is resolved once online, then frozen.
  - **Signed by the right account.** A record queued under an account is signed by it on every attempt, and waits while it cannot sign. A signature its signer turns down stops the upload rather than asking again. One queued under none is signed by a throwaway key.
  - **Gives up in the end.** A server that keeps failing while online is given up on after `giveUpAfter`, 7 days by default, so that the queue releases the blob's pin.
+ - **Sent once, if you like.** With `mirrorMinSize`, a large blob leaves the device once: its other servers mirror it from the first (BUD-13, else BUD-04).
  - **Bounded.** At most `maxConcurrentUploads` attempts send at once, and one whose signer has not answered holds back none of them. Each one streams its blob from the cache to every server, so a cache that overrides `getStream` keeps a large blob out of memory. In a browser, `package:http` still reads each request body whole.
 
-[Semantics](doc/semantics.md) gives the exact rules: refusals, giving up, the BUD-06 check, pins, removal and the device clock.
+[Semantics](doc/semantics.md) gives the exact rules: refusals, giving up, the BUD-06 check, mirroring, pins, removal and the device clock.
 
 ## Install
 
@@ -129,7 +130,7 @@ queue.watchProgress(blob.sha256, account: pubkey).listen((progress) {
 });
 ```
 
-The progress is kept in memory only, and starts over with each attempt.
+The progress is kept in memory only, and starts over with each attempt. A server asked to mirror the blob takes no bytes from the device.
 
 ### Sending on demand
 
@@ -177,7 +178,7 @@ Without `onError`, these errors are uncaught errors of the zone, which end a Dar
 
  - **It never hashes.** The caller gives the sha256, which `BlossomCache.put` computes by default.
  - **It never uses BUD-05 `/media`.** The server would re-encode the blob and change its sha256.
- - **It never mirrors (BUD-04)** from one server to another: each server gets the blob from the device.
+ - **It does not mirror unless asked.** Each server gets the blob from the device, unless `mirrorMinSize` lets a server that has it already serve it to the others: see [Mirroring](doc/semantics.md#mirroring).
  - **It never shares its store.** Two queues on one database, in two isolates for instance, undo each other's writes: see [Storage](#storage).
  - **It does not give up early.** Only a refusal for good stops it for a server at once. Anything else, such as a server that is down or asks for payment, is retried with exponential backoff until it has failed for `giveUpAfter` while online, 7 days by default: see [Giving up](doc/semantics.md#giving-up). Inspect `QueuedUpload.lastErrors` meanwhile, and call `remove` if needed.
 
@@ -195,6 +196,7 @@ UploadQueue(
   checkUploadMinSize: 1024 * 1024,                  // BUD-06 check before sending blobs this big
   checkUploadTimeout: const Duration(seconds: 30),  // abort a BUD-06 check after this
   stallTimeout: defaultStallTimeout,                // abort an upload without progress for this, 5 minutes, none in a browser
+  mirrorMinSize: null,                              // mirror blobs this big from a server that has them, null to upload them to each
   giveUpAfter: const Duration(days: 7),             // stop after failing this long while online, null to retry forever
   removeSettledAfter: const Duration(days: 30),     // remove a settled record this long after, null to keep it
 );
