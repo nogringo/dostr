@@ -15,8 +15,9 @@ enum QueuedUploadStatus {
   delivered,
 
   /// Every server in `servers` has accepted the blob or refused it for good,
-  /// and at least one refused: see [QueuedUpload.rejectedServers]. Settled
-  /// like [delivered]: the queue stops sending the blob and releases its pin.
+  /// and at least one refused, or the queue cut it off itself: see
+  /// [QueuedUpload.rejectedServers]. Settled like [delivered]: the queue
+  /// stops sending the blob and releases its pin.
   rejected,
 }
 
@@ -72,6 +73,11 @@ class QueuedUpload {
   /// place. They are no longer sent the blob until `reupload`
   /// clears the refusal. A server that refuses a `reupload` push after
   /// accepting the blob is listed here too, and keeps its ack.
+  ///
+  /// The servers the queue cut off itself are listed here too, after a
+  /// prefix: `signer-refused:` once the signer of [account] turned the
+  /// signature down, `gave-up:` once `giveUpAfter` passed. `upload` and
+  /// `enqueue` try those again.
   final Map<BlossomServerUrl, String> rejectedServers;
 
   /// Number of delivery attempts that have completed (success or failure)
@@ -82,6 +88,11 @@ class QueuedUpload {
   /// the record due. Drives the backoff: an attempt known to be offline
   /// leaves it unchanged.
   final int onlineFailures;
+
+  /// Wall-clock millis (since epoch) at which the first attempt known to run
+  /// online that left a server owed started, since `enqueue` or `reupload`
+  /// last made the record due, or null before. `giveUpAfter` counts from it.
+  final int? failingSince;
 
   /// Wall-clock millis (since epoch) of the first attempt for this record,
   /// or null if none has run yet.
@@ -130,6 +141,7 @@ class QueuedUpload {
     required Map<BlossomServerUrl, String> rejectedServers,
     required this.attempts,
     required this.onlineFailures,
+    required this.failingSince,
     required this.firstAttemptAt,
     required this.lastAttemptAt,
     required this.nextAttemptAt,
@@ -194,6 +206,7 @@ QueuedUpload newQueuedUpload({
   rejectedServers: const {},
   attempts: 0,
   onlineFailures: 0,
+  failingSince: null,
   firstAttemptAt: null,
   lastAttemptAt: null,
   nextAttemptAt: now,
@@ -222,6 +235,7 @@ QueuedUpload queuedUploadFromMap(Map<String, Object?> map) {
     rejectedServers: _serverMap(map['rejectedServers']),
     attempts: map['attempts'] as int,
     onlineFailures: (map['onlineFailures'] as int?) ?? 0,
+    failingSince: map['failingSince'] as int?,
     firstAttemptAt: map['firstAttemptAt'] as int?,
     lastAttemptAt: map['lastAttemptAt'] as int?,
     nextAttemptAt: map['nextAttemptAt'] as int,
@@ -253,8 +267,8 @@ extension QueuedUploadInternals on QueuedUpload {
   ///
   /// Use `clearDelivered: true` to force-clear [QueuedUpload.deliveredAt]
   /// (`null` arg alone is ambiguous with "leave as-is" for nullable fields).
-  /// Same idea for `clearForcedServers`, `clearPendingServerSet` and
-  /// `clearResolutionError`.
+  /// Same idea for `clearFailingSince`, `clearForcedServers`,
+  /// `clearPendingServerSet` and `clearResolutionError`.
   QueuedUpload copyWith({
     String? contentType,
     List<BlossomServerUrl>? servers,
@@ -266,6 +280,7 @@ extension QueuedUploadInternals on QueuedUpload {
     Map<BlossomServerUrl, String>? rejectedServers,
     int? attempts,
     int? onlineFailures,
+    int? failingSince,
     int? firstAttemptAt,
     int? lastAttemptAt,
     int? nextAttemptAt,
@@ -273,6 +288,7 @@ extension QueuedUploadInternals on QueuedUpload {
     List<BlossomServerUrl>? forcedServers,
     int? pushes,
     bool clearDelivered = false,
+    bool clearFailingSince = false,
     bool clearForcedServers = false,
     bool clearPendingServerSet = false,
     bool clearResolutionError = false,
@@ -294,6 +310,9 @@ extension QueuedUploadInternals on QueuedUpload {
       rejectedServers: rejectedServers ?? this.rejectedServers,
       attempts: attempts ?? this.attempts,
       onlineFailures: onlineFailures ?? this.onlineFailures,
+      failingSince: clearFailingSince
+          ? null
+          : (failingSince ?? this.failingSince),
       firstAttemptAt: firstAttemptAt ?? this.firstAttemptAt,
       lastAttemptAt: lastAttemptAt ?? this.lastAttemptAt,
       nextAttemptAt: nextAttemptAt ?? this.nextAttemptAt,
@@ -338,6 +357,7 @@ extension QueuedUploadInternals on QueuedUpload {
       'rejectedServers': rejectedServers,
       'attempts': attempts,
       'onlineFailures': onlineFailures,
+      'failingSince': failingSince,
       'firstAttemptAt': firstAttemptAt,
       'lastAttemptAt': lastAttemptAt,
       'nextAttemptAt': nextAttemptAt,

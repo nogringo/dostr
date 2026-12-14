@@ -25,9 +25,17 @@ final class Attempt {
   /// What failed the attempt before the servers not [saved] could answer.
   final String? error;
 
+  /// Whether [error] is the signer of the record's account turning the
+  /// signature down, or the app cancelling the request.
+  final bool signerRefused;
+
   /// Whether the device was offline during the attempt, as far as the queue
   /// knows.
   final bool offline;
+
+  /// Whether the device was online during the attempt, as far as the queue
+  /// knows. Neither this nor [offline] when nothing tells.
+  final bool online;
 
   final int startedAt;
 
@@ -37,20 +45,39 @@ final class Attempt {
     required this.sent,
     required this.saved,
     required this.error,
+    required this.signerRefused,
     required this.offline,
+    required this.online,
     required this.startedAt,
   });
 }
 
+/// What starts the reason of a server cut off because the signer of the
+/// record's account turned the signature down.
+const signerRefusedPrefix = 'signer-refused:';
+
+/// What starts the reason of a server cut off once `giveUpAfter` passed.
+const gaveUpPrefix = 'gave-up:';
+
+/// Whether [reason], from `rejectedServers`, is a cut-off of the queue
+/// rather than a refusal of the server.
+bool isCutOff(String reason) =>
+    reason.startsWith(signerRefusedPrefix) || reason.startsWith(gaveUpPrefix);
+
 /// [current] once [attempt] is recorded: the error of each server still owed
 /// an answer, the status, and when to try again. A record that `enqueue` or
 /// `reupload` [madeDue] during the attempt stays due.
+///
+/// The servers still owed are cut off, and the record settles, when the
+/// signer refused, or when the attempt ran online [giveUpAfter] after the
+/// first one that left a server owed.
 QueuedUpload recordAttempt(
   QueuedUpload current,
   Attempt attempt, {
   required int now,
   required bool madeDue,
   required Duration initialBackoff,
+  required Duration? giveUpAfter,
   required Duration Function(int failures) backoff,
 }) {
   final errors = {...current.lastErrors};
@@ -70,6 +97,13 @@ QueuedUpload recordAttempt(
   final onlineFailures = tried && owes && !attempt.offline
       ? current.onlineFailures + 1
       : current.onlineFailures;
+  final failingOnline = tried && owes && attempt.online && !madeDue;
+  final failingSince = switch (current.failingSince) {
+    // A start ahead of the attempt means the clock was set back.
+    final since? when since <= attempt.startedAt => since,
+    _ when failingOnline => attempt.startedAt,
+    _ => null,
+  };
   final int nextAttemptAt;
   if (!owes) {
     nextAttemptAt = attempt.startedAt;
@@ -84,16 +118,58 @@ QueuedUpload recordAttempt(
     nextAttemptAt = current.nextAttemptAt;
   }
 
-  return current.copyWith(
+  final recorded = current.copyWith(
     lastErrors: errors,
     attempts: tried ? current.attempts + 1 : null,
     onlineFailures: onlineFailures,
+    failingSince: failingSince,
+    clearFailingSince: failingSince == null,
     firstAttemptAt: tried
         ? (current.firstAttemptAt ?? attempt.startedAt)
         : null,
     lastAttemptAt: tried ? attempt.startedAt : null,
     nextAttemptAt: nextAttemptAt,
     deliveredAt: settled ? (current.deliveredAt ?? now) : null,
+  );
+  if (!owes || madeDue || current.pendingServerSet != null) return recorded;
+  if (attempt.signerRefused) {
+    return _cutOff(
+      recorded,
+      (_) => '$signerRefusedPrefix ${attempt.error}',
+      now,
+    );
+  }
+  if (failingOnline &&
+      giveUpAfter != null &&
+      now - failingSince! >= giveUpAfter.inMilliseconds) {
+    return _cutOff(
+      recorded,
+      (server) => '$gaveUpPrefix ${errors[server] ?? 'no answer'}',
+      now,
+    );
+  }
+  return recorded;
+}
+
+/// [record] settled at [now], every server it still owes an answer cut off
+/// with the reason [reason] gives it, a push `reupload` queued included.
+QueuedUpload _cutOff(
+  QueuedUpload record,
+  String Function(BlossomServerUrl server) reason,
+  int now,
+) {
+  final cut = {...record.remainingServers, ...?record.forcedServers};
+  return record.copyWith(
+    rejectedServers: {
+      ...record.rejectedServers,
+      for (final server in cut) server: reason(server),
+    },
+    lastErrors: {
+      for (final MapEntry(:key, :value) in record.lastErrors.entries)
+        if (!cut.contains(key)) key: value,
+    },
+    clearForcedServers: true,
+    deliveredAt: record.deliveredAt ?? now,
   );
 }
 

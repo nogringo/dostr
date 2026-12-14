@@ -14,7 +14,7 @@ A stored record the queue cannot read, such as one a newer version of this packa
 
 Persists a record for the blob `sha256` and schedules an immediate attempt to every server `serverSet` resolves to (see [Server sets](#server-sets)). The blob must already be in the `BlossomCache` under `sha256`, or `upload` throws a `StateError`. `sha256` is lowercase hex, as the queue sends it: the queue never hashes, and throws an `ArgumentError` on anything else. Without `contentType`, the record takes the type the cache holds for the blob. Server urls are normalized as `BlossomServerUrl.tryParse` does, and those that are not http or https urls are dropped. `upload` never waits on the network.
 
-Records are keyed by the pair `(sha256, account)`. If a record with the same pair already exists, the server lists are merged: `deliveredAt` is kept if every server in the merged list has already accepted or refused the blob, otherwise the record goes back to pending so the missing servers get it. A server set still to look up always sends it back to pending, until the set resolves. Either way the record is due at once. A server that refused the blob for good stays refused: [`reupload`](#reuploadsha256-string-account-string-server) tries it again. The same blob queued under a different `account` is a separate record.
+Records are keyed by the pair `(sha256, account)`. If a record with the same pair already exists, the server lists are merged: `deliveredAt` is kept if every server in the merged list has already accepted or refused the blob, otherwise the record goes back to pending so the missing servers get it. A server set still to look up always sends it back to pending, until the set resolves. Either way the record is due at once. A server that refused the blob for good stays refused: [`reupload`](#reuploadsha256-string-account-string-server) tries it again. A server the queue [cut off itself](#giving-up) is tried again, and the count toward `giveUpAfter` starts over. The same blob queued under a different `account` is a separate record.
 
 ## `enqueue(sha256:, serverSet:, contentType:, account:)`
 
@@ -38,6 +38,7 @@ The queue never times a lookup out as a whole: bound the network part in the fet
 
  - Every attempt is signed by `accounts.getAccount(account)`, whoever is logged in. A retry firing hours later still uploads under the account that queued it.
  - While that account is missing or cannot sign (logged out, or read-only), the record waits untouched rather than counting a failed attempt.
+ - When its signer turns the signature down (`SignerRequestRejectedException`), or the app cancels the request (`SignerRequestCancelledException`), the record [settles](#giving-up) rather than asking again. A signer that fails otherwise, such as a bunker out of reach, is retried with backoff.
  - A signature that comes back under another pubkey fails the attempt: the blob is never sent under the wrong identity.
  - `clearLocalAccountData(account: ...)` removes its records on logout.
  - `get`, `watch`, `reupload`, `remove` and `sync` take the same optional `account`. `watchPending` and `listAll` span all accounts: filter on `QueuedUpload.account` for one.
@@ -54,7 +55,7 @@ Attempts every pending record once, plus those awaiting a `reupload`, ignoring b
 
  - `delivered`: every server accepted the blob.
  - `failed`: attempted, but at least one server still owes an answer. See `lastErrors`, or `resolutionError` while a server set is unresolved.
- - `rejected`: settled, but at least one server refused the blob for good. See `rejectedServers`.
+ - `rejected`: settled, but at least one server refused the blob for good, or the queue [gave up](#giving-up) on it. See `rejectedServers`.
  - `skipped`: not attempted, because the record's account cannot sign right now.
 
 The attempts take their turn within `maxConcurrentUploads`, in the order the records were queued. A record whose signer has not answered lets the others go first. An attempt already in flight is awaited, not duplicated. Pass `account` to sync the records of one account only.
@@ -93,6 +94,15 @@ Once every server has accepted or refused, the record is settled. With at least 
 
 Blobs of at least `checkUploadMinSize` bytes (1 MiB by default) are first checked with BUD-06 (`HEAD /upload`), so a server that would refuse one never receives its bytes. A server may also cut the connection on an oversized upload rather than answer it, and only the check catches that. A check answered with 401, 402 or 403 holds back the upload to that server for this attempt, since the upload would get the same answer: the server stays owed, with that answer in `lastErrors`, and is checked again at the next attempt. It is a hint: a server without BUD-06, a check that fails, or one without an answer within `checkUploadTimeout` (30 s by default, then aborted) lets the upload go ahead. The check carries the same authorization as the upload, so it costs no extra signature.
 
+## Giving up
+
+The queue also stops sending a blob on its own. It then lists each server the record still owes an answer, those a `reupload` push still owes included, in `rejectedServers`, after a prefix that tells it from a refusal of the server:
+
+ - `signer-refused:` when the signer of the record's account turns the signature down (`SignerRequestRejectedException`) or the app cancels the request (`SignerRequestCancelledException`), followed by the exception. A refusal that comes back after `enqueue` or `reupload` made the record due again leaves it pending, its error in `lastErrors`.
+ - `gave-up:` when an attempt known to run online leaves a server owed `giveUpAfter` after the first one that did, followed by the server's last error. `giveUpAfter` is 7 days by default, and `QueuedUpload.failingSince` holds when that first attempt started. An attempt counts as online as [Backoff](#backoff) says, and one the queue cannot tell never counts: a device without `onlineSignal` whose only server is down never gives up.
+
+The record settles as `rejected`, and the queue releases its pin, so that the cache may evict the blob. `upload` and `enqueue` try those servers again, `reupload` too, as for any refusal, and each of them starts the count toward `giveUpAfter` over. Pass `giveUpAfter: null` to keep sending forever. A record whose server set is still to resolve is never given up.
+
 ## Requests
 
 The queue talks to Blossom servers itself, over `package:http`. Each attempt:
@@ -128,6 +138,8 @@ The `false -> true` edge of `onlineSignal` and `sync()` end every wait. A server
 ## Device clock
 
 The queue schedules its retries with the device clock, the only one that survives a restart. A wait that ends further ahead than any the queue sets, the longer of `initialBackoff` and `maxBackoff`, means the clock was set back. That wait is over: the record is tried at once, rather than held back for as long as the clock went back.
+
+`giveUpAfter` counts with the device clock too. A clock set back past `failingSince` starts the count over, and a clock set forward ends it sooner.
 
 ## Background errors
 

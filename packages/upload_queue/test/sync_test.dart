@@ -31,6 +31,7 @@ void main() {
     Duration tickInterval = const Duration(seconds: 30),
     int maxConcurrentUploads = 4,
     Stream<bool>? onlineSignal,
+    Duration? giveUpAfter = const Duration(days: 7),
     Duration? removeSettledAfter = const Duration(days: 30),
     int Function()? now,
   }) => newQueue(
@@ -42,6 +43,7 @@ void main() {
     tickInterval: tickInterval,
     maxConcurrentUploads: maxConcurrentUploads,
     onlineSignal: onlineSignal,
+    giveUpAfter: giveUpAfter,
     removeSettledAfter: removeSettledAfter,
     now: now,
   );
@@ -685,6 +687,136 @@ void main() {
       final retried = await waitFor(queue, sha, (r) => r.attempts == 6);
       expect(retried.onlineFailures, 1);
       expect(retried.nextAttemptAt - clock, 10000);
+
+      await queue.dispose();
+    });
+  });
+
+  group('giving up', () {
+    const week = Duration(days: 7);
+
+    test('a server failing online for giveUpAfter is cut off', () async {
+      var clock = 1700000000000;
+      fake
+        ..ackAll(['https://a'])
+        ..answer('https://b', 402, reason: 'pay first');
+      final queue = queueWith(now: () => clock);
+
+      await queue.enqueue(sha256: sha, serverSet: _ab);
+      await queue.sync();
+      expect((await queue.get(sha))!.failingSince, clock);
+
+      clock += week.inMilliseconds - 1;
+      expect((await queue.sync()).failed, hasLength(1));
+
+      clock += 1;
+      final report = await queue.sync();
+      final cut = report.rejected.single;
+      expect(cut.status, QueuedUploadStatus.rejected);
+      expect(cut.ackedServers, ['https://a']);
+      expect(cut.rejectedServers, {
+        'https://b': 'gave-up: HTTP 402: pay first',
+      });
+      expect(cut.lastErrors, isEmpty);
+      expect(cut.deliveredAt, clock);
+      expect((await cache.head(sha))!.pinned, isFalse);
+
+      await queue.dispose();
+    });
+
+    test('a push failing online for giveUpAfter keeps its ack', () async {
+      var clock = 1700000000000;
+      fake.ackAll(['https://a']);
+      final queue = queueWith(now: () => clock);
+
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.sync();
+      fake.answer('https://a', 402);
+      await queue.reupload(sha);
+      await queue.sync();
+
+      clock += week.inMilliseconds;
+      await queue.sync();
+      final cut = (await queue.get(sha))!;
+      expect(cut.status, QueuedUploadStatus.rejected);
+      expect(cut.ackedServers, ['https://a']);
+      expect(cut.rejectedServers, {'https://a': 'gave-up: HTTP 402'});
+      expect(cut.forcedServers, isNull);
+      expect((await cache.head(sha))!.pinned, isFalse);
+
+      await queue.dispose();
+    });
+
+    test('attempts not known to run online never count', () async {
+      var clock = 1700000000000;
+      fake.fail('https://a');
+      final queue = queueWith(now: () => clock);
+
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.sync();
+      clock += const Duration(days: 30).inMilliseconds;
+      await queue.sync();
+
+      final record = (await queue.get(sha))!;
+      expect(record.status, QueuedUploadStatus.pending);
+      expect(record.failingSince, isNull);
+
+      await queue.dispose();
+    });
+
+    test('upload tries a server the queue gave up on again', () async {
+      var clock = 1700000000000;
+      fake
+        ..ackAll(['https://a'])
+        ..answer('https://b', 402);
+      final queue = queueWith(now: () => clock);
+
+      await queue.enqueue(sha256: sha, serverSet: _ab);
+      await queue.sync();
+      clock += week.inMilliseconds;
+      expect((await queue.sync()).rejected, hasLength(1));
+
+      fake.ackAll(['https://b']);
+      final reopened = await queue.enqueue(sha256: sha, serverSet: _ab);
+      expect(reopened.status, QueuedUploadStatus.pending);
+      expect(reopened.rejectedServers, isEmpty);
+      expect(reopened.failingSince, isNull);
+      expect(await pinsOf(cache, sha), {holder});
+
+      final report = await queue.sync();
+      expect(report.delivered.single.ackedServers, ['https://a', 'https://b']);
+
+      await queue.dispose();
+    });
+
+    test('a clock set back starts the count over', () async {
+      var clock = 1700000000000;
+      fake.answer('https://a', 402);
+      final queue = queueWith(now: () => clock);
+
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.sync();
+      clock -= const Duration(days: 1).inMilliseconds;
+      await queue.sync();
+      expect((await queue.get(sha))!.failingSince, clock);
+
+      clock += week.inMilliseconds - 1;
+      expect((await queue.sync()).failed, hasLength(1));
+      clock += 1;
+      expect((await queue.sync()).rejected, hasLength(1));
+
+      await queue.dispose();
+    });
+
+    test('giveUpAfter null retries forever', () async {
+      var clock = 1700000000000;
+      fake.answer('https://a', 402);
+      final queue = queueWith(giveUpAfter: null, now: () => clock);
+
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.sync();
+      clock += const Duration(days: 3650).inMilliseconds;
+      expect((await queue.sync()).failed, hasLength(1));
 
       await queue.dispose();
     });

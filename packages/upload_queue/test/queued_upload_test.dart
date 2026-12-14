@@ -102,6 +102,7 @@ void main() {
           rejectedServers: {_server('https://c'): 'HTTP 413: too big'},
           attempts: 3,
           onlineFailures: 2,
+          failingSince: 15,
           firstAttemptAt: 10,
           lastAttemptAt: 20,
           nextAttemptAt: 30,
@@ -122,6 +123,7 @@ void main() {
     expect(restored.rejectedServers, original.rejectedServers);
     expect(restored.attempts, 3);
     expect(restored.onlineFailures, 2);
+    expect(restored.failingSince, 15);
     expect(restored.firstAttemptAt, 10);
     expect(restored.lastAttemptAt, 20);
     expect(restored.nextAttemptAt, 30);

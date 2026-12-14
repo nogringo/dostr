@@ -11,8 +11,9 @@ class SyncReport {
   /// [QueuedUpload.resolutionError] while the server set is unresolved.
   final List<QueuedUpload> failed;
 
-  /// Records settled with at least one server refusing the blob for good. Each
-  /// server's reason is in [QueuedUpload.rejectedServers].
+  /// Records settled with at least one server refusing the blob for good, or
+  /// cut off by the queue. Each server's reason is in
+  /// [QueuedUpload.rejectedServers].
   final List<QueuedUpload> rejected;
 
   /// Records left untouched because nothing can sign for them right now: their

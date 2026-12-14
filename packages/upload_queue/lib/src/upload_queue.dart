@@ -47,7 +47,9 @@ final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 ///  - Delivery is guaranteed in the eventual sense: the queue keeps retrying
 ///    each `pending` record until every server has accepted the blob or
 ///    refused it for good, with an HTTP 413 or 415, or by storing another
-///    blob in its place.
+///    blob in its place. It stops on its own when the signer of the record's
+///    account turns the signature down, and after `giveUpAfter` of failures
+///    while online.
 ///  - Settled records are removed `removeSettledAfter` after they settled,
 ///    30 days by default. Null keeps them for `reupload` until `remove`,
 ///    `removeSettled`, `clearLocalAccountData` or `clearAllLocalData`
@@ -83,6 +85,7 @@ class UploadQueue {
   final Duration _longestWait;
   late final Delivery _delivery;
   final Duration? _removeSettledAfter;
+  final Duration? _giveUpAfter;
   final UploadSlots _slots;
   final void Function(Object error, StackTrace stackTrace)? _onError;
   final Random _random;
@@ -119,7 +122,10 @@ class UploadQueue {
   /// [accounts] signs the records queued under an account: each attempt is
   /// signed by `accounts.getAccount(account)`, whoever is logged in. Without
   /// it, queuing under an account throws a [StateError]. A record whose
-  /// account is missing or cannot sign waits untouched until it can.
+  /// account is missing or cannot sign waits untouched until it can. One
+  /// whose signer turns the signature down, or whose request the app
+  /// cancels, settles as [QueuedUploadStatus.rejected], so that the signer is
+  /// not asked again.
   /// [signerFactory] makes the throwaway key each attempt of a record queued
   /// under no account signs with: without it, queuing such a record throws a
   /// [StateError].
@@ -165,6 +171,11 @@ class UploadQueue {
   /// only a hint: when it fails, gets no answer within [checkUploadTimeout],
   /// or a server does not support it, the upload goes ahead.
   ///
+  /// [giveUpAfter] stops sending a blob to the servers it still owes once an
+  /// attempt known to run online fails them that long after the first one
+  /// that did, 7 days by default, so that its pin is released. The record
+  /// settles as [QueuedUploadStatus.rejected]. Null retries forever.
+  ///
   /// [removeSettledAfter] removes each record once it settled longer ago, as
   /// [removeSettled] does, at each tick: 30 days by default. Null keeps the
   /// records until removed.
@@ -194,6 +205,7 @@ class UploadQueue {
     int checkUploadMinSize = 1024 * 1024,
     Duration checkUploadTimeout = const Duration(seconds: 30),
     Duration? stallTimeout = defaultStallTimeout,
+    Duration? giveUpAfter = const Duration(days: 7),
     Duration? removeSettledAfter = const Duration(days: 30),
     void Function(Object error, StackTrace stackTrace)? onError,
     Random? random,
@@ -215,6 +227,7 @@ class UploadQueue {
        _maxBackoff = maxBackoff,
        _longestWait = initialBackoff > maxBackoff ? initialBackoff : maxBackoff,
        _removeSettledAfter = removeSettledAfter,
+       _giveUpAfter = giveUpAfter,
        _slots = UploadSlots(maxConcurrentUploads),
        _onError = onError,
        _random = random ?? Random(),
@@ -291,7 +304,8 @@ class UploadQueue {
   /// already exists, the servers [serverSet] lists are merged into it, a set
   /// to look up joins its pending one, and it becomes due at once, its
   /// backoff reset. A server that refused the blob for good stays refused:
-  /// [reupload] tries it again.
+  /// [reupload] tries it again. A server the queue cut off itself, after a
+  /// signer refusal or `giveUpAfter`, is tried again.
   Future<QueuedUpload> enqueue({
     required String sha256,
     required UrlSet serverSet,
@@ -389,6 +403,10 @@ class UploadQueue {
     final pending = existing.pendingServerSet;
     final merged = existing.copyWith(
       servers: serverUrls([...existing.servers, ...servers]),
+      rejectedServers: {
+        for (final MapEntry(:key, :value) in existing.rejectedServers.entries)
+          if (!isCutOff(value)) key: value,
+      },
       contentType: existing.contentType == null ? contentType : null,
       pendingServerSet: pending == null || pendingSet == null
           ? pending ?? pendingSet
@@ -396,6 +414,7 @@ class UploadQueue {
       resolutionAttempts: pendingSet == null ? null : 0,
       clearResolutionError: pendingSet != null,
       onlineFailures: 0,
+      clearFailingSince: true,
       nextAttemptAt: now,
     );
     return merged.answeredByAll
@@ -475,6 +494,7 @@ class UploadQueue {
             rejectedServers: const {},
             pushes: current.pushes + 1,
             onlineFailures: 0,
+            clearFailingSince: true,
             nextAttemptAt: now,
             clearDelivered: current.rejectedServers.isNotEmpty,
           );
@@ -487,6 +507,7 @@ class UploadQueue {
           rejectedServers: Map.of(current.rejectedServers)..remove(serverUrl),
           pushes: current.pushes + 1,
           onlineFailures: 0,
+          clearFailingSince: true,
           nextAttemptAt: now,
           clearDelivered: isNew || wasRejected,
         );
@@ -836,6 +857,7 @@ class UploadQueue {
     }
 
     String? error;
+    var signerRefused = false;
     if (targets.isNotEmpty) {
       try {
         final authorized = await _delivery.authorize(
@@ -854,6 +876,9 @@ class UploadQueue {
       } catch (e) {
         if (stops.cancelled.isCompleted) return;
         error = e.toString();
+        signerRefused =
+            e is SignerRequestRejectedException ||
+            e is SignerRequestCancelledException;
       }
     }
 
@@ -881,7 +906,9 @@ class UploadQueue {
       sent: targets,
       saved: answers.keys.toSet(),
       error: error,
+      signerRefused: signerRefused,
       offline: during.offline || wentOffline,
+      online: online,
       startedAt: startedAt,
     );
     await _store.update(
@@ -892,6 +919,7 @@ class UploadQueue {
         now: _now(),
         madeDue: _madeDue.remove(current.key),
         initialBackoff: _initialBackoff,
+        giveUpAfter: _giveUpAfter,
         backoff: _backoff,
       ),
       afterStored: _releasePinIfDone,

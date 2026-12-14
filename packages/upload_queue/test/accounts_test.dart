@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:blossom_cache/blossom_cache.dart';
+import 'package:dostr_signer/dostr_signer.dart';
 import 'package:dostr_upload_queue/dostr_upload_queue.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
 import 'package:test/test.dart';
@@ -121,6 +122,107 @@ void main() {
 
       await queue.dispose();
     });
+
+    final refusals = <String, Object Function()>{
+      'turns the signature down': () =>
+          SignerRequestRejectedException(originalMessage: 'denied'),
+      'has its request cancelled': () => SignerRequestCancelledException('r1'),
+    };
+    for (final MapEntry(key: name, value: refusal) in refusals.entries) {
+      test('a signer that $name is not asked again', () async {
+        fake.ackAll(['https://a']);
+        accounts.signers[alice]!.error = refusal();
+        final queue = queueWith();
+
+        await queue.upload(sha256: sha, serverSet: _a, account: alice);
+        final refused = await waitFor(
+          queue,
+          sha,
+          (r) => r.status == QueuedUploadStatus.rejected,
+          account: alice,
+        );
+        expect(refused.rejectedServers, {
+          'https://a': 'signer-refused: ${refusal()}',
+        });
+        expect(refused.lastErrors, isEmpty);
+        expect(fake.calls, isEmpty);
+        expect((await cache.head(sha))!.pinned, isFalse);
+
+        await queue.retryNow();
+        final report = await queue.sync();
+        await Future.delayed(const Duration(milliseconds: 20));
+        expect(report.rejected, isEmpty, reason: 'sync sends what is pending');
+        expect((await queue.get(sha, account: alice))!.attempts, 1);
+
+        await queue.dispose();
+      });
+    }
+
+    test('upload asks a signer that refused again', () async {
+      fake.ackAll(['https://a']);
+      final signer = accounts.signers[alice]!
+        ..error = SignerRequestRejectedException();
+      final queue = queueWith();
+
+      await queue.upload(sha256: sha, serverSet: _a, account: alice);
+      await waitFor(
+        queue,
+        sha,
+        (r) => r.status == QueuedUploadStatus.rejected,
+        account: alice,
+      );
+
+      signer.error = null;
+      final reopened = await queue.upload(
+        sha256: sha,
+        serverSet: _a,
+        account: alice,
+      );
+      expect(reopened.status, QueuedUploadStatus.pending);
+      expect(reopened.rejectedServers, isEmpty);
+      expect(await pinsOf(cache, sha), {'$holder:$alice'});
+
+      final delivered = await waitFor(
+        queue,
+        sha,
+        (r) => r.status == QueuedUploadStatus.delivered,
+        account: alice,
+      );
+      expect(delivered.ackedServers, ['https://a']);
+      expect(signer.signatures, 1);
+
+      await queue.dispose();
+    });
+
+    test(
+      'a refusal while enqueue made the record due again keeps it',
+      () async {
+        fake.ackAll(['https://a']);
+        final gate = Completer<void>();
+        final signer = accounts.signers[alice]!..gate = gate.future;
+        final queue = queueWith();
+
+        await queue.upload(sha256: sha, serverSet: _a, account: alice);
+        await queue.enqueue(sha256: sha, serverSet: _a, account: alice);
+        signer.error = SignerRequestRejectedException();
+        gate.complete();
+
+        final record = await waitFor(
+          queue,
+          sha,
+          (r) => r.attempts == 1,
+          account: alice,
+        );
+        expect(record.status, QueuedUploadStatus.pending);
+        expect(record.rejectedServers, isEmpty);
+        expect(
+          record.lastErrors['https://a'],
+          contains('SignerRequestRejectedException'),
+        );
+
+        await queue.dispose();
+      },
+    );
 
     test('a record without an account is signed by a throwaway key', () async {
       fake.ackAll(['https://a']);
