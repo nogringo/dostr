@@ -1,0 +1,238 @@
+import 'dart:async';
+
+import 'package:dostr_blossom_url/dostr_blossom_url.dart';
+import 'package:dostr_signer/dostr_signer.dart';
+import 'package:dostr_url_set/dostr_url_set.dart';
+
+import 'attempt.dart';
+import 'blossom_http.dart' as blossom;
+import 'connectivity.dart';
+import 'delivery.dart';
+import 'queue_store.dart';
+import 'queued_upload.dart';
+import 'server_set_resolution.dart';
+import 'unreachable_servers.dart';
+import 'upload_slots.dart';
+
+/// What one attempt at a record does: resolves its server set when it still
+/// has one, then sends its blob to the servers it owes and records what they
+/// answered.
+class AttemptRunner {
+  final QueueStore _store;
+  final Delivery _delivery;
+  final Connectivity _connectivity;
+  final UnreachableServers _unreachable;
+  final UploadSlots _slots;
+  final UrlListFn? _serverListFn;
+  final Duration _initialBackoff;
+  final Duration? _giveUpAfter;
+  final Duration Function(int failures) _backoff;
+  final int Function() _now;
+  final bool Function(String key) _takeMadeDue;
+  final AfterStored _releasePinIfDone;
+
+  /// [takeMadeDue] tells whether `enqueue` or `reupload` made the record of
+  /// a key due during its attempt, and forgets it. [releasePinIfDone] runs
+  /// on each record an attempt or a resolution stored.
+  AttemptRunner({
+    required QueueStore store,
+    required Delivery delivery,
+    required Connectivity connectivity,
+    required UnreachableServers unreachable,
+    required UploadSlots slots,
+    required UrlListFn? serverListFn,
+    required Duration initialBackoff,
+    required Duration? giveUpAfter,
+    required Duration Function(int failures) backoff,
+    required int Function() now,
+    required bool Function(String key) takeMadeDue,
+    required AfterStored releasePinIfDone,
+  }) : _store = store,
+       _delivery = delivery,
+       _connectivity = connectivity,
+       _unreachable = unreachable,
+       _slots = slots,
+       _serverListFn = serverListFn,
+       _initialBackoff = initialBackoff,
+       _giveUpAfter = giveUpAfter,
+       _backoff = backoff,
+       _now = now,
+       _takeMadeDue = takeMadeDue,
+       _releasePinIfDone = releasePinIfDone;
+
+  /// Attempts [record], unless [stops] cancels it.
+  Future<void> run(QueuedUpload record, Stops stops) async {
+    if (record.pendingServerSet != null &&
+        await _resolve(record, stops.cancelled) == null) {
+      return;
+    }
+    await _push(record.key, stops);
+  }
+
+  /// Sends the record at [key] to the servers it still owes, but those
+  /// waiting out their backoff, and to those `reupload` forced, then records
+  /// what the attempt did. Only the requests take an upload slot: a signer
+  /// waiting on its user holds back no other record.
+  Future<void> _push(String key, Stops stops) async {
+    final record = await _store.get(key);
+    if (record == null || !record.toSend) return;
+    final forced = record.forcedServers;
+    final push = forced == null ? null : record.pushes;
+    final owed = record.status == QueuedUploadStatus.pending
+        ? record.remainingServers
+        : const <BlossomServerUrl>[];
+    final startedAt = _now();
+    final waiting = <BlossomServerUrl, UnreachableServer>{
+      for (final server in owed)
+        if (forced == null || !forced.contains(server))
+          server: ?_unreachable.waiting(server, startedAt),
+    };
+    final targets = {
+      ...?forced,
+      for (final server in owed)
+        if (!waiting.containsKey(server)) server,
+    }.toList(growable: false);
+    if (targets.isEmpty && waiting.isEmpty) {
+      await _store.update(
+        key,
+        (current) => settle(current, push, _now()),
+        afterStored: _releasePinIfDone,
+      );
+      return;
+    }
+
+    var startedOnline = _connectivity.signal;
+    var answersBefore = _connectivity.answers;
+    final answers = <BlossomServerUrl, blossom.BlossomAnswer>{};
+    Future<void> save(
+      BlossomServerUrl server,
+      blossom.BlossomAnswer answer,
+    ) async {
+      await _store.update(
+        key,
+        (current) => recordAnswer(current, server, answer, push),
+      );
+      answers[server] = answer;
+    }
+
+    String? error;
+    var signerRefused = false;
+    if (targets.isNotEmpty) {
+      try {
+        final authorized = await _delivery.authorize(
+          record,
+          targets,
+          stops.cancelled,
+        );
+        if (authorized != null) {
+          await _withSlot(stops.cancelled, () {
+            startedOnline = _connectivity.signal;
+            answersBefore = _connectivity.answers;
+            return _delivery.send(record, targets, authorized, stops, save);
+          });
+        }
+        if (stops.cancelled.isCompleted) return;
+      } catch (e) {
+        if (stops.cancelled.isCompleted) return;
+        error = e.toString();
+        signerRefused =
+            e is SignerRequestRejectedException ||
+            e is SignerRequestCancelledException;
+      }
+    }
+
+    final wentOffline = stops.wentOffline;
+    if (answers.values.any((answer) => answer.statusCode != null)) {
+      _connectivity.answered();
+    }
+    final during = _connectivity.during(
+      answersBefore: answersBefore,
+      startedOnline: startedOnline,
+    );
+    final online = during.online && !wentOffline;
+    final answeredAt = _now();
+    for (final MapEntry(key: server, value: answer) in answers.entries) {
+      if (!answer.isUnreachable) {
+        _unreachable.forget(server);
+      } else if (online) {
+        _unreachable.failed(server, '$answer', answeredAt, _backoff);
+      }
+    }
+
+    final attempt = Attempt(
+      owed: owed,
+      waiting: waiting,
+      sent: targets,
+      saved: answers.keys.toSet(),
+      error: error,
+      signerRefused: signerRefused,
+      offline: during.offline || wentOffline,
+      online: online,
+      startedAt: startedAt,
+    );
+    await _store.update(
+      key,
+      (current) => recordAttempt(
+        current,
+        attempt,
+        now: _now(),
+        madeDue: _takeMadeDue(current.key),
+        initialBackoff: _initialBackoff,
+        giveUpAfter: _giveUpAfter,
+        backoff: _backoff,
+      ),
+      afterStored: _releasePinIfDone,
+    );
+  }
+
+  /// Runs [work] once an upload slot is free, unless [cancellation] completes
+  /// first.
+  Future<void> _withSlot(
+    Completer<void> cancellation,
+    Future<void> Function() work,
+  ) async {
+    final acquiring = _slots.acquire();
+    final release = await Future.any([
+      acquiring,
+      cancellation.future.then((_) => null),
+    ]);
+    if (release == null) {
+      unawaited(acquiring.then((release) => release()));
+      return;
+    }
+    try {
+      await work();
+    } finally {
+      release();
+    }
+  }
+
+  /// Resolves [record]'s pending server set and freezes the result. Returns
+  /// the resolved record, or `null` when the set stays pending: a lookup was
+  /// unavailable, no server came out of it, `enqueue` changed the set
+  /// meanwhile, or [cancellation] completed first.
+  Future<QueuedUpload?> _resolve(
+    QueuedUpload record,
+    Completer<void> cancellation,
+  ) async {
+    final set = record.pendingServerSet!;
+    final resolution = await Future.any<Resolution?>([
+      resolveServerSet(set, _serverListFn),
+      cancellation.future.then((_) => null),
+    ]);
+    if (resolution == null) return null;
+    final updated = await _store.update(
+      record.key,
+      (current) => recordResolution(
+        current,
+        set,
+        resolution,
+        now: _now(),
+        backoff: _backoff,
+      ),
+      afterStored: _releasePinIfDone,
+    );
+    if (updated == null || updated.pendingServerSet != null) return null;
+    return updated;
+  }
+}

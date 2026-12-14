@@ -7,13 +7,13 @@ import 'package:dostr_signer/dostr_signer.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
 import 'package:http/http.dart' as http;
 
-import 'attempt.dart';
+import 'attempt_runner.dart';
 import 'backoff.dart';
-import 'blossom_http.dart' as blossom;
 import 'connectivity.dart';
 import 'delivery.dart';
 import 'queue_store.dart';
 import 'queued_upload.dart';
+import 'queuing.dart';
 import 'server_set_resolution.dart';
 import 'sync_report.dart';
 import 'unreachable_servers.dart';
@@ -78,20 +78,15 @@ class UploadQueue {
   final Stream<bool>? _onlineSignal;
   final String _pinHolder;
   final Duration _tickInterval;
-  final Duration _initialBackoff;
-  final Duration _maxBackoff;
 
   /// The longest wait the queue sets, see [waitOver].
   final Duration _longestWait;
-  late final Delivery _delivery;
   final Duration? _removeSettledAfter;
-  final Duration? _giveUpAfter;
-  final UploadSlots _slots;
   final void Function(Object error, StackTrace stackTrace)? _onError;
-  final Random _random;
   final int Function() _now;
   final Connectivity _connectivity = Connectivity();
   late final UnreachableServers _unreachable = UnreachableServers(_longestWait);
+  late final AttemptRunner _runner;
 
   Timer? _tickTimer;
   StreamSubscription<bool>? _onlineSub;
@@ -223,14 +218,9 @@ class UploadQueue {
        _onlineSignal = onlineSignal,
        _pinHolder = pinHolder,
        _tickInterval = tickInterval,
-       _initialBackoff = initialBackoff,
-       _maxBackoff = maxBackoff,
        _longestWait = initialBackoff > maxBackoff ? initialBackoff : maxBackoff,
        _removeSettledAfter = removeSettledAfter,
-       _giveUpAfter = giveUpAfter,
-       _slots = UploadSlots(maxConcurrentUploads),
        _onError = onError,
-       _random = random ?? Random(),
        _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
     if (maxConcurrentUploads <= 0) {
       throw ArgumentError.value(
@@ -239,15 +229,34 @@ class UploadQueue {
         'must be greater than zero',
       );
     }
-    _delivery = Delivery(
-      cache: cache,
-      client: _httpClient,
-      accounts: accounts,
-      signerFactory: signerFactory,
-      checkMinSize: checkUploadMinSize,
-      checkTimeout: checkUploadTimeout,
-      stallTimeout: stallTimeout,
+    final draws = random ?? Random();
+    _runner = AttemptRunner(
+      store: _store,
+      delivery: Delivery(
+        cache: cache,
+        client: _httpClient,
+        accounts: accounts,
+        signerFactory: signerFactory,
+        checkMinSize: checkUploadMinSize,
+        checkTimeout: checkUploadTimeout,
+        stallTimeout: stallTimeout,
+        now: _now,
+      ),
+      connectivity: _connectivity,
+      unreachable: _unreachable,
+      slots: UploadSlots(maxConcurrentUploads),
+      serverListFn: serverListFn,
+      initialBackoff: initialBackoff,
+      giveUpAfter: giveUpAfter,
+      backoff: (failures) => computeBackoff(
+        attempts: failures,
+        initial: initialBackoff,
+        max: maxBackoff,
+        random: draws,
+      ),
       now: _now,
+      takeMadeDue: _madeDue.remove,
+      releasePinIfDone: _releasePinIfDone,
     );
   }
 
@@ -361,7 +370,7 @@ class UploadQueue {
     var pinned = false;
     try {
       return await _store.put(key, afterStored: _keepDue, (existing) async {
-        final record = _merged(
+        final record = enqueued(
           existing,
           sha256: sha256,
           account: account,
@@ -379,47 +388,6 @@ class UploadQueue {
       if (pinned) await _cache.unpin(sha256, by: holder);
       rethrow;
     }
-  }
-
-  static QueuedUpload _merged(
-    QueuedUpload? existing, {
-    required String sha256,
-    required String? account,
-    required String? contentType,
-    required List<BlossomServerUrl> servers,
-    required UrlSet? pendingSet,
-    required int now,
-  }) {
-    if (existing == null) {
-      return newQueuedUpload(
-        sha256: sha256,
-        account: account,
-        contentType: contentType,
-        servers: servers,
-        pendingServerSet: pendingSet,
-        now: now,
-      );
-    }
-    final pending = existing.pendingServerSet;
-    final merged = existing.copyWith(
-      servers: serverUrls([...existing.servers, ...servers]),
-      rejectedServers: {
-        for (final MapEntry(:key, :value) in existing.rejectedServers.entries)
-          if (!isCutOff(value)) key: value,
-      },
-      contentType: existing.contentType == null ? contentType : null,
-      pendingServerSet: pending == null || pendingSet == null
-          ? pending ?? pendingSet
-          : joinServerSets(pending, pendingSet),
-      resolutionAttempts: pendingSet == null ? null : 0,
-      clearResolutionError: pendingSet != null,
-      onlineFailures: 0,
-      clearFailingSince: true,
-      nextAttemptAt: now,
-    );
-    return merged.answeredByAll
-        ? merged.copyWith(deliveredAt: merged.deliveredAt ?? now)
-        : merged.copyWith(clearDelivered: true);
   }
 
   static Future<UrlListLookup> _noLookup(String _, UrlListKind _) =>
@@ -486,31 +454,7 @@ class UploadQueue {
             'pushing it',
           );
         }
-        if (serverUrl == null) {
-          return current.copyWith(
-            forcedServers: current.servers.isEmpty
-                ? null
-                : List.of(current.servers),
-            rejectedServers: const {},
-            pushes: current.pushes + 1,
-            onlineFailures: 0,
-            clearFailingSince: true,
-            nextAttemptAt: now,
-            clearDelivered: current.rejectedServers.isNotEmpty,
-          );
-        }
-        final isNew = !current.servers.contains(serverUrl);
-        final wasRejected = current.rejectedServers.containsKey(serverUrl);
-        return current.copyWith(
-          servers: isNew ? [...current.servers, serverUrl] : null,
-          forcedServers: {...?current.forcedServers, serverUrl}.toList(),
-          rejectedServers: Map.of(current.rejectedServers)..remove(serverUrl),
-          pushes: current.pushes + 1,
-          onlineFailures: 0,
-          clearFailingSince: true,
-          nextAttemptAt: now,
-          clearDelivered: isNew || wasRejected,
-        );
+        return pushedAgain(current, serverUrl, now);
       }, afterStored: _keepDue);
     } catch (_) {
       if (pinned) await _cache.unpin(sha256, by: holder);
@@ -767,18 +711,14 @@ class UploadQueue {
     final stops = Stops();
     _stops[key] = stops;
     try {
-      var record = await _store.get(key);
+      final record = await _store.get(key);
       if (record == null ||
           !record.toSend ||
           // Signing as the wrong account is worse than not uploading at all.
           !_canSign(record)) {
         return;
       }
-      if (record.pendingServerSet != null) {
-        record = await _resolvePendingServerSet(record, stops.cancelled);
-        if (record == null) return;
-      }
-      await _push(key, stops);
+      await _runner.run(record, stops);
     } finally {
       _inFlight.remove(key);
       _stops.remove(key);
@@ -787,180 +727,6 @@ class UploadQueue {
       if (_requested.remove(key)) _request(key);
     }
   }
-
-  /// Runs [work] once an upload slot is free, unless [cancellation] completes
-  /// first.
-  Future<void> _withSlot(
-    Completer<void> cancellation,
-    Future<void> Function() work,
-  ) async {
-    final acquiring = _slots.acquire();
-    final release = await Future.any([
-      acquiring,
-      cancellation.future.then((_) => null),
-    ]);
-    if (release == null) {
-      unawaited(acquiring.then((release) => release()));
-      return;
-    }
-    try {
-      await work();
-    } finally {
-      release();
-    }
-  }
-
-  /// Sends the record at [key] to the servers it still owes, but those
-  /// waiting out their backoff, and to those `reupload` forced, then records
-  /// what the attempt did. Only the requests take an upload slot: a signer
-  /// waiting on its user holds back no other record.
-  Future<void> _push(String key, Stops stops) async {
-    final record = await _store.get(key);
-    if (record == null || !record.toSend) return;
-    final forced = record.forcedServers;
-    final push = forced == null ? null : record.pushes;
-    final owed = record.status == QueuedUploadStatus.pending
-        ? record.remainingServers
-        : const <BlossomServerUrl>[];
-    final startedAt = _now();
-    final waiting = <BlossomServerUrl, UnreachableServer>{
-      for (final server in owed)
-        if (forced == null || !forced.contains(server))
-          server: ?_unreachable.waiting(server, startedAt),
-    };
-    final targets = {
-      ...?forced,
-      for (final server in owed)
-        if (!waiting.containsKey(server)) server,
-    }.toList(growable: false);
-    if (targets.isEmpty && waiting.isEmpty) {
-      await _store.update(
-        key,
-        (current) => settle(current, push, _now()),
-        afterStored: _releasePinIfDone,
-      );
-      return;
-    }
-
-    var startedOnline = _connectivity.signal;
-    var answersBefore = _connectivity.answers;
-    final answers = <BlossomServerUrl, blossom.BlossomAnswer>{};
-    Future<void> save(
-      BlossomServerUrl server,
-      blossom.BlossomAnswer answer,
-    ) async {
-      await _store.update(
-        key,
-        (current) => recordAnswer(current, server, answer, push),
-      );
-      answers[server] = answer;
-    }
-
-    String? error;
-    var signerRefused = false;
-    if (targets.isNotEmpty) {
-      try {
-        final authorized = await _delivery.authorize(
-          record,
-          targets,
-          stops.cancelled,
-        );
-        if (authorized != null) {
-          await _withSlot(stops.cancelled, () {
-            startedOnline = _connectivity.signal;
-            answersBefore = _connectivity.answers;
-            return _delivery.send(record, targets, authorized, stops, save);
-          });
-        }
-        if (stops.cancelled.isCompleted) return;
-      } catch (e) {
-        if (stops.cancelled.isCompleted) return;
-        error = e.toString();
-        signerRefused =
-            e is SignerRequestRejectedException ||
-            e is SignerRequestCancelledException;
-      }
-    }
-
-    final wentOffline = stops.wentOffline;
-    if (answers.values.any((answer) => answer.statusCode != null)) {
-      _connectivity.answered();
-    }
-    final during = _connectivity.during(
-      answersBefore: answersBefore,
-      startedOnline: startedOnline,
-    );
-    final online = during.online && !wentOffline;
-    final answeredAt = _now();
-    for (final MapEntry(key: server, value: answer) in answers.entries) {
-      if (!answer.isUnreachable) {
-        _unreachable.forget(server);
-      } else if (online) {
-        _unreachable.failed(server, '$answer', answeredAt, _backoff);
-      }
-    }
-
-    final attempt = Attempt(
-      owed: owed,
-      waiting: waiting,
-      sent: targets,
-      saved: answers.keys.toSet(),
-      error: error,
-      signerRefused: signerRefused,
-      offline: during.offline || wentOffline,
-      online: online,
-      startedAt: startedAt,
-    );
-    await _store.update(
-      key,
-      (current) => recordAttempt(
-        current,
-        attempt,
-        now: _now(),
-        madeDue: _madeDue.remove(current.key),
-        initialBackoff: _initialBackoff,
-        giveUpAfter: _giveUpAfter,
-        backoff: _backoff,
-      ),
-      afterStored: _releasePinIfDone,
-    );
-  }
-
-  /// Resolves [record]'s pending server set and freezes the result. Returns
-  /// the resolved record, or `null` when the set stays pending: a lookup was
-  /// unavailable, no server came out of it, `enqueue` changed the set
-  /// meanwhile, or [cancellation] completed first.
-  Future<QueuedUpload?> _resolvePendingServerSet(
-    QueuedUpload record,
-    Completer<void> cancellation,
-  ) async {
-    final set = record.pendingServerSet!;
-    final resolution = await Future.any<Resolution?>([
-      resolveServerSet(set, _serverListFn),
-      cancellation.future.then((_) => null),
-    ]);
-    if (resolution == null) return null;
-    final updated = await _store.update(
-      record.key,
-      (current) => recordResolution(
-        current,
-        set,
-        resolution,
-        now: _now(),
-        backoff: _backoff,
-      ),
-      afterStored: _releasePinIfDone,
-    );
-    if (updated == null || updated.pendingServerSet != null) return null;
-    return updated;
-  }
-
-  Duration _backoff(int attempts) => computeBackoff(
-    attempts: attempts,
-    initial: _initialBackoff,
-    max: _maxBackoff,
-    random: _random,
-  );
 
   /// Remembers that [stored] was made due while an attempt of it is in
   /// flight.
