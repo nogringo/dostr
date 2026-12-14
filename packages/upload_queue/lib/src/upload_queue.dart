@@ -36,7 +36,8 @@ final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 ///    record's servers.
 ///  - Delivery is guaranteed in the eventual sense: the queue keeps retrying
 ///    each `pending` record until every server has accepted the blob or
-///    refused it for good, with an HTTP 413 or 415.
+///    refused it for good, with an HTTP 413 or 415, or by storing another
+///    blob in its place.
 ///  - Records are never removed on their own: `remove`,
 ///    `clearLocalAccountData` and `clearAllLocalData` remove them.
 ///  - A record queued under an account is signed by that account on every

@@ -233,6 +233,8 @@ The record stays in the store, and no request is sent.
 
 A server answering 413 (too large) or 415 (type not accepted) would give the same answer on every attempt, so the queue stops sending it the blob.
 The server moves to `QueuedUpload.rejectedServers`, with the `X-Reason` it gave if any.
+So does a server answering a 2xx whose blob descriptor names another sha256: it altered the blob before storing it, so the URL of the blob sent would not serve it.
+A 2xx without a descriptor is an ack.
 Every other failure stays retryable, 401, 402 and 403 included: the account or the server's terms may change.
 
 Once every server has accepted or refused, the record is settled.
@@ -250,7 +252,7 @@ Each attempt:
 
 1. Signs one kind 24242 event (BUD-11): `t` set to `upload`, `x` set to the blob's sha256, an `expiration` 24 hours ahead, and one `server` tag per target domain, so the token is only valid for this blob on these servers. It travels in `Authorization: Nostr <token>`, base64url without padding. The later attempts of a record queued under an account reuse it for 12 hours, as long as it covers their servers, which leaves it 12 hours to run. A record queued under none gets a new throwaway key each attempt.
 2. For a blob of at least `checkUploadMinSize` bytes, sends `HEAD /upload` to every target with `X-SHA-256`, `X-Content-Length` and `X-Content-Type` (BUD-06).
-3. Sends `PUT /upload` to the targets that did not refuse, with `X-SHA-256` and `Content-Type` (BUD-02). Any 2xx is an ack.
+3. Sends `PUT /upload` to the targets that did not refuse, with `X-SHA-256` and `Content-Type` (BUD-02). A 2xx is an ack, unless its blob descriptor names another sha256.
 
 With a remote signer, that is one prompt per record every 12 hours at most, however many servers it reaches and however many retries it takes, plus one when `enqueue` or `reupload` adds a server it does not cover.
 Each attempt sends the blob to every target at once, and each answer is saved as soon as it comes back, so a slow server does not hold back the acks of the others.

@@ -18,20 +18,30 @@ class BlossomAnswer {
   /// Why no answer came back.
   final String? error;
 
-  const BlossomAnswer({this.statusCode, this.reason, this.error});
+  /// The sha256 of the blob descriptor of a 2xx, when it names another blob
+  /// than the one sent: the server altered the blob before storing it.
+  final String? storedAs;
 
-  bool get isSuccess {
-    final code = statusCode;
-    return code != null && code >= 200 && code < 300;
-  }
+  const BlossomAnswer({
+    this.statusCode,
+    this.reason,
+    this.error,
+    this.storedAs,
+  });
 
-  /// Too large (413), or of a type the server does not take (415): the same
-  /// blob gets the same answer on every attempt.
-  bool get isRefusal => statusCode == 413 || statusCode == 415;
+  /// A 2xx that stored the blob sent.
+  bool get isSuccess => _is2xx(statusCode) && storedAs == null;
+
+  /// Too large (413), of a type the server does not take (415), or stored
+  /// under another sha256: the same blob gets the same answer on every
+  /// attempt.
+  bool get isRefusal =>
+      statusCode == 413 || statusCode == 415 || storedAs != null;
 
   @override
   String toString() => switch (statusCode) {
     null => error ?? 'no answer',
+    final code when storedAs != null => 'HTTP $code: stored as $storedAs',
     final code when reason == null => 'HTTP $code',
     final code => 'HTTP $code: $reason',
   };
@@ -111,6 +121,7 @@ Future<BlossomAnswer> upload(
       'X-SHA-256': sha256,
       'Content-Type': ?contentType,
     }),
+  sent: sha256,
 );
 
 Uri _uploadEndpoint(BlossomServerUrl server) => Uri.parse('$server/upload');
@@ -132,17 +143,40 @@ class _StreamedPut extends http.BaseRequest with http.Abortable {
   }
 }
 
+/// The answer to [request], which uploads the blob [sent] if given: its
+/// blob descriptor must then name that blob, or none.
 Future<BlossomAnswer> _answer(
   http.Client client,
-  http.BaseRequest request,
-) async {
+  http.BaseRequest request, {
+  String? sent,
+}) async {
   try {
     final response = await http.Response.fromStream(await client.send(request));
+    final code = response.statusCode;
     return BlossomAnswer(
-      statusCode: response.statusCode,
+      statusCode: code,
       reason: response.headers['x-reason'],
+      storedAs: sent != null && _is2xx(code)
+          ? _otherSha256(response.body, sent)
+          : null,
     );
   } catch (e) {
     return BlossomAnswer(error: e.toString());
   }
+}
+
+bool _is2xx(int? code) => code != null && code >= 200 && code < 300;
+
+/// The sha256 the blob descriptor in [body] names, when it is not [sent].
+String? _otherSha256(String body, String sent) {
+  try {
+    if (jsonDecode(body) case {
+      'sha256': final String stored,
+    } when stored.toLowerCase() != sent) {
+      return stored;
+    }
+  } on FormatException {
+    // Not a descriptor: BUD-02 asks for one, but the 2xx is what counts.
+  }
+  return null;
 }

@@ -76,6 +76,39 @@ void main() {
       });
     }
 
+    test('a server storing another blob refuses it for good', () async {
+      final other = 'ab' * 32;
+      fake
+        ..ackAll([_a])
+        ..responders[_b] = () =>
+            http.Response('{"sha256":"$other","size":8}', 201);
+      final queue = queueWith();
+
+      await queue.enqueue(
+        sha256: sha,
+        serverSet: const UrlSet.explicit([_a, _b]),
+      );
+      final report = await queue.sync();
+
+      final record = report.rejected.single;
+      expect(record.ackedServers, [_a]);
+      expect(record.rejectedServers, {_b: 'HTTP 201: stored as $other'});
+
+      await queue.dispose();
+    });
+
+    test('a blob descriptor naming the blob sent is an ack', () async {
+      fake.responders[_a] = () =>
+          http.Response('{"sha256":"${sha.toUpperCase()}","size":8}', 200);
+      final queue = queueWith();
+
+      await queue.enqueue(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+
+      expect((await queue.sync()).delivered.single.ackedServers, [_a]);
+
+      await queue.dispose();
+    });
+
     test('any other status stays retryable', () async {
       fake.answer(_a, 402, reason: 'pay first');
       final queue = queueWith();
