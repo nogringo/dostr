@@ -78,6 +78,11 @@ class QueuedUpload {
   /// since the record was created.
   final int attempts;
 
+  /// Attempts that left a server owed since `enqueue` or `reupload` last made
+  /// the record due. Drives the backoff: an attempt known to be offline
+  /// leaves it unchanged.
+  final int onlineFailures;
+
   /// Wall-clock millis (since epoch) of the first attempt for this record,
   /// or null if none has run yet.
   final int? firstAttemptAt;
@@ -124,6 +129,7 @@ class QueuedUpload {
     required Map<BlossomServerUrl, String> lastErrors,
     required Map<BlossomServerUrl, String> rejectedServers,
     required this.attempts,
+    required this.onlineFailures,
     required this.firstAttemptAt,
     required this.lastAttemptAt,
     required this.nextAttemptAt,
@@ -187,6 +193,7 @@ QueuedUpload newQueuedUpload({
   lastErrors: const {},
   rejectedServers: const {},
   attempts: 0,
+  onlineFailures: 0,
   firstAttemptAt: null,
   lastAttemptAt: null,
   nextAttemptAt: now,
@@ -214,6 +221,7 @@ QueuedUpload queuedUploadFromMap(Map<String, Object?> map) {
     lastErrors: _serverMap(map['lastErrors']),
     rejectedServers: _serverMap(map['rejectedServers']),
     attempts: map['attempts'] as int,
+    onlineFailures: (map['onlineFailures'] as int?) ?? 0,
     firstAttemptAt: map['firstAttemptAt'] as int?,
     lastAttemptAt: map['lastAttemptAt'] as int?,
     nextAttemptAt: map['nextAttemptAt'] as int,
@@ -257,6 +265,7 @@ extension QueuedUploadInternals on QueuedUpload {
     Map<BlossomServerUrl, String>? lastErrors,
     Map<BlossomServerUrl, String>? rejectedServers,
     int? attempts,
+    int? onlineFailures,
     int? firstAttemptAt,
     int? lastAttemptAt,
     int? nextAttemptAt,
@@ -284,6 +293,7 @@ extension QueuedUploadInternals on QueuedUpload {
       lastErrors: lastErrors ?? this.lastErrors,
       rejectedServers: rejectedServers ?? this.rejectedServers,
       attempts: attempts ?? this.attempts,
+      onlineFailures: onlineFailures ?? this.onlineFailures,
       firstAttemptAt: firstAttemptAt ?? this.firstAttemptAt,
       lastAttemptAt: lastAttemptAt ?? this.lastAttemptAt,
       nextAttemptAt: nextAttemptAt ?? this.nextAttemptAt,
@@ -327,6 +337,7 @@ extension QueuedUploadInternals on QueuedUpload {
       'lastErrors': lastErrors,
       'rejectedServers': rejectedServers,
       'attempts': attempts,
+      'onlineFailures': onlineFailures,
       'firstAttemptAt': firstAttemptAt,
       'lastAttemptAt': lastAttemptAt,
       'nextAttemptAt': nextAttemptAt,

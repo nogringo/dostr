@@ -11,6 +11,7 @@ import 'support/fake_blossom.dart';
 import 'support/helpers.dart';
 
 const _a = UrlSet.explicit(['https://a']);
+const _ab = UrlSet.explicit(['https://a', 'https://b']);
 
 void main() {
   late MemoryUploadQueueStore store;
@@ -355,6 +356,29 @@ void main() {
       await online.close();
     });
 
+    test('an attempt made offline does not grow the backoff', () async {
+      var clock = 1700000000000;
+      fake.fail('https://a');
+      final queue = queueWith(
+        initialBackoff: const Duration(seconds: 10),
+        onlineSignal: Stream.value(false),
+        now: () => clock,
+      );
+
+      queue.start();
+      await Future.delayed(const Duration(milliseconds: 10));
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.sync();
+      await queue.sync();
+
+      final failed = (await queue.get(sha))!;
+      expect(failed.attempts, 2);
+      expect(failed.onlineFailures, 0);
+      expect(failed.nextAttemptAt - clock, 10000);
+
+      await queue.dispose();
+    });
+
     test('the online signal does not hold back retryNow or sync', () async {
       fake.ackAll(['https://a']);
       final queue = queueWith(onlineSignal: Stream.value(false));
@@ -454,6 +478,116 @@ void main() {
       ))!;
       expect(record.attempts, 0, reason: 'the record stays as last stored');
       expect(record.status, QueuedUploadStatus.pending);
+
+      await queue.dispose();
+    });
+  });
+
+  group('unreachable servers', () {
+    final unreachable = <String, void Function(FakeBlossom)>{
+      'no answer': (fake) => fake.fail('https://b'),
+      'a 503': (fake) => fake.answer('https://b', 503),
+    };
+    for (final MapEntry(key: name, value: breakB) in unreachable.entries) {
+      test(
+        'a server with $name while online is skipped by the others',
+        () async {
+          fake.ackAll(['https://a']);
+          breakB(fake);
+          final queue = queueWith();
+          final [other] = await moreBlobs(1);
+
+          await queue.upload(sha256: sha, serverSet: _ab);
+          await waitFor(queue, sha, (r) => r.attempts == 1);
+          await queue.upload(sha256: other, serverSet: _ab);
+          final skipped = await waitFor(queue, other, (r) => r.attempts == 1);
+
+          expect(fake.calls.last.servers, ['https://a']);
+          expect(
+            fake.calls.where((c) => c.servers.contains('https://b')),
+            hasLength(1),
+          );
+          expect(skipped.lastErrors['https://b'], isNotEmpty);
+
+          fake.ackAll(['https://b']);
+          final report = await queue.sync();
+          expect(report.delivered, hasLength(2), reason: 'sync tries it again');
+
+          await queue.dispose();
+        },
+      );
+    }
+
+    test('without a sign of being online, each record tries it', () async {
+      fake.fail('https://a');
+      final queue = queueWith();
+      final [other] = await moreBlobs(1);
+
+      await queue.upload(sha256: sha, serverSet: _a);
+      await waitFor(queue, sha, (r) => r.attempts == 1);
+      await queue.upload(sha256: other, serverSet: _a);
+      await waitFor(queue, other, (r) => r.attempts == 1);
+
+      expect(fake.calls, hasLength(2));
+
+      await queue.dispose();
+    });
+
+    test('coming back online tries them again', () async {
+      fake
+        ..ackAll(['https://a'])
+        ..fail('https://b');
+      final online = StreamController<bool>();
+      final queue = queueWith(onlineSignal: online.stream);
+      final [other] = await moreBlobs(1);
+
+      queue.start();
+      online.add(true);
+      await queue.upload(sha256: sha, serverSet: _ab);
+      await waitFor(queue, sha, (r) => r.attempts == 1);
+      online
+        ..add(false)
+        ..add(true);
+      await Future.delayed(const Duration(milliseconds: 10));
+      await queue.upload(sha256: other, serverSet: _ab);
+      await waitFor(queue, other, (r) => r.attempts == 1);
+
+      expect(
+        fake.calls.last.servers,
+        unorderedEquals(['https://a', 'https://b']),
+      );
+
+      await queue.dispose();
+      await online.close();
+    });
+  });
+
+  group('backoff', () {
+    test('enqueue and reupload reset it', () async {
+      var clock = 1700000000000;
+      fake.answer('https://a', 500);
+      final queue = queueWith(
+        initialBackoff: const Duration(seconds: 10),
+        now: () => clock,
+      );
+
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.sync();
+      await queue.sync();
+      expect((await queue.get(sha))!.onlineFailures, 2);
+
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      expect((await queue.get(sha))!.onlineFailures, 0);
+
+      await queue.sync();
+      await queue.sync();
+      await queue.sync();
+      expect((await queue.get(sha))!.onlineFailures, 3);
+
+      await queue.reupload(sha);
+      final retried = await waitFor(queue, sha, (r) => r.attempts == 6);
+      expect(retried.onlineFailures, 1);
+      expect(retried.nextAttemptAt - clock, 10000);
 
       await queue.dispose();
     });

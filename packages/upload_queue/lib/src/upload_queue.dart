@@ -10,11 +10,13 @@ import 'package:http/http.dart' as http;
 import 'attempt.dart';
 import 'backoff.dart';
 import 'blossom_http.dart' as blossom;
+import 'connectivity.dart';
 import 'delivery.dart';
 import 'queue_store.dart';
 import 'queued_upload.dart';
 import 'server_set_resolution.dart';
 import 'sync_report.dart';
+import 'unreachable_servers.dart';
 import 'upload_queue_store.dart';
 import 'upload_slots.dart';
 
@@ -72,10 +74,11 @@ class UploadQueue {
   final void Function(Object error, StackTrace stackTrace)? _onError;
   final Random _random;
   final int Function() _now;
+  final Connectivity _connectivity = Connectivity();
+  late final UnreachableServers _unreachable = UnreachableServers(_longestWait);
 
   Timer? _tickTimer;
   StreamSubscription<bool>? _onlineSub;
-  bool _online = true;
 
   final Map<String, Future<void>> _inFlight = {};
 
@@ -121,6 +124,14 @@ class UploadQueue {
   /// `false -> true` edge triggers an immediate retry pass. [retryNow] and
   /// [sync] always run regardless of it. Without it, the queue assumes it is
   /// online.
+  ///
+  /// A server found unreachable while online, with no answer or a 502, 503
+  /// or 504, is not sent a blob again before its backoff runs out, whatever
+  /// the record: the others owed to it skip it meanwhile. So a dead server
+  /// is tried once a round, not once per record. An attempt counts as online
+  /// when a server answered while it ran, or when [onlineSignal] said so
+  /// both when it started and when it ended. An attempt [onlineSignal] shows
+  /// offline is retried after [initialBackoff] without growing the backoff.
   ///
   /// [maxConcurrentUploads] caps the attempts at once. The others wait their
   /// turn. An attempt streams its blob to each server with
@@ -250,8 +261,9 @@ class UploadQueue {
   ///
   /// Records are keyed by `(sha256, account)`. If one with the same pair
   /// already exists, the servers [serverSet] lists are merged into it, a set
-  /// to look up joins its pending one, and it becomes due at once. A server
-  /// that refused the blob for good stays refused: [reupload] tries it again.
+  /// to look up joins its pending one, and it becomes due at once, its
+  /// backoff reset. A server that refused the blob for good stays refused:
+  /// [reupload] tries it again.
   Future<QueuedUpload> enqueue({
     required String sha256,
     required UrlSet serverSet,
@@ -355,6 +367,7 @@ class UploadQueue {
           : joinServerSets(pending, pendingSet),
       resolutionAttempts: pendingSet == null ? null : 0,
       clearResolutionError: pendingSet != null,
+      onlineFailures: 0,
       nextAttemptAt: now,
     );
     return merged.answeredByAll
@@ -386,8 +399,8 @@ class UploadQueue {
   ///   refuses it.
   ///
   /// The attempt also retries the servers a pending record still owes, as any
-  /// attempt does. The queue pins the blob until every server it pushes to
-  /// has answered.
+  /// attempt does. Both forms reset the backoff. The queue pins the blob
+  /// until every server it pushes to has answered.
   ///
   /// [account] selects which record to push, matching the value passed to
   /// [enqueue]. Returns `null` if no such record exists. The blob must still
@@ -432,6 +445,7 @@ class UploadQueue {
                 : List.of(current.servers),
             rejectedServers: const {},
             pushes: current.pushes + 1,
+            onlineFailures: 0,
             nextAttemptAt: now,
             clearDelivered: current.rejectedServers.isNotEmpty,
           );
@@ -443,6 +457,7 @@ class UploadQueue {
           forcedServers: [serverUrl],
           rejectedServers: Map.of(current.rejectedServers)..remove(serverUrl),
           pushes: current.pushes + 1,
+          onlineFailures: 0,
           nextAttemptAt: now,
           clearDelivered: isNew || wasRejected,
         );
@@ -462,8 +477,9 @@ class UploadQueue {
     await _tick();
   }
 
-  /// Attempts every pending record once, ignoring the backoff and the online
-  /// signal, and completes when every attempt has finished.
+  /// Attempts every pending record once, ignoring the backoff, that of the
+  /// servers found unreachable included, and the online signal, and
+  /// completes when every attempt has finished.
   ///
   /// Meant for user-triggered syncs, paired with [enqueue]. Records awaiting
   /// a [reupload] are included, and an attempt already in flight is awaited
@@ -472,6 +488,7 @@ class UploadQueue {
   /// records queued under [account] when given.
   Future<SyncReport> sync({String? account}) async {
     _ensureNotDisposed();
+    _unreachable.clear();
     final queued = await _store.findActive(account: account);
     final attempted = [
       for (final record in queued)
@@ -617,13 +634,16 @@ class UploadQueue {
 
   void _handleOnlineChange(bool online) {
     if (_disposed) return;
-    final wasOnline = _online;
-    _online = online;
-    if (!wasOnline && online) _background(_tick());
+    final wasOffline = _connectivity.knownOffline;
+    _connectivity.signal = online;
+    if (online && wasOffline) {
+      _unreachable.clear();
+      _background(_tick());
+    }
   }
 
   void _periodicTick() {
-    if (_disposed || !_online) return;
+    if (_disposed || _connectivity.knownOffline) return;
     _background(_tick());
   }
 
@@ -716,19 +736,29 @@ class UploadQueue {
     }
   }
 
-  /// Sends the record at [key] to the servers it still owes and to those
-  /// `reupload` forced, then records what the attempt did.
+  /// Sends the record at [key] to the servers it still owes, but those
+  /// waiting out their backoff, and to those `reupload` forced, then records
+  /// what the attempt did.
   Future<void> _push(String key, Completer<void> cancellation) async {
     final record = await _store.get(key);
     if (record == null || !record.toSend) return;
     final forced = record.forcedServers;
-    final pending = record.status == QueuedUploadStatus.pending;
     final push = forced == null ? null : record.pushes;
+    final owed = record.status == QueuedUploadStatus.pending
+        ? record.remainingServers
+        : const <BlossomServerUrl>[];
+    final startedAt = _now();
+    final waiting = <BlossomServerUrl, UnreachableServer>{
+      for (final server in owed)
+        if (forced == null || !forced.contains(server))
+          server: ?_unreachable.waiting(server, startedAt),
+    };
     final targets = {
       ...?forced,
-      if (pending) ...record.remainingServers,
+      for (final server in owed)
+        if (!waiting.containsKey(server)) server,
     }.toList(growable: false);
-    if (targets.isEmpty) {
+    if (targets.isEmpty && waiting.isEmpty) {
       await _store.update(
         key,
         (current) => settle(current, push, _now()),
@@ -737,8 +767,9 @@ class UploadQueue {
       return;
     }
 
-    final startedAt = _now();
-    final saved = <BlossomServerUrl>{};
+    final startedOnline = _connectivity.signal;
+    final answersBefore = _connectivity.answers;
+    final answers = <BlossomServerUrl, blossom.BlossomAnswer>{};
     Future<void> save(
       BlossomServerUrl server,
       blossom.BlossomAnswer answer,
@@ -747,22 +778,43 @@ class UploadQueue {
         key,
         (current) => recordAnswer(current, server, answer, push),
       );
-      saved.add(server);
+      answers[server] = answer;
     }
 
     String? error;
-    try {
-      await _delivery.send(record, targets, cancellation, save);
-      if (cancellation.isCompleted) return;
-    } catch (e) {
-      if (cancellation.isCompleted) return;
-      error = e.toString();
+    if (targets.isNotEmpty) {
+      try {
+        await _delivery.send(record, targets, cancellation, save);
+        if (cancellation.isCompleted) return;
+      } catch (e) {
+        if (cancellation.isCompleted) return;
+        error = e.toString();
+      }
+    }
+
+    if (answers.values.any((answer) => answer.statusCode != null)) {
+      _connectivity.answered();
+    }
+    final during = _connectivity.during(
+      answersBefore: answersBefore,
+      startedOnline: startedOnline,
+    );
+    final answeredAt = _now();
+    for (final MapEntry(key: server, value: answer) in answers.entries) {
+      if (!answer.isUnreachable) {
+        _unreachable.forget(server);
+      } else if (during.online) {
+        _unreachable.failed(server, '$answer', answeredAt, _backoff);
+      }
     }
 
     final attempt = Attempt(
+      owed: owed,
+      waiting: waiting,
       sent: targets,
-      saved: saved,
+      saved: answers.keys.toSet(),
       error: error,
+      offline: during.offline,
       startedAt: startedAt,
     );
     await _store.update(
@@ -772,6 +824,7 @@ class UploadQueue {
         attempt,
         now: _now(),
         madeDue: _madeDue.remove(current.key),
+        initialBackoff: _initialBackoff,
         backoff: _backoff,
       ),
       afterStored: _releasePinIfDone,

@@ -44,6 +44,14 @@ class BlossomAnswer {
   bool get isDenial =>
       statusCode == 401 || statusCode == 402 || statusCode == 403;
 
+  /// No answer, or one saying the server cannot be reached for now (502, 503
+  /// or 504).
+  bool get isUnreachable =>
+      statusCode == null ||
+      statusCode == 502 ||
+      statusCode == 503 ||
+      statusCode == 504;
+
   @override
   String toString() => switch (statusCode) {
     null => error ?? 'no answer',

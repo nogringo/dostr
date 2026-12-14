@@ -162,7 +162,7 @@ Records waiting out their backoff are left for later: use `sync()` to attempt th
 
 ### `sync({String? account})`
 
-Attempts every pending record once, plus those awaiting a `reupload`, ignoring both the backoff and the online signal.
+Attempts every pending record once, plus those awaiting a `reupload`, ignoring both the backoff, that of the [unreachable servers](#unreachable-servers) included, and the online signal.
 Unlike `retryNow()`, it completes only when every attempt has finished, and returns a `SyncReport`:
 
  - `delivered`: every server accepted the blob.
@@ -209,6 +209,7 @@ It returns `null` if no such record exists, and throws a `StateError` if the blo
  - `reupload(sha256, server: s)`: pushes to that server, along with the servers the record still owes if it is pending. If `s` is new to the record, it joins the target list and the record goes back to pending until `s` answers. If `s` was already there, the historical state is kept. A `server` that is not an http or https url throws an `ArgumentError`.
 
 Both forms clear the refusals of the servers they push to, so a server that refused the blob is tried again, and the record is pending until it answers.
+Both reset the [backoff](#backoff).
 
 ### Removing records
 
@@ -283,6 +284,25 @@ UploadQueue(
 While its latest value is `false`, the periodic retries pause, and the `false -> true` edge replays everything due at once.
 `retryNow()` and `sync()` run regardless of it.
 Without `onlineSignal`, the queue assumes it is online and the periodic retries always run.
+
+### Backoff
+
+A record whose attempt leaves a server owed is tried again after a backoff drawn between `initialBackoff` and an exponential cap, at most `maxBackoff`.
+It grows with `QueuedUpload.onlineFailures`, the attempts in a row that left a server owed.
+`enqueue` and `reupload` reset it, and an attempt the queue knows ran offline leaves it unchanged: that record is tried again after `initialBackoff`.
+
+An attempt counts as offline when no server answered while it ran and `onlineSignal` said `false` when it started or when it ended.
+It counts as online when a server answered while it ran, for any record, or when `onlineSignal` said `true` both when it started and when it ended.
+
+### Unreachable servers
+
+A server found unreachable while online, without an answer or with a 502, 503 or 504, waits out a backoff of its own, whatever the record: the other records owed to it skip it meanwhile, with its error in `lastErrors`.
+So a dead server is tried once a round, not once per record.
+Without `onlineSignal`, a server counts as unreachable only while other servers answer, so an outage of the device is not blamed on the servers.
+Any other answer, a 500 included, ends the server's wait.
+
+The `false -> true` edge of `onlineSignal` and `sync()` end every wait.
+A server `reupload` pushes to is sent the blob even while it waits.
 
 ### Device clock
 

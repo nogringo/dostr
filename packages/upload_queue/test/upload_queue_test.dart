@@ -222,7 +222,7 @@ void main() {
   test('reupload of a pending record retries what it owes too', () async {
     fake
       ..ackAll(['https://a'])
-      ..fail('https://b');
+      ..answer('https://b', 500);
     final queue = queueWith(initialBackoff: const Duration(minutes: 5));
 
     await queue.upload(

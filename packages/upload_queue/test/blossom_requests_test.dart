@@ -321,6 +321,7 @@ void main() {
         expect(record.ackedServers, [_a]);
         expect(record.lastErrors, {_b: 'HTTP $status: not now'});
         expect(record.rejectedServers, isEmpty);
+        expect(record.onlineFailures, 1);
 
         fake.checkResponders.remove(_b);
         expect((await queue.sync()).delivered.single.ackedServers, [_a, _b]);
