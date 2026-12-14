@@ -225,6 +225,109 @@ void main() {
     });
   });
 
+  group('endpoints', () {
+    List<String> uploadPaths() => [for (final r in fake.uploads) r.url.path];
+
+    test(
+      'a server advertising PUT at /<sha256> gets the upload there',
+      () async {
+        fake
+          ..advertise([_a], 'OPTIONS, GET, HEAD, PUT, POST')
+          ..ackAll([_a]);
+        final queue = queueWith();
+        final [other] = await putBlobs(cache, 1);
+
+        await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
+        await queue.enqueue(other, serverSet: const UrlSet.explicit([_a]));
+        final report = await queue.sync();
+
+        expect(report.delivered, hasLength(2));
+        expect(uploadPaths(), unorderedEquals(['/$sha', '/$other']));
+        expect(fake.options, hasLength(1), reason: 'asked once while it runs');
+        expect(fake.options.single.headers, isNot(contains('authorization')));
+
+        await queue.dispose();
+      },
+    );
+
+    test('a server without both method lists gets PUT /upload', () async {
+      fake.ackAll([_a, _b]);
+      fake.optionsResponders[_a] = () =>
+          http.Response('', 204, headers: {'allow': 'OPTIONS, PUT'});
+      final queue = queueWith();
+
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a, _b]));
+      await queue.sync();
+
+      expect(uploadPaths(), ['/upload', '/upload']);
+
+      await queue.dispose();
+    });
+
+    test('a path upload the server lacks gives way to PUT /upload', () async {
+      fake
+        ..advertise([_a], 'OPTIONS, PUT')
+        ..withoutPathUpload.add(_a)
+        ..ackAll([_a]);
+      final queue = queueWith();
+      final [other] = await putBlobs(cache, 1);
+
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
+      expect((await queue.sync()).delivered, hasLength(1));
+      await queue.enqueue(other, serverSet: const UrlSet.explicit([_a]));
+      expect((await queue.sync()).delivered, hasLength(1));
+
+      expect(uploadPaths(), ['/$sha', '/upload', '/upload']);
+
+      await queue.dispose();
+    });
+
+    test('a 409 to a path upload refuses the server for good', () async {
+      fake
+        ..advertise([_a], 'OPTIONS, PUT')
+        ..answer(_a, 409, reason: 'hash mismatch');
+      final queue = queueWith();
+
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
+      final report = await queue.sync();
+
+      expect(report.rejected.single.rejectedServers, {
+        _a: 'HTTP 409: hash mismatch',
+      });
+
+      await queue.dispose();
+    });
+
+    test('a 409 to PUT /upload stays retryable', () async {
+      fake.answer(_a, 409);
+      final queue = queueWith();
+
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
+      final report = await queue.sync();
+
+      expect(report.failed.single.lastErrors, {_a: 'HTTP 409'});
+
+      await queue.dispose();
+    });
+
+    test('a server OPTIONS gets no answer from is asked again', () async {
+      fake.ackAll([_a]);
+      fake.optionsResponders[_a] = () => throw http.ClientException('down');
+      final queue = queueWith();
+      final [other] = await putBlobs(cache, 1);
+
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
+      await queue.sync();
+      await queue.enqueue(other, serverSet: const UrlSet.explicit([_a]));
+      await queue.sync();
+
+      expect(fake.options, hasLength(2));
+      expect(uploadPaths(), ['/upload', '/upload']);
+
+      await queue.dispose();
+    });
+  });
+
   group('BUD-06 check', () {
     test('a server refusing the check never receives the blob', () async {
       fake
@@ -594,7 +697,7 @@ void main() {
     test('an upload without progress for stallTimeout is aborted', () async {
       final queue = queueWith(
         httpClient: MockClient.streaming(
-          (request, body) => request.method == 'HEAD'
+          (request, body) => request.method != 'PUT'
               ? Future.value(http.StreamedResponse(const Stream.empty(), 200))
               : Completer<http.StreamedResponse>().future,
         ),

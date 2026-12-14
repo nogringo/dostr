@@ -104,6 +104,24 @@ void main() {
     await queue.dispose();
   });
 
+  test('a server advertising no POST is asked with BUD-04 at once', () async {
+    fake
+      ..ackAll([_a])
+      ..advertise([_b], 'OPTIONS, GET, HEAD, PUT')
+      ..legacyMirrorResponders[_b] = () => http.Response('{}', 201);
+    final queue = queueWith();
+
+    await queue.enqueue(sha, serverSet: _ab);
+    expect((await queue.sync()).delivered, hasLength(1));
+
+    expect(uploadedTo(), [_a]);
+    expect(fake.mirrors.map((m) => '${m.method} ${m.url.path}'), [
+      'PUT /mirror',
+    ]);
+
+    await queue.dispose();
+  });
+
   test('a server that cannot mirror gets the upload', () async {
     fake.ackAll([_a, _b]);
     final queue = queueWith();

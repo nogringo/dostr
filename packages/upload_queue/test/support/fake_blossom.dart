@@ -20,8 +20,19 @@ typedef FakeAttempt = ({
 
 /// A fake Blossom network behind [client].
 class FakeBlossom {
-  /// `PUT /upload` answers per server. A server without one is unreachable.
+  /// `PUT /upload` and `PUT /<sha256>` answers per server. A server without
+  /// one is unreachable.
   final Map<String, http.Response Function()> responders = {};
+
+  /// `OPTIONS /<sha256>` answers per server, 404 when absent.
+  final Map<String, http.Response Function()> optionsResponders = {};
+
+  /// The servers that answer `PUT /<sha256>` with 405, as a server without
+  /// BUD-13 would.
+  final Set<String> withoutPathUpload = {};
+
+  /// `OPTIONS` requests, in order.
+  final List<http.Request> options = [];
 
   /// `HEAD /upload` answers per server, 200 when absent.
   final Map<String, http.Response Function()> checkResponders = {};
@@ -83,6 +94,10 @@ class FakeBlossom {
 
   Future<http.Response> _answer(http.Request request) async {
     final server = request.url.origin;
+    if (request.method == 'OPTIONS') {
+      options.add(request);
+      return optionsResponders[server]?.call() ?? http.Response('', 404);
+    }
     if (request.method == 'POST' || request.url.path == '/mirror') {
       mirrors.add(request);
       final responders = request.method == 'POST'
@@ -97,11 +112,17 @@ class FakeBlossom {
       return checkResponders[server]?.call() ?? http.Response('', 200);
     }
     _uploads.add(request);
+    if (request.url.path != '/upload' && withoutPathUpload.contains(server)) {
+      return http.Response('', 405);
+    }
     await beforeUpload?.call(server);
     final responder = responders[server];
     if (responder == null) throw http.ClientException('unreachable');
     return responder();
   }
+
+  /// `PUT /upload` and `PUT /<sha256>` requests, in order.
+  List<http.Request> get uploads => List.unmodifiable(_uploads);
 
   /// Upload attempts, in order.
   List<FakeAttempt> get calls => _attempts(_uploads);
@@ -112,6 +133,18 @@ class FakeBlossom {
   void ackAll(List<String> servers) {
     for (final s in servers) {
       responders[s] = () => http.Response('{}', 201);
+    }
+  }
+
+  /// Has [servers] advertise [methods] at `OPTIONS /<sha256>`, in both the
+  /// headers BUD-01 asks for.
+  void advertise(List<String> servers, String methods) {
+    for (final s in servers) {
+      optionsResponders[s] = () => http.Response(
+        '',
+        204,
+        headers: {'allow': methods, 'access-control-allow-methods': methods},
+      );
     }
   }
 
@@ -167,7 +200,7 @@ class FakeBlossom {
     return (
       servers: [
         for (final r in group)
-          r.url.toString().replaceFirst(RegExp(r'/upload$'), ''),
+          r.url.toString().replaceFirst(RegExp(r'/(upload|[0-9a-f]{64})$'), ''),
       ],
       sha256: first.headers['x-sha-256'],
       contentType: isCheck

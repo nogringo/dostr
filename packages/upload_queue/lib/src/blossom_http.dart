@@ -26,8 +26,17 @@ class BlossomAnswer {
   /// The http or https url the blob descriptor of a 2xx gives the blob.
   final String? url;
 
+  /// A 409 to `PUT /<sha256>`: the bytes sent do not hash to the sha256 in
+  /// the path (BUD-13).
+  final bool hashMismatch;
+
   /// The server's `Retry-After` header, as it gave it.
   final String? retryAfter;
+
+  /// The methods a 2xx to `OPTIONS` lists in both its `Allow` and
+  /// `Access-Control-Allow-Methods` headers (BUD-01), or null when it lacks
+  /// either.
+  final Set<String>? methods;
 
   const BlossomAnswer({
     this.statusCode,
@@ -35,17 +44,22 @@ class BlossomAnswer {
     this.error,
     this.storedAs,
     this.url,
+    this.hashMismatch = false,
     this.retryAfter,
+    this.methods,
   });
 
   /// A 2xx that stored the blob sent.
   bool get isSuccess => _is2xx(statusCode) && storedAs == null;
 
-  /// Too large (413), of a type the server does not take (415), or stored
-  /// under another sha256: the same blob gets the same answer on every
-  /// attempt.
+  /// Too large (413), of a type the server does not take (415), stored
+  /// under another sha256, or not matching its sha256: the same blob gets
+  /// the same answer on every attempt.
   bool get isRefusal =>
-      statusCode == 413 || statusCode == 415 || storedAs != null;
+      statusCode == 413 ||
+      statusCode == 415 ||
+      storedAs != null ||
+      hashMismatch;
 
   /// Unauthorized (401), payment required (402) or forbidden (403): an upload
   /// would get the same answer while the account or the server's terms stay
@@ -130,7 +144,26 @@ Future<BlossomAnswer> checkUpload(
     }),
 );
 
-/// Sends the [size] bytes of [body] to [server] (BUD-02), calling
+/// Asks [server] which methods it takes at `/<sha256>` (BUD-01), so that
+/// [BlossomAnswer.methods] tells whether it takes `PUT /<sha256>` uploads
+/// and `POST /<sha256>` mirrors (BUD-13). Completing [abort] aborts the
+/// request.
+Future<BlossomAnswer> discover(
+  http.Client client,
+  BlossomServerUrl server, {
+  required String sha256,
+  Future<void>? abort,
+}) => _answer(
+  client,
+  http.AbortableRequest(
+    'OPTIONS',
+    Uri.parse(blobUrl(server, sha256)),
+    abortTrigger: abort,
+  ),
+);
+
+/// Sends the [size] bytes of [body] to [server], at `PUT /<sha256>` when
+/// [path] (BUD-13), at `PUT /upload` otherwise (BUD-02), calling
 /// [onProgress] with the bytes the client took so far each time it takes a
 /// chunk. Completing [abort] aborts the request.
 Future<BlossomAnswer> upload(
@@ -140,13 +173,14 @@ Future<BlossomAnswer> upload(
   required int size,
   required String sha256,
   required String authorization,
+  required bool path,
   String? contentType,
   Future<void>? abort,
   void Function(int sent)? onProgress,
 }) => _answer(
   client,
   _StreamedPut(
-      _uploadEndpoint(server),
+      path ? Uri.parse(blobUrl(server, sha256)) : _uploadEndpoint(server),
       onProgress == null ? body : _counted(body, onProgress),
       abortTrigger: abort,
     )
@@ -157,6 +191,7 @@ Future<BlossomAnswer> upload(
       'Content-Type': ?contentType,
     }),
   sent: sha256,
+  checksPath: path,
 );
 
 /// Asks [server] to fetch the blob [sha256] from [sources] itself (BUD-13
@@ -238,11 +273,13 @@ class _StreamedPut extends http.BaseRequest with http.Abortable {
 }
 
 /// The answer to [request], which stores the blob [sent] if given: its blob
-/// descriptor must then name that blob, or none.
+/// descriptor must then name that blob, or none. With [checksPath], the
+/// server checks the bytes against the sha256 in the path (BUD-13).
 Future<BlossomAnswer> _answer(
   http.Client client,
   http.BaseRequest request, {
   String? sent,
+  bool checksPath = false,
 }) async {
   try {
     final response = await http.Response.fromStream(await client.send(request));
@@ -256,7 +293,9 @@ Future<BlossomAnswer> _answer(
       reason: response.headers['x-reason'],
       storedAs: stored != null && stored.toLowerCase() != sent ? stored : null,
       url: descriptor?.url,
+      hashMismatch: checksPath && code == 409,
       retryAfter: response.headers['retry-after'],
+      methods: request.method == 'OPTIONS' ? _methods(response) : null,
     );
   } catch (e) {
     return BlossomAnswer(error: e.toString());
@@ -294,6 +333,20 @@ final _httpDate = RegExp(
 );
 
 final _months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+
+Set<String>? _methods(http.Response response) {
+  final allow = response.headers['allow'];
+  final cors = response.headers['access-control-allow-methods'];
+  if (!_is2xx(response.statusCode) || allow == null || cors == null) {
+    return null;
+  }
+  Set<String> parse(String list) => {
+    for (final method in list.split(','))
+      if (method.trim() case final name when name.isNotEmpty)
+        name.toUpperCase(),
+  };
+  return parse(allow).intersection(parse(cors));
+}
 
 bool _is2xx(int? code) => code != null && code >= 200 && code < 300;
 

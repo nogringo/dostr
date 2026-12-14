@@ -47,10 +47,11 @@ final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 ///    record's servers.
 ///  - Delivery is guaranteed in the eventual sense: the queue keeps retrying
 ///    each `pending` record until every server has accepted the blob or
-///    refused it for good, with an HTTP 413 or 415, or by storing another
-///    blob in its place. It stops on its own when the signer of the record's
-///    account turns the signature down, and after `giveUpAfter` of failures
-///    while online, or without the blob in the cache.
+///    refused it for good, with an HTTP 413 or 415, a 409 to `PUT /<sha256>`,
+///    or by storing another blob in its place. It stops on its own when the
+///    signer of the record's account turns the signature down, and after
+///    `giveUpAfter` of failures while online, or without the blob in the
+///    cache.
 ///  - Settled records are removed `removeSettledAfter` after they settled,
 ///    30 days by default. Null keeps them for `reupload` until `remove`,
 ///    `removeSettled`, `clearLocalAccountData` or `clearAllLocalData`
@@ -59,10 +60,12 @@ final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 ///    attempt, and waits rather than being signed by anyone else while that
 ///    account cannot sign. A record queued under none is signed by a
 ///    throwaway key.
-///  - The queue talks to the servers itself: BUD-06 `HEAD /upload`, then
-///    BUD-02 `PUT /upload`, or with `mirrorMinSize` BUD-13 `POST /<sha256>`
-///    and BUD-04 `PUT /mirror`, authorized by a kind 24242 event, which the
-///    later attempts of a record queued under an account reuse for 12 hours.
+///  - The queue talks to the servers itself: BUD-01 `OPTIONS /<sha256>`
+///    once per server, BUD-06 `HEAD /upload`, then BUD-13 `PUT /<sha256>`
+///    where the server takes it, else BUD-02 `PUT /upload`, or with
+///    `mirrorMinSize` BUD-13 `POST /<sha256>` and BUD-04 `PUT /mirror`,
+///    authorized by a kind 24242 event, which the later attempts of a
+///    record queued under an account reuse for 12 hours.
 ///  - The signature has no timeout: a remote signer may wait on its user.
 ///    Nor has the upload, since a slow link may take hours: it ends when it
 ///    makes no progress for `stallTimeout`, when the network fails it, when

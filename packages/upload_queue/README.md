@@ -12,7 +12,7 @@ A Blossom upload sends a blob to the servers you pick once. If the network is do
  - **Sent once, if you like.** With `mirrorMinSize`, a large blob leaves the device once: its other servers mirror it from the first (BUD-13, else BUD-04).
  - **Bounded.** At most `maxConcurrentUploads` attempts send at once, and one whose signer has not answered holds back none of them. Each one streams its blob from the cache to every server, so a cache that overrides `getStream` keeps a large blob out of memory. In a browser, `package:http` still reads each request body whole.
 
-[Semantics](doc/semantics.md) gives the exact rules: refusals, giving up, the BUD-06 check, mirroring, pins, removal and the device clock. Coming from `blossom_upload_queue_shim_for_ndk`? See [Migration](doc/migration.md).
+[Semantics](doc/semantics.md) gives the exact rules: refusals, giving up, the endpoints, the BUD-06 check, mirroring, pins, removal and the device clock. Coming from `blossom_upload_queue_shim_for_ndk`? See [Migration](doc/migration.md).
 
 ## Install
 

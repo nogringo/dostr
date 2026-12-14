@@ -97,8 +97,9 @@ class QueuedUpload {
 
   /// Servers that refused the blob for good, with their answer: an HTTP 413
   /// (too large) or 415 (type not accepted), to the upload or to the BUD-06
-  /// check before it, or a 2xx to the upload storing another blob in its
-  /// place. They are no longer sent the blob until `reupload`
+  /// check before it, a 409 to an upload at `PUT /<sha256>` (the bytes do
+  /// not hash to the sha256), or a 2xx to the upload storing another blob in
+  /// its place. They are no longer sent the blob until `reupload`
   /// clears the refusal. A server that refuses a `reupload` push after
   /// accepting the blob is listed here too, and keeps its ack.
   ///

@@ -42,8 +42,9 @@ final class Stops {
 typedef Authorized = ({int size, String header});
 
 /// The requests of the attempts of an `UploadQueue`: signs their
-/// authorization, checks a large blob with its servers (BUD-06), then sends
-/// it to them (BUD-02), or has them mirror it (BUD-13, BUD-04).
+/// authorization, asks the servers which endpoints they take (BUD-01) and
+/// checks a large blob with them (BUD-06), then sends it to them (BUD-13,
+/// else BUD-02), or has them mirror it (BUD-13, else BUD-04).
 class Delivery {
   final BlossomCache _cache;
   final http.Client _client;
@@ -56,8 +57,17 @@ class Delivery {
   final int Function() _now;
   final Authorizations _authorizations = Authorizations();
 
-  /// The servers that answered a BUD-13 mirror request as if they lacked it.
-  final Set<BlossomServerUrl> _withoutMirror = {};
+  /// The `OPTIONS /<sha256>` of each server, so that one is asked once
+  /// while the queue runs, by the attempts sending to it at once included.
+  final Map<BlossomServerUrl, Future<void>> _discoveries = {};
+
+  /// Whether each server takes `PUT /<sha256>` uploads (BUD-13), as its
+  /// `OPTIONS` said or a path upload found out. `PUT /upload` while unknown.
+  final Map<BlossomServerUrl, bool> _pathUpload = {};
+
+  /// Whether each server takes `POST /<sha256>` mirrors (BUD-13), as its
+  /// `OPTIONS` said or a mirror request found out. Tried while unknown.
+  final Map<BlossomServerUrl, bool> _pathMirror = {};
 
   /// The servers that answered a BUD-04 mirror request as if they lacked it.
   final Set<BlossomServerUrl> _withoutLegacyMirror = {};
@@ -96,11 +106,12 @@ class Delivery {
     return header == null ? null : (size: descriptor.size, header: header);
   }
 
-  /// Sends [record]'s blob to [targets] with [authorized], checking it with
-  /// them first when it is large. Hands each server's answer to [onAnswer]
-  /// as soon as it comes back, so a slower server never holds back the
-  /// others, and the bytes each upload sent so far to [onProgress]. Returns
-  /// early once [stops] cancels it.
+  /// Sends [record]'s blob to [targets] with [authorized], once each told
+  /// the endpoints it takes, and checking it with them first when it is
+  /// large. Hands each server's answer to [onAnswer] as soon as it comes
+  /// back, so a slower server never holds back the others, and the bytes
+  /// each upload sent so far to [onProgress]. Returns early once [stops]
+  /// cancels it.
   ///
   /// A blob of at least `mirrorMinSize` bytes is mirrored to [targets] from
   /// [sources], servers that hold it already, or else from the first target
@@ -117,9 +128,12 @@ class Delivery {
     void Function(BlossomServerUrl server, int sent)? onProgress,
   }) async {
     final size = authorized.size;
-    final stopped = size < _checkMinSize
-        ? const <BlossomServerUrl, blossom.BlossomAnswer>{}
-        : await _check(record, targets, size, authorized.header, stops);
+    final (stopped, _) = await (
+      size < _checkMinSize
+          ? Future.value(const <BlossomServerUrl, blossom.BlossomAnswer>{})
+          : _check(record, targets, size, authorized.header, stops),
+      _discover(record, targets, stops),
+    ).wait;
     if (stops.cancelled.isCompleted) return;
     for (final MapEntry(key: server, value: answer) in stopped.entries) {
       await onAnswer(server, answer);
@@ -182,14 +196,39 @@ class Delivery {
   }
 
   /// Sends [record]'s blob to [server], aborted once it makes no progress for
-  /// `stallTimeout`. Resolves to null when [stops] cancels it.
+  /// `stallTimeout`: at `PUT /<sha256>` when the server takes it, at
+  /// `PUT /upload` otherwise, or when the path upload finds it lacking.
+  /// Resolves to null when [stops] cancels it.
   Future<blossom.BlossomAnswer?> _upload(
     QueuedUpload record,
     BlossomServerUrl server,
     Authorized authorized,
     Stops stops,
     void Function(int sent)? onProgress,
-  ) => _send(
+  ) async {
+    if (_pathUpload[server] ?? false) {
+      final answer = await _put(
+        record,
+        server,
+        authorized,
+        stops,
+        onProgress,
+        path: true,
+      );
+      if (answer == null || !answer.isUnsupported) return answer;
+      _pathUpload[server] = false;
+    }
+    return _put(record, server, authorized, stops, onProgress, path: false);
+  }
+
+  Future<blossom.BlossomAnswer?> _put(
+    QueuedUpload record,
+    BlossomServerUrl server,
+    Authorized authorized,
+    Stops stops,
+    void Function(int sent)? onProgress, {
+    required bool path,
+  }) => _send(
     (abort, progress) async {
       final body = await _cache.getStream(record.sha256);
       if (body == null) throw const MissingBlob();
@@ -201,6 +240,7 @@ class Delivery {
         sha256: record.sha256,
         contentType: record.contentType,
         authorization: authorized.header,
+        path: path,
         abort: abort,
         onProgress: (sent) {
           progress();
@@ -219,9 +259,9 @@ class Delivery {
   );
 
   /// Has [server] fetch [record]'s blob [from] the servers that hold it:
-  /// with BUD-13, or BUD-04 for a server that lacks it. A server that lacks
-  /// both gets an answer saying so, and is not asked again. Resolves to null
-  /// when [stops] cancels it.
+  /// with BUD-13, or BUD-04 for a server that lacks it, as its `OPTIONS` or
+  /// a request found out. A server that lacks both gets an answer saying so,
+  /// and is not asked again. Resolves to null when [stops] cancels it.
   Future<blossom.BlossomAnswer?> _mirror(
     QueuedUpload record,
     BlossomServerUrl server,
@@ -236,7 +276,7 @@ class Delivery {
       ),
       null => null,
     };
-    if (!_withoutMirror.contains(server)) {
+    if (_pathMirror[server] ?? true) {
       final answer = await _send(
         (abort, _) => blossom.mirror(
           _client,
@@ -250,7 +290,7 @@ class Delivery {
         idle: idle,
       );
       if (answer == null || !answer.isUnsupported) return answer;
-      _withoutMirror.add(server);
+      _pathMirror[server] = false;
     }
     if (!_withoutLegacyMirror.contains(server)) {
       final answer = await _send(
@@ -314,6 +354,43 @@ class Delivery {
       _authorizations.keep(record.key, header, domains, now);
     }
     return header;
+  }
+
+  /// Asks the [targets] not asked yet which endpoints they take at
+  /// `/<sha256>` (BUD-01). A server without an answer is asked again at the
+  /// next attempt, and one without a usable answer keeps the endpoints of
+  /// BUD-02 and the mirror requests that find out. Returns early once
+  /// [stops] cancels the attempt.
+  Future<void> _discover(
+    QueuedUpload record,
+    List<BlossomServerUrl> targets,
+    Stops stops,
+  ) {
+    final discoveries = [
+      for (final server in targets)
+        _discoveries[server] ??=
+            _send(
+              (abort, _) => blossom.discover(
+                _client,
+                server,
+                sha256: record.sha256,
+                abort: abort,
+              ),
+              stops,
+              idle: (
+                after: _checkTimeout,
+                error: 'no answer within ${_checkTimeout.inSeconds}s',
+              ),
+            ).then((answer) {
+              if (answer?.statusCode == null) {
+                _discoveries.remove(server);
+              } else if (answer!.methods case final methods?) {
+                _pathUpload[server] = methods.contains('PUT');
+                _pathMirror[server] = methods.contains('POST');
+              }
+            }),
+    ];
+    return Future.any([Future.wait(discoveries), stops.cancelled.future]);
   }
 
   /// Asks [targets] about [record]'s blob before it is sent (BUD-06), and
