@@ -56,7 +56,8 @@ final cache = await SembastBlossomCache.open(
 - The descriptors go in the store named `storeName`, `blossom_meta` by default. The other stores of the database are left untouched, so the cache can share the app's database.
 - The directory belongs to the cache. On open, the cache deletes there every file named like a sha256 it has no descriptor for, and every leftover `.tmp` file. Other files are left alone.
 - Also on open, the cache drops a descriptor whose file is missing or does not have its size, as after a crash or after the system cleared the directory.
-- `putStream` writes the chunks to a `.tmp` file as they arrive and hashes them on the way, then moves the file in once the hash is checked. `getStream` reads a range straight from the file.
+- `putStream` writes the chunks to a `.tmp` file as they arrive and hashes them on the way, then moves the file in once the hash is checked. `getStream` reads a range straight from the file, which opens once the stream is listened to: a blob deleted or evicted before then ends the stream with a `PathNotFoundException`.
+- `usage` answers from a running total, without reading the descriptors.
 - Each method that writes runs in one sembast transaction, file moves included, so overlapping calls act as if they ran one after the other.
 - A store and a directory serve one cache at a time. Open the cache in a background isolate only while the app's is closed.
 - Without a `maxBytes`, the cache never evicts: `delete` the blobs you no longer need, or `clearAllLocalData`.

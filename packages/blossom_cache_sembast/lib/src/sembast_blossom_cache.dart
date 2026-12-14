@@ -15,7 +15,8 @@ const _partSuffix = '.tmp';
 ///
 /// Memory use does not grow with the size of the blobs: `putStream` writes
 /// the chunks to a file as they arrive, and `getStream` reads a range from
-/// the file.
+/// the file. The file opens once the stream is listened to, so a blob removed
+/// before then ends the stream with a [PathNotFoundException].
 ///
 /// Each method that writes runs in one sembast transaction, file moves
 /// included, so the files and the descriptors stay in step and overlapping
@@ -235,6 +236,9 @@ class SembastBlossomCache extends BlossomCache {
       _store.stream(_db).map((record) => BlobDescriptor.fromMap(record.value));
 
   @override
+  Future<int> usage() => _write((_) async => _size);
+
+  @override
   Future<void> clearAllLocalData() => _write((txn) async {
     await _store.delete(txn);
     _size = 0;
@@ -253,7 +257,7 @@ class SembastBlossomCache extends BlossomCache {
     String? type,
     String? pinBy,
   }) {
-    final now = clock.now().toUtc();
+    final now = clock.now();
     return _write((txn) async {
       final previous = await _descriptor(txn, key);
       final file = _file(key);
