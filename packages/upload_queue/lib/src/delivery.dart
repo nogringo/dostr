@@ -10,6 +10,33 @@ import 'authorizations.dart';
 import 'blossom_http.dart' as blossom;
 import 'queued_upload.dart';
 
+/// What stops an attempt in flight.
+final class Stops {
+  /// Completed by `remove`, a `clear*` method or `dispose`: the attempt ends
+  /// and records nothing.
+  final cancelled = Completer<void>();
+
+  final Set<void Function()> _abortsOffline = {};
+  bool _wentOffline = false;
+
+  /// Whether going offline aborted a request of the attempt, which then
+  /// counts as offline.
+  bool get wentOffline => _wentOffline;
+
+  void cancel() {
+    if (!cancelled.isCompleted) cancelled.complete();
+  }
+
+  /// Aborts the requests in flight. Those the attempt sends later run.
+  void goOffline() {
+    if (_abortsOffline.isEmpty) return;
+    _wentOffline = true;
+    for (final abort in [..._abortsOffline]) {
+      abort();
+    }
+  }
+}
+
 /// The requests of the attempts of an `UploadQueue`: signs their
 /// authorization, checks a large blob with its servers (BUD-06), then sends
 /// it to them (BUD-02).
@@ -20,6 +47,7 @@ class Delivery {
   final LocalSignerFactory? _signerFactory;
   final int _checkMinSize;
   final Duration _checkTimeout;
+  final Duration? _stallTimeout;
   final int Function() _now;
   final Authorizations _authorizations = Authorizations();
 
@@ -30,6 +58,7 @@ class Delivery {
     required LocalSignerFactory? signerFactory,
     required int checkMinSize,
     required Duration checkTimeout,
+    required Duration? stallTimeout,
     required int Function() now,
   }) : _cache = cache,
        _client = client,
@@ -37,53 +66,60 @@ class Delivery {
        _signerFactory = signerFactory,
        _checkMinSize = checkMinSize,
        _checkTimeout = checkTimeout,
+       _stallTimeout = stallTimeout,
        _now = now;
 
   /// Sends [record]'s blob to [targets], checking it with them first when it
   /// is large. Hands each server's answer to [onAnswer] as soon as it comes
   /// back, so a slower server never holds back the others. Returns early
-  /// once [cancellation] completes.
+  /// once [stops] cancels it.
   Future<void> send(
     QueuedUpload record,
     List<BlossomServerUrl> targets,
-    Completer<void> cancellation,
+    Stops stops,
     Future<void> Function(BlossomServerUrl server, blossom.BlossomAnswer answer)
     onAnswer,
   ) async {
     final descriptor = await _cache.head(record.sha256);
     if (descriptor == null) throw const _MissingBlob();
-    final authorization = await _authorize(record, targets, cancellation);
+    final authorization = await _authorize(record, targets, stops.cancelled);
     if (authorization == null) return;
     final stopped = descriptor.size < _checkMinSize
         ? const <BlossomServerUrl, blossom.BlossomAnswer>{}
-        : await _check(
-            record,
-            targets,
-            descriptor.size,
-            authorization,
-            cancellation.future,
-          );
-    if (cancellation.isCompleted) return;
+        : await _check(record, targets, descriptor.size, authorization, stops);
+    if (stops.cancelled.isCompleted) return;
     for (final MapEntry(key: server, value: answer) in stopped.entries) {
       await onAnswer(server, answer);
     }
+    final stall = switch (_stallTimeout) {
+      final after? => (
+        after: after,
+        error: 'no progress for ${after.inSeconds}s',
+      ),
+      null => null,
+    };
     await Future.wait([
       for (final server in targets)
         if (!stopped.containsKey(server))
-          _send((abort) async {
-            final body = await _cache.getStream(record.sha256);
-            if (body == null) throw const _MissingBlob();
-            return blossom.upload(
-              _client,
-              server,
-              body: body,
-              size: descriptor.size,
-              sha256: record.sha256,
-              contentType: record.contentType,
-              authorization: authorization,
-              abort: abort,
-            );
-          }, cancellation.future).then((answer) async {
+          _send(
+            (abort, progress) async {
+              final body = await _cache.getStream(record.sha256);
+              if (body == null) throw const _MissingBlob();
+              return blossom.upload(
+                _client,
+                server,
+                body: body,
+                size: descriptor.size,
+                sha256: record.sha256,
+                contentType: record.contentType,
+                authorization: authorization,
+                abort: abort,
+                onProgress: progress,
+              );
+            },
+            stops,
+            idle: stall,
+          ).then((answer) async {
             if (answer != null) await onAnswer(server, answer);
           }),
     ]);
@@ -143,12 +179,12 @@ class Delivery {
     List<BlossomServerUrl> targets,
     int size,
     String authorization,
-    Future<void> cancelled,
+    Stops stops,
   ) async {
     final answers = await Future.wait([
       for (final target in targets)
         _send(
-          (abort) => blossom.checkUpload(
+          (abort, _) => blossom.checkUpload(
             _client,
             target,
             sha256: record.sha256,
@@ -157,8 +193,11 @@ class Delivery {
             authorization: authorization,
             abort: abort,
           ),
-          cancelled,
-          timeout: _checkTimeout,
+          stops,
+          idle: (
+            after: _checkTimeout,
+            error: 'no answer within ${_checkTimeout.inSeconds}s',
+          ),
         ),
     ]);
     return {
@@ -168,34 +207,49 @@ class Delivery {
     };
   }
 
-  /// Sends one request, aborted once [cancelled] completes or [timeout]
-  /// elapses. Resolves to null when cancelled. Stops waiting at that point
-  /// even for a client that ignores the abort.
+  /// Sends one [request], aborted once [stops] cancels the attempt or the
+  /// device goes offline, or once [idle] passes without the request calling
+  /// its `progress`. Resolves to null
+  /// when cancelled, and stops waiting then even for a client that ignores
+  /// the abort.
   Future<blossom.BlossomAnswer?> _send(
-    Future<blossom.BlossomAnswer> Function(Future<void> abort) request,
-    Future<void> cancelled, {
-    Duration? timeout,
+    Future<blossom.BlossomAnswer> Function(
+      Future<void> abort,
+      void Function() progress,
+    )
+    request,
+    Stops stops, {
+    ({Duration after, String error})? idle,
   }) {
     final stop = Completer<blossom.BlossomAnswer?>();
     void stopWith(blossom.BlossomAnswer? answer) {
       if (!stop.isCompleted) stop.complete(answer);
     }
 
-    final timer = timeout == null
-        ? null
-        : Timer(
-            timeout,
-            () => stopWith(
-              blossom.BlossomAnswer(
-                error: 'no answer within ${timeout.inSeconds}s',
-              ),
-            ),
-          );
-    cancelled.then((_) => stopWith(null));
+    Timer? timer;
+    void progress() {
+      if (idle == null || stop.isCompleted) return;
+      timer?.cancel();
+      timer = Timer(
+        idle.after,
+        () => stopWith(blossom.BlossomAnswer(error: idle.error)),
+      );
+    }
+
+    void abortOffline() => stopWith(
+      const blossom.BlossomAnswer(error: 'aborted: the device went offline'),
+    );
+
+    progress();
+    stops.cancelled.future.then((_) => stopWith(null));
+    stops._abortsOffline.add(abortOffline);
     return Future.any([
       stop.future,
-      request(stop.future),
-    ]).whenComplete(() => timer?.cancel());
+      request(stop.future, progress),
+    ]).whenComplete(() {
+      timer?.cancel();
+      stops._abortsOffline.remove(abortOffline);
+    });
   }
 }
 

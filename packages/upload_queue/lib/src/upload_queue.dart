@@ -24,6 +24,14 @@ import 'upload_slots.dart';
 /// `BlossomCache`, unless given another one.
 const defaultPinHolder = 'dostr_upload_queue';
 
+/// The `stallTimeout` of an `UploadQueue` unless given another one: 5
+/// minutes, or none in a browser, where `package:http` reads the whole blob
+/// before sending it, so that a slow upload would look stalled.
+const Duration? defaultStallTimeout =
+    bool.fromEnvironment('dart.library.js_interop')
+    ? null
+    : Duration(minutes: 5);
+
 final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 
 /// An offline-first queue of Blossom uploads.
@@ -49,10 +57,12 @@ final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 ///  - The queue talks to the servers itself: BUD-06 `HEAD /upload`, then
 ///    BUD-02 `PUT /upload`, authorized by a kind 24242 event, which the later
 ///    attempts of a record queued under an account reuse for 12 hours.
-///  - Neither the signature nor the upload has a timeout: a remote signer may
-///    wait on its user, and a slow link may take hours. An upload ends when
-///    the network fails it, or when `remove`, a `clear*` method or `dispose`
-///    aborts it. Each server's answer is saved as soon as it comes back.
+///  - The signature has no timeout: a remote signer may wait on its user.
+///    Nor has the upload, since a slow link may take hours: it ends when it
+///    makes no progress for `stallTimeout`, when the network fails it, when
+///    the device goes offline, or when `remove`, a `clear*` method or
+///    `dispose` aborts it. Each server's answer is saved as soon as it comes
+///    back.
 class UploadQueue {
   final BlossomCache _cache;
   final QueueStore _store;
@@ -82,8 +92,8 @@ class UploadQueue {
 
   final Map<String, Future<void>> _inFlight = {};
 
-  /// Completed to abort the attempt in flight for a key.
-  final Map<String, Completer<void>> _cancellations = {};
+  /// What stops the attempt in flight for a key.
+  final Map<String, Stops> _stops = {};
 
   /// Keys asked for an attempt while one was in flight.
   final Set<String> _requested = {};
@@ -121,9 +131,10 @@ class UploadQueue {
   ///
   /// Pass [onlineSignal] to make the periodic retries connectivity-aware:
   /// while its latest value is `false`, periodic ticks are no-ops, and the
-  /// `false -> true` edge triggers an immediate retry pass. [retryNow] and
-  /// [sync] always run regardless of it. Without it, the queue assumes it is
-  /// online.
+  /// `false -> true` edge triggers an immediate retry pass. The edge to
+  /// `false` aborts the requests in flight: their attempts count as offline,
+  /// and a signature still pending is kept. [retryNow] and [sync] always run
+  /// regardless of it. Without it, the queue assumes it is online.
   ///
   /// A server found unreachable while online, with no answer or a 502, 503
   /// or 504, is not sent a blob again before its backoff runs out, whatever
@@ -138,6 +149,11 @@ class UploadQueue {
   /// [BlossomCache.getStream], so it holds the blob in memory only when the
   /// cache or the HTTP client does: in a browser, `package:http` reads each
   /// request body whole.
+  ///
+  /// An upload is aborted once [stallTimeout] passes without the client
+  /// taking a byte of the blob or the server answering. Null lets it wait as
+  /// long as the network does. [defaultStallTimeout] is null in a browser,
+  /// where the client takes the whole blob before sending it.
   ///
   /// Blobs of at least [checkUploadMinSize] bytes are first checked with
   /// BUD-06 (`HEAD /upload`), so a server that refuses one for good, or
@@ -169,6 +185,7 @@ class UploadQueue {
     int maxConcurrentUploads = 4,
     int checkUploadMinSize = 1024 * 1024,
     Duration checkUploadTimeout = const Duration(seconds: 30),
+    Duration? stallTimeout = defaultStallTimeout,
     void Function(Object error, StackTrace stackTrace)? onError,
     Random? random,
     int Function()? now,
@@ -206,6 +223,7 @@ class UploadQueue {
       signerFactory: signerFactory,
       checkMinSize: checkUploadMinSize,
       checkTimeout: checkUploadTimeout,
+      stallTimeout: stallTimeout,
       now: _now,
     );
   }
@@ -589,7 +607,7 @@ class UploadQueue {
     _ensureNotDisposed();
     return _store.deleteAll(
       afterDeleted: (accounts) async {
-        _cancel([..._cancellations.keys]);
+        _cancel([..._stops.keys]);
         for (final account in {null, ...accounts}) {
           await _cache.unpinAll(_holderFor(account));
         }
@@ -624,7 +642,7 @@ class UploadQueue {
     _tickTimer = null;
     await _onlineSub?.cancel();
     _onlineSub = null;
-    _cancel([..._cancellations.keys]);
+    _cancel([..._stops.keys]);
     await Future.wait(_scans.toList());
     await Future.wait(_inFlight.values.toList());
     await _store.idle;
@@ -636,7 +654,11 @@ class UploadQueue {
     if (_disposed) return;
     final wasOffline = _connectivity.knownOffline;
     _connectivity.signal = online;
-    if (online && wasOffline) {
+    if (!online && !wasOffline) {
+      for (final stops in _stops.values) {
+        stops.goOffline();
+      }
+    } else if (online && wasOffline) {
       _unreachable.clear();
       _background(_tick());
     }
@@ -677,10 +699,7 @@ class UploadQueue {
 
   void _cancel(Iterable<String> keys) {
     for (final key in keys) {
-      final cancellation = _cancellations[key];
-      if (cancellation != null && !cancellation.isCompleted) {
-        cancellation.complete();
-      }
+      _stops[key]?.cancel();
     }
   }
 
@@ -690,8 +709,8 @@ class UploadQueue {
     if (_disposed || _inFlight.containsKey(key)) return;
     final done = Completer<void>();
     _inFlight[key] = done.future;
-    final cancellation = Completer<void>();
-    _cancellations[key] = cancellation;
+    final stops = Stops();
+    _stops[key] = stops;
     try {
       var record = await _store.get(key);
       if (record == null ||
@@ -701,13 +720,13 @@ class UploadQueue {
         return;
       }
       if (record.pendingServerSet != null) {
-        record = await _resolvePendingServerSet(record, cancellation);
+        record = await _resolvePendingServerSet(record, stops.cancelled);
         if (record == null) return;
       }
-      await _withSlot(cancellation, () => _push(key, cancellation));
+      await _withSlot(stops.cancelled, () => _push(key, stops));
     } finally {
       _inFlight.remove(key);
-      _cancellations.remove(key);
+      _stops.remove(key);
       _madeDue.remove(key);
       done.complete();
       if (_requested.remove(key)) _request(key);
@@ -739,7 +758,7 @@ class UploadQueue {
   /// Sends the record at [key] to the servers it still owes, but those
   /// waiting out their backoff, and to those `reupload` forced, then records
   /// what the attempt did.
-  Future<void> _push(String key, Completer<void> cancellation) async {
+  Future<void> _push(String key, Stops stops) async {
     final record = await _store.get(key);
     if (record == null || !record.toSend) return;
     final forced = record.forcedServers;
@@ -784,14 +803,15 @@ class UploadQueue {
     String? error;
     if (targets.isNotEmpty) {
       try {
-        await _delivery.send(record, targets, cancellation, save);
-        if (cancellation.isCompleted) return;
+        await _delivery.send(record, targets, stops, save);
+        if (stops.cancelled.isCompleted) return;
       } catch (e) {
-        if (cancellation.isCompleted) return;
+        if (stops.cancelled.isCompleted) return;
         error = e.toString();
       }
     }
 
+    final wentOffline = stops.wentOffline;
     if (answers.values.any((answer) => answer.statusCode != null)) {
       _connectivity.answered();
     }
@@ -799,11 +819,12 @@ class UploadQueue {
       answersBefore: answersBefore,
       startedOnline: startedOnline,
     );
+    final online = during.online && !wentOffline;
     final answeredAt = _now();
     for (final MapEntry(key: server, value: answer) in answers.entries) {
       if (!answer.isUnreachable) {
         _unreachable.forget(server);
-      } else if (during.online) {
+      } else if (online) {
         _unreachable.failed(server, '$answer', answeredAt, _backoff);
       }
     }
@@ -814,7 +835,7 @@ class UploadQueue {
       sent: targets,
       saved: answers.keys.toSet(),
       error: error,
-      offline: during.offline,
+      offline: during.offline || wentOffline,
       startedAt: startedAt,
     );
     await _store.update(

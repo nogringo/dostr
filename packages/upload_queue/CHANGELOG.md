@@ -26,6 +26,7 @@
  - The backoff is drawn evenly between `initialBackoff` and its exponential cap, where most draws used to land on `initialBackoff`.
  - The backoff grows with `QueuedUpload.onlineFailures` in place of `attempts`: `enqueue` and `reupload` reset it, and an attempt known to run offline leaves it unchanged and is retried after `initialBackoff`.
  - A server found unreachable while online, without an answer or with a 502, 503 or 504, is skipped by every record until its own backoff runs out, so a dead server is tried once a round rather than once per record. Coming back online and `sync` end the wait.
+ - An upload is aborted once `stallTimeout` passes without progress, 5 minutes by default and none in a browser, and going offline aborts the requests in flight, so a connection the network dropped no longer holds an upload slot until `dispose`.
  - A 401, 402 or 403 to the BUD-06 check holds back the upload to that server until the next attempt, instead of sending the blob for the same answer.
  - A 2xx whose blob descriptor names another sha256 refuses the blob for good: the server altered it before storing it.
  - A device clock set back no longer holds back a record: a wait that ends further ahead than the longer of `initialBackoff` and `maxBackoff` is over.

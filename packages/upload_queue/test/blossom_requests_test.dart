@@ -34,6 +34,7 @@ void main() {
     http.Client? httpClient,
     int checkUploadMinSize = 0,
     Duration checkUploadTimeout = const Duration(seconds: 30),
+    Duration? stallTimeout = defaultStallTimeout,
     int Function()? now,
   }) => newQueue(
     cache: cache,
@@ -42,6 +43,7 @@ void main() {
     accounts: accounts,
     checkUploadMinSize: checkUploadMinSize,
     checkUploadTimeout: checkUploadTimeout,
+    stallTimeout: stallTimeout,
     now: now,
   );
 
@@ -612,6 +614,48 @@ void main() {
       );
       expect(delivered.ackedServers, [_a, _b]);
       expect(delivered.attempts, 1);
+
+      await queue.dispose();
+    });
+
+    test('an upload without progress for stallTimeout is aborted', () async {
+      final queue = queueWith(
+        httpClient: MockClient.streaming(
+          (request, body) => request.method == 'HEAD'
+              ? Future.value(http.StreamedResponse(const Stream.empty(), 200))
+              : Completer<http.StreamedResponse>().future,
+        ),
+        stallTimeout: const Duration(milliseconds: 50),
+      );
+
+      await queue.enqueue(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+      final report = await queue.sync().timeout(const Duration(seconds: 1));
+
+      expect(report.failed.single.lastErrors[_a], startsWith('no progress'));
+
+      await queue.dispose();
+    });
+
+    test('an upload making progress outlasts stallTimeout', () async {
+      cache = _ChunkedCache();
+      await cache.put(blobBytes(), type: 'image/png');
+      final client = MockClient.streaming((request, body) async {
+        if (request.method == 'PUT') {
+          await for (final _ in body) {
+            await Future.delayed(const Duration(milliseconds: 30));
+          }
+        }
+        return http.StreamedResponse(const Stream.empty(), 200);
+      });
+      final queue = queueWith(
+        httpClient: client,
+        stallTimeout: const Duration(milliseconds: 100),
+      );
+
+      await queue.enqueue(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+      final report = await queue.sync();
+
+      expect(report.delivered.single.ackedServers, [_a]);
 
       await queue.dispose();
     });

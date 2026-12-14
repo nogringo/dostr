@@ -39,6 +39,7 @@ UploadQueue newQueue({
   int maxConcurrentUploads = 4,
   int checkUploadMinSize = 1024 * 1024,
   Duration checkUploadTimeout = const Duration(seconds: 30),
+  Duration? stallTimeout = defaultStallTimeout,
   void Function(Object error, StackTrace stackTrace)? onError,
   int Function()? now,
 }) => UploadQueue(
@@ -54,6 +55,7 @@ UploadQueue newQueue({
   maxConcurrentUploads: maxConcurrentUploads,
   checkUploadMinSize: checkUploadMinSize,
   checkUploadTimeout: checkUploadTimeout,
+  stallTimeout: stallTimeout,
   onError: onError,
   now: now,
 );

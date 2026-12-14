@@ -356,6 +356,80 @@ void main() {
       await online.close();
     });
 
+    test('going offline aborts the uploads in flight', () async {
+      fake
+        ..ackAll(['https://a'])
+        ..beforeUpload = (_) => Completer<void>().future;
+      final online = StreamController<bool>();
+      final queue = queueWith(
+        initialBackoff: const Duration(milliseconds: 10),
+        tickInterval: const Duration(milliseconds: 10),
+        onlineSignal: online.stream,
+      );
+
+      queue.start();
+      online.add(true);
+      await queue.upload(sha256: sha, serverSet: _a);
+      while (fake.calls.isEmpty) {
+        await Future.delayed(const Duration(milliseconds: 5));
+      }
+      online.add(false);
+      final aborted = await waitFor(queue, sha, (r) => r.attempts == 1);
+
+      expect(fake.aborted.single.method, 'PUT');
+      expect(aborted.status, QueuedUploadStatus.pending);
+      expect(aborted.lastErrors, {
+        'https://a': 'aborted: the device went offline',
+      });
+      expect(aborted.onlineFailures, 0, reason: 'offline costs no backoff');
+
+      fake.beforeUpload = null;
+      online.add(true);
+      await waitFor(
+        queue,
+        sha,
+        (r) => r.status == QueuedUploadStatus.delivered,
+      );
+
+      await queue.dispose();
+      await online.close();
+    });
+
+    test('going offline spares the requests sent afterwards', () async {
+      final [other] = await moreBlobs(1);
+      fake
+        ..ackAll(['https://a'])
+        ..beforeUpload = (_) => Completer<void>().future;
+      final online = StreamController<bool>();
+      final queue = queueWith(
+        maxConcurrentUploads: 1,
+        onlineSignal: online.stream,
+      );
+
+      queue.start();
+      online.add(true);
+      await queue.upload(sha256: sha, serverSet: _a);
+      while (fake.calls.isEmpty) {
+        await Future.delayed(const Duration(milliseconds: 5));
+      }
+      await queue.upload(sha256: other, serverSet: _a);
+      fake.beforeUpload = null;
+      online.add(false);
+
+      final delivered = await waitFor(
+        queue,
+        other,
+        (r) => r.status == QueuedUploadStatus.delivered,
+      );
+      expect(delivered.lastErrors, isEmpty);
+      expect((await queue.get(sha))!.lastErrors, {
+        'https://a': 'aborted: the device went offline',
+      });
+
+      await queue.dispose();
+      await online.close();
+    });
+
     test('an attempt made offline does not grow the backoff', () async {
       var clock = 1700000000000;
       fake.fail('https://a');

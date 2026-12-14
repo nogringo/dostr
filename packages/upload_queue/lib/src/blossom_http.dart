@@ -115,7 +115,8 @@ Future<BlossomAnswer> checkUpload(
     }),
 );
 
-/// Sends the [size] bytes of [body] to [server] (BUD-02). Completing [abort]
+/// Sends the [size] bytes of [body] to [server] (BUD-02), calling
+/// [onProgress] each time the client takes a chunk of it. Completing [abort]
 /// aborts the request.
 Future<BlossomAnswer> upload(
   http.Client client,
@@ -126,9 +127,19 @@ Future<BlossomAnswer> upload(
   required String authorization,
   String? contentType,
   Future<void>? abort,
+  void Function()? onProgress,
 }) => _answer(
   client,
-  _StreamedPut(_uploadEndpoint(server), body, abortTrigger: abort)
+  _StreamedPut(
+      _uploadEndpoint(server),
+      onProgress == null
+          ? body
+          : body.map((chunk) {
+              onProgress();
+              return chunk;
+            }),
+      abortTrigger: abort,
+    )
     ..contentLength = size
     ..headers.addAll({
       'Authorization': authorization,

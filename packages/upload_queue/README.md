@@ -259,9 +259,12 @@ Each attempt:
 With a remote signer, that is one prompt per record every 12 hours at most, however many servers it reaches and however many retries it takes, plus one when `enqueue` or `reupload` adds a server it does not cover.
 Each attempt sends the blob to every target at once, and each answer is saved as soon as it comes back, so a slow server does not hold back the acks of the others.
 
-Neither the signature nor the upload has a timeout.
-A remote signer may wait for its user to approve, and a slow link, such as Tor, may take hours to send a large blob: any deadline would assume a minimum speed nobody knows.
-An upload ends when the network fails it, or when `remove`, a `clear*` method or `dispose` aborts it.
+The signature has no timeout: a remote signer may wait for its user to approve.
+Nor has the upload as a whole: a slow link, such as Tor, may take hours to send a large blob, and any deadline would assume a minimum speed nobody knows.
+An upload is aborted instead once `stallTimeout` (5 minutes by default) passes without the HTTP client taking a byte of the blob or the server answering, as on a connection the network dropped without closing it.
+The error is `no progress for 300s`, and the attempt is retried with backoff.
+In a browser, `package:http` takes the whole blob before sending it, so a slow upload would look stalled: `defaultStallTimeout` is null there.
+An upload also ends when the network fails it, when the device [goes offline](#connectivity), or when `remove`, a `clear*` method or `dispose` aborts it.
 `dispose` does not wait for a pending signature either.
 An attempt it aborts does not count: the answers it got are kept, and the record stays due for the next launch.
 
@@ -285,13 +288,17 @@ While its latest value is `false`, the periodic retries pause, and the `false ->
 `retryNow()` and `sync()` run regardless of it.
 Without `onlineSignal`, the queue assumes it is online and the periodic retries always run.
 
+The `true -> false` edge aborts the requests in flight, since their connections went with the network.
+Their servers get `aborted: the device went offline` in `lastErrors`, and their attempts count as offline: see [Backoff](#backoff).
+A signature still pending is kept, and so are the requests an attempt sends after the edge.
+
 ### Backoff
 
 A record whose attempt leaves a server owed is tried again after a backoff drawn between `initialBackoff` and an exponential cap, at most `maxBackoff`.
 It grows with `QueuedUpload.onlineFailures`, the attempts in a row that left a server owed.
 `enqueue` and `reupload` reset it, and an attempt the queue knows ran offline leaves it unchanged: that record is tried again after `initialBackoff`.
 
-An attempt counts as offline when no server answered while it ran and `onlineSignal` said `false` when it started or when it ended.
+An attempt counts as offline when no server answered while it ran and `onlineSignal` said `false` when it started or when it ended, or when going offline aborted one of its requests.
 It counts as online when a server answered while it ran, for any record, or when `onlineSignal` said `true` both when it started and when it ended.
 
 ### Unreachable servers
@@ -348,6 +355,7 @@ UploadQueue(
   maxConcurrentUploads: 4,                          // attempts at once, the others wait their turn
   checkUploadMinSize: 1024 * 1024,                  // BUD-06 check before sending blobs this big
   checkUploadTimeout: const Duration(seconds: 30),  // abort a BUD-06 check after this
+  stallTimeout: defaultStallTimeout,                // abort an upload without progress for this, 5 minutes, none in a browser
 );
 ```
 
