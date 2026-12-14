@@ -444,6 +444,29 @@ void main() {
     await queue.dispose();
   });
 
+  test(
+    'reupload leaves the record as it was if the blob goes meanwhile',
+    () async {
+      fake.ackAll(['https://a']);
+      final evicting = _EvictedBeforePin();
+      await evicting.put(blobBytes(), type: 'image/png');
+      cache = evicting;
+      final queue = queueWith();
+
+      await queue.enqueue(
+        sha256: sha,
+        serverSet: const UrlSet.explicit(['https://a']),
+      );
+      await queue.sync();
+      evicting.evict = true;
+
+      await expectLater(queue.reupload(sha), throwsStateError);
+      expect((await queue.get(sha))!.forcedServers, isNull);
+
+      await queue.dispose();
+    },
+  );
+
   group('pins', () {
     test('pins on upload and unpins once delivered', () async {
       fake.ackAll(['https://a']);
@@ -599,4 +622,19 @@ class _RefusingStore extends MemoryUploadQueueStore {
   @override
   Future<void> put(Map<String, Map<String, Object?>> records) async =>
       throw StateError('write refused');
+}
+
+/// Removes a blob right before pinning it, as an eviction between a check
+/// and the pin would.
+class _EvictedBeforePin extends MemoryBlossomCache {
+  var evict = false;
+
+  @override
+  Future<bool> pin(
+    String sha256, {
+    String by = BlossomCache.defaultHolder,
+  }) async {
+    if (evict) await delete(sha256);
+    return super.pin(sha256, by: by);
+  }
 }

@@ -407,10 +407,14 @@ class UploadQueue {
     }
     final now = _now();
     final key = QueuedUpload.keyFor(sha256: sha256, account: account);
-    final updated = await _store.update(
-      key,
-      (current) async {
-        if (await _cache.head(sha256) == null) {
+    final holder = _holderFor(account);
+    var pinned = false;
+    final QueuedUpload? updated;
+    try {
+      updated = await _store.update(key, (current) async {
+        try {
+          pinned = await _cache.pin(sha256, by: holder);
+        } on StateError {
           throw StateError(
             'blob $sha256 is not in the cache: put it there again before '
             'pushing it',
@@ -437,12 +441,11 @@ class UploadQueue {
           nextAttemptAt: now,
           clearDelivered: isNew || wasRejected,
         );
-      },
-      afterStored: (stored) async {
-        await _keepDue(stored);
-        await _cache.pin(sha256, by: _holderFor(account));
-      },
-    );
+      }, afterStored: _keepDue);
+    } catch (_) {
+      if (pinned) await _cache.unpin(sha256, by: holder);
+      rethrow;
+    }
     if (updated != null) _request(key);
     return updated;
   }
