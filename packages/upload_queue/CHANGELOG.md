@@ -9,7 +9,7 @@
  - A stored record the queue cannot read is reported to `onError` as a `FormatException` and skipped. It stays in the store, and `remove`, `clearLocalAccountData` and `clearAllLocalData` still delete it.
  - The queue pins under `pinHolder`, `dostr_upload_queue` by default, in place of a holder named after its store.
  - `pubkey` is `account` throughout the API. Stored records keep their `pubkey` field.
- - `maxConcurrentUploads`, 4 by default, caps every attempt at once, in place of the `concurrency` of `sync`, which capped only its own. Due records take their turn in the order they were queued.
+ - `maxConcurrentUploads`, 4 by default, caps every attempt at once, in place of the `concurrency` of `sync`, which capped only its own. Due records take their turn in the order they were queued. A record waiting for its signature takes no slot, so a remote signer that does not answer holds back no other record.
  - An attempt streams the blob from the cache to each server with `BlossomCache.getStream`, so a cache that reads its storage in chunks keeps a large blob out of memory.
  - `watchPending` spans every account, and with `listAll` gives the records in the order they were queued.
  - `QueuedUpload` holds its servers as `BlossomServerUrl`s, normalized by `BlossomServerUrl.tryParse`, and drops urls that are not http or https urls. Its lists and maps cannot be changed.

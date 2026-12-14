@@ -229,6 +229,27 @@ void main() {
       await queue.dispose();
     });
 
+    test('a signer that does not answer holds no upload slot', () async {
+      fake.ackAll(['https://a']);
+      accounts.signers[alice]!.gate = Completer<void>().future;
+      final queue = queueWith(maxConcurrentUploads: 1);
+
+      await queue.upload(sha256: sha, serverSet: _a, account: alice);
+      await Future.delayed(const Duration(milliseconds: 20));
+      await queue.upload(sha256: sha, serverSet: _a, account: bob);
+
+      await waitFor(
+        queue,
+        sha,
+        (r) => r.status == QueuedUploadStatus.delivered,
+        account: bob,
+      );
+      final waiting = await queue.get(sha, account: alice);
+      expect(waiting!.status, QueuedUploadStatus.pending);
+
+      await queue.dispose();
+    });
+
     test('sync reports in the order records were queued', () async {
       fake.ackAll(['https://a']);
       final hashes = await moreBlobs(3);

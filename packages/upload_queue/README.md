@@ -10,7 +10,7 @@ This queue stores the upload first, in the [store](#storage) you give it, with t
  - **Delivered to every server.** A record is `delivered` only once *every* server it targets has accepted the blob, and a server that accepted it stays counted. A partial success retries the servers still owed, with backoff.
  - **Servers found later.** Target an account's Blossom servers (kind 10063, BUD-03) with a [`dostr_url_set`](https://pub.dev/packages/dostr_url_set) `UrlSet`, offline included. The set is resolved once online, then frozen.
  - **Signed by the right account.** A record queued under an account is signed by it on every attempt, and waits while it cannot sign. One queued under none is signed by a throwaway key.
- - **Bounded.** At most `maxConcurrentUploads` attempts run at once. Each one streams its blob from the cache to every server, so a cache that overrides `getStream` keeps a large blob out of memory. In a browser, `package:http` still reads each request body whole.
+ - **Bounded.** At most `maxConcurrentUploads` attempts send at once, and one whose signer has not answered holds back none of them. Each one streams its blob from the cache to every server, so a cache that overrides `getStream` keeps a large blob out of memory. In a browser, `package:http` still reads each request body whole.
 
 [Semantics](#semantics) gives the exact rules: refusals, the BUD-06 check, pins, removal and the device clock.
 
@@ -171,6 +171,7 @@ Unlike `retryNow()`, it completes only when every attempt has finished, and retu
  - `skipped`: not attempted, because the record's account cannot sign right now.
 
 The attempts take their turn within `maxConcurrentUploads`, in the order the records were queued.
+A record whose signer has not answered lets the others go first.
 An attempt already in flight is awaited, not duplicated.
 Pass `account` to sync the records of one account only.
 
@@ -265,6 +266,7 @@ With a remote signer, that is one prompt per record every 12 hours at most, howe
 Each attempt sends the blob to every target at once, and each answer is saved as soon as it comes back, so a slow server does not hold back the acks of the others.
 
 The signature has no timeout: a remote signer may wait for its user to approve.
+It takes no upload slot meanwhile, so the other records go ahead.
 Nor has the upload as a whole: a slow link, such as Tor, may take hours to send a large blob, and any deadline would assume a minimum speed nobody knows.
 An upload is aborted instead once `stallTimeout` (5 minutes by default) passes without the HTTP client taking a byte of the blob or the server answering, as on a connection the network dropped without closing it.
 The error is `no progress for 300s`, and the attempt is retried with backoff.
@@ -356,7 +358,7 @@ UploadQueue(
   tickInterval: const Duration(seconds: 30),        // periodic retry scan
   initialBackoff: const Duration(seconds: 5),       // backoff floor
   maxBackoff: const Duration(minutes: 30),          // backoff ceiling
-  maxConcurrentUploads: 4,                          // attempts at once, the others wait their turn
+  maxConcurrentUploads: 4,                          // attempts sending at once, the others wait their turn
   checkUploadMinSize: 1024 * 1024,                  // BUD-06 check before sending blobs this big
   checkUploadTimeout: const Duration(seconds: 30),  // abort a BUD-06 check after this
   stallTimeout: defaultStallTimeout,                // abort an upload without progress for this, 5 minutes, none in a browser

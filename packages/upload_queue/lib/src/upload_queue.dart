@@ -147,8 +147,9 @@ class UploadQueue {
   /// both when it started and when it ended. An attempt [onlineSignal] shows
   /// offline is retried after [initialBackoff] without growing the backoff.
   ///
-  /// [maxConcurrentUploads] caps the attempts at once. The others wait their
-  /// turn. An attempt streams its blob to each server with
+  /// [maxConcurrentUploads] caps the attempts sending at once. The others
+  /// wait their turn once signed, so a signer waiting on its user holds back
+  /// no other record. An attempt streams its blob to each server with
   /// [BlossomCache.getStream], so it holds the blob in memory only when the
   /// cache or the HTTP client does: in a browser, `package:http` reads each
   /// request body whole.
@@ -511,7 +512,8 @@ class UploadQueue {
   /// Meant for user-triggered syncs, paired with [enqueue]. Records awaiting
   /// a [reupload] are included, and an attempt already in flight is awaited
   /// rather than duplicated. They take their turn within
-  /// `maxConcurrentUploads`, in the order they were queued. Narrowed to the
+  /// `maxConcurrentUploads`, in the order they were queued, but a record
+  /// whose signer has not answered lets the others go first. Narrowed to the
   /// records queued under [account] when given.
   Future<SyncReport> sync({String? account}) async {
     _ensureNotDisposed();
@@ -754,7 +756,7 @@ class UploadQueue {
         record = await _resolvePendingServerSet(record, stops.cancelled);
         if (record == null) return;
       }
-      await _withSlot(stops.cancelled, () => _push(key, stops));
+      await _push(key, stops);
     } finally {
       _inFlight.remove(key);
       _stops.remove(key);
@@ -788,7 +790,8 @@ class UploadQueue {
 
   /// Sends the record at [key] to the servers it still owes, but those
   /// waiting out their backoff, and to those `reupload` forced, then records
-  /// what the attempt did.
+  /// what the attempt did. Only the requests take an upload slot: a signer
+  /// waiting on its user holds back no other record.
   Future<void> _push(String key, Stops stops) async {
     final record = await _store.get(key);
     if (record == null || !record.toSend) return;
@@ -817,8 +820,8 @@ class UploadQueue {
       return;
     }
 
-    final startedOnline = _connectivity.signal;
-    final answersBefore = _connectivity.answers;
+    var startedOnline = _connectivity.signal;
+    var answersBefore = _connectivity.answers;
     final answers = <BlossomServerUrl, blossom.BlossomAnswer>{};
     Future<void> save(
       BlossomServerUrl server,
@@ -834,7 +837,18 @@ class UploadQueue {
     String? error;
     if (targets.isNotEmpty) {
       try {
-        await _delivery.send(record, targets, stops, save);
+        final authorized = await _delivery.authorize(
+          record,
+          targets,
+          stops.cancelled,
+        );
+        if (authorized != null) {
+          await _withSlot(stops.cancelled, () {
+            startedOnline = _connectivity.signal;
+            answersBefore = _connectivity.answers;
+            return _delivery.send(record, targets, authorized, stops, save);
+          });
+        }
         if (stops.cancelled.isCompleted) return;
       } catch (e) {
         if (stops.cancelled.isCompleted) return;

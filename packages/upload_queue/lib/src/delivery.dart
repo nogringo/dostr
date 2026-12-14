@@ -37,6 +37,10 @@ final class Stops {
   }
 }
 
+/// What an attempt needs before it sends anything: the size of the blob, and
+/// the header of the kind 24242 event authorizing its upload.
+typedef Authorized = ({int size, String header});
+
 /// The requests of the attempts of an `UploadQueue`: signs their
 /// authorization, checks a large blob with its servers (BUD-06), then sends
 /// it to them (BUD-02).
@@ -69,24 +73,36 @@ class Delivery {
        _stallTimeout = stallTimeout,
        _now = now;
 
-  /// Sends [record]'s blob to [targets], checking it with them first when it
-  /// is large. Hands each server's answer to [onAnswer] as soon as it comes
-  /// back, so a slower server never holds back the others. Returns early
-  /// once [stops] cancels it.
+  /// Authorizes the upload of [record]'s blob to [targets], once the blob is
+  /// found in the cache, so that no signer is asked for a blob that is gone.
+  /// Returns null when [cancellation] completes before the signer answers.
+  Future<Authorized?> authorize(
+    QueuedUpload record,
+    List<BlossomServerUrl> targets,
+    Completer<void> cancellation,
+  ) async {
+    final descriptor = await _cache.head(record.sha256);
+    if (descriptor == null) throw const _MissingBlob();
+    final header = await _header(record, targets, cancellation);
+    return header == null ? null : (size: descriptor.size, header: header);
+  }
+
+  /// Sends [record]'s blob to [targets] with [authorized], checking it with
+  /// them first when it is large. Hands each server's answer to [onAnswer]
+  /// as soon as it comes back, so a slower server never holds back the
+  /// others. Returns early once [stops] cancels it.
   Future<void> send(
     QueuedUpload record,
     List<BlossomServerUrl> targets,
+    Authorized authorized,
     Stops stops,
     Future<void> Function(BlossomServerUrl server, blossom.BlossomAnswer answer)
     onAnswer,
   ) async {
-    final descriptor = await _cache.head(record.sha256);
-    if (descriptor == null) throw const _MissingBlob();
-    final authorization = await _authorize(record, targets, stops.cancelled);
-    if (authorization == null) return;
-    final stopped = descriptor.size < _checkMinSize
+    final (:size, header: authorization) = authorized;
+    final stopped = size < _checkMinSize
         ? const <BlossomServerUrl, blossom.BlossomAnswer>{}
-        : await _check(record, targets, descriptor.size, authorization, stops);
+        : await _check(record, targets, size, authorization, stops);
     if (stops.cancelled.isCompleted) return;
     for (final MapEntry(key: server, value: answer) in stopped.entries) {
       await onAnswer(server, answer);
@@ -109,7 +125,7 @@ class Delivery {
                 _client,
                 server,
                 body: body,
-                size: descriptor.size,
+                size: size,
                 sha256: record.sha256,
                 contentType: record.contentType,
                 authorization: authorization,
@@ -130,7 +146,7 @@ class Delivery {
   /// attempt signed, see [Authorizations]. Otherwise signs one as [record]'s
   /// account, or as a new throwaway key for a record queued under none.
   /// Returns null when [cancellation] completes before the signer answers.
-  Future<String?> _authorize(
+  Future<String?> _header(
     QueuedUpload record,
     List<BlossomServerUrl> targets,
     Completer<void> cancellation,
