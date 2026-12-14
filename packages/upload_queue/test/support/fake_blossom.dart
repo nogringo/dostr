@@ -173,11 +173,14 @@ class FakeBlossom {
   static http.Response _status(int statusCode, String? reason) =>
       http.Response('', statusCode, headers: {'x-reason': ?reason});
 
+  /// Groups [requests] by authorization and blob, since an authorization
+  /// may cover the blobs of several records.
   List<FakeAttempt> _attempts(List<http.Request> requests) {
     final groups = <List<http.Request>>[];
     final latest = <String, List<http.Request>>{};
     for (final request in requests) {
-      final id = decodeAuthorization(request)['id'] as String;
+      final id =
+          '${decodeAuthorization(request)['id']}|${request.headers['x-sha-256']}';
       final group = latest[id];
       if (group == null || group.any((r) => r.url == request.url)) {
         groups.add(latest[id] = [request]);

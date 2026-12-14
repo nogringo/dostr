@@ -95,11 +95,11 @@ Set<String> serverDomains(Iterable<BlossomServerUrl> servers) => {
   for (final s in servers) Uri.parse(s).host,
 };
 
-/// The unsigned kind 24242 event authorizing an upload of [sha256] to the
-/// servers of [domains] (BUD-11).
+/// The unsigned kind 24242 event authorizing the upload of each blob of
+/// [sha256s] to the servers of [domains] (BUD-11).
 Nip01Event uploadAuthorization({
   required String pubkey,
-  required String sha256,
+  required List<String> sha256s,
   required Set<String> domains,
   required int createdAt,
   required Duration validity,
@@ -107,10 +107,12 @@ Nip01Event uploadAuthorization({
   pubkey: pubkey,
   kind: blossomAuthorizationKind,
   createdAt: createdAt,
-  content: 'Upload blob',
+  content: sha256s.length == 1
+      ? 'Upload blob'
+      : 'Upload ${sha256s.length} blobs',
   tags: [
     ['t', 'upload'],
-    ['x', sha256],
+    for (final sha256 in sha256s) ['x', sha256],
     ['expiration', '${createdAt + validity.inSeconds}'],
     for (final domain in domains) ['server', domain],
   ],

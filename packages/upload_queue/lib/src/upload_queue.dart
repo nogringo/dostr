@@ -64,8 +64,8 @@ final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 ///    once per server, BUD-06 `HEAD /upload`, then BUD-13 `PUT /<sha256>`
 ///    where the server takes it, else BUD-02 `PUT /upload`, or with
 ///    `mirrorMinSize` BUD-13 `POST /<sha256>` and BUD-04 `PUT /mirror`,
-///    authorized by a kind 24242 event, which the later attempts of a
-///    record queued under an account reuse for 12 hours.
+///    authorized by a kind 24242 event. One event covers up to 32 blobs of
+///    an account, and the attempts of their records reuse it for 12 hours.
 ///  - The signature has no timeout: a remote signer may wait on its user.
 ///    Nor has the upload, since a slow link may take hours: it ends when it
 ///    makes no progress for `stallTimeout`, when the network fails it, when
@@ -124,9 +124,10 @@ class UploadQueue {
   /// signed by `accounts.getAccount(account)`, whoever is logged in. Without
   /// it, queuing under an account throws a [StateError]. A record whose
   /// account is missing or cannot sign waits untouched until it can. One
-  /// whose signer turns the signature down, or whose request the app
-  /// cancels, settles as [QueuedUploadStatus.rejected], so that the signer is
-  /// not asked again.
+  /// signature covers up to 32 blobs of an account, so the records of an
+  /// account attempted together ask its signer once. A record whose signer
+  /// turns the signature down, or whose request the app cancels, settles as
+  /// [QueuedUploadStatus.rejected], so that the signer is not asked again.
   /// [signerFactory] makes the throwaway key each attempt of a record queued
   /// under no account signs with: without it, queuing such a record throws a
   /// [StateError].
@@ -257,6 +258,7 @@ class UploadQueue {
         stallTimeout: stallTimeout,
         mirrorMinSize: mirrorMinSize,
         now: _now,
+        activeOf: (account) => _store.findActive(account: account),
       ),
       connectivity: _connectivity,
       unreachable: _unreachable,

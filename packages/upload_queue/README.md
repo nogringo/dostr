@@ -7,7 +7,7 @@ A Blossom upload sends a blob to the servers you pick once. If the network is do
  - **Stored before sent.** `upload()` returns once the record is stored and the blob pinned, before any network attempt. Delivery goes on asynchronously, and resumes when a queue next opens the [store](#storage).
  - **Delivered to every server.** A record is `delivered` only once *every* server it targets has accepted the blob, and a server that accepted it stays counted. A partial success retries the servers still owed, with backoff.
  - **Servers found later.** Target an account's Blossom servers (kind 10063, BUD-03) with a [`dostr_url_set`](https://pub.dev/packages/dostr_url_set) `UrlSet`, offline included. The set is resolved once online, then frozen.
- - **Signed by the right account.** A record queued under an account is signed by it on every attempt, and waits while it cannot sign. A signature its signer turns down stops the upload rather than asking again. One queued under none is signed by a throwaway key.
+ - **Signed by the right account.** A record queued under an account is signed by it on every attempt, and waits while it cannot sign. One signature covers up to 32 blobs of an account, so a remote signer is asked once for a batch of uploads. A signature its signer turns down stops the upload rather than asking again. One queued under none is signed by a throwaway key.
  - **Gives up in the end.** A server that keeps failing while online is given up on after `giveUpAfter`, 7 days by default, so that the queue releases the blob's pin.
  - **Sent once, if you like.** With `mirrorMinSize`, a large blob leaves the device once: its other servers mirror it from the first (BUD-13, else BUD-04).
  - **Bounded.** At most `maxConcurrentUploads` attempts send at once, and one whose signer has not answered holds back none of them. Each one streams its blob from the cache to every server, so a cache that overrides `getStream` keeps a large blob out of memory. In a browser, `package:http` still reads each request body whole.
@@ -102,7 +102,7 @@ A set that needs a lookup, such as `UrlSet.blossom`, goes through the `serverLis
 
 ### Accounts
 
-A record queued under an `account` is signed by `accounts.getAccount(account)` on every attempt, whoever is logged in, and waits while that account cannot sign. If its signer turns the signature down, or the app cancels the request, the record settles as `rejected` rather than asking again: `upload` it again to ask again. `QueuedUpload.rejectionCauses` tells a server the signer or `giveUpAfter` cut off from one that refused the blob. One queued under none is signed by a throwaway key `signerFactory` makes. Call `clearLocalAccountData(account: ...)` on logout to remove the records of that account.
+A record queued under an `account` is signed by `accounts.getAccount(account)` on every attempt, whoever is logged in, and waits while that account cannot sign. One kind 24242 event covers up to 32 blobs of the account, and their attempts reuse it for 12 hours, so 50 photos queued offline ask the signer for 2 signatures once back online, not 50. If its signer turns the signature down, or the app cancels the request, the record settles as `rejected` rather than asking again: `upload` it again to ask again. `QueuedUpload.rejectionCauses` tells a server the signer or `giveUpAfter` cut off from one that refused the blob. One queued under none is signed by a throwaway key `signerFactory` makes. Call `clearLocalAccountData(account: ...)` on logout to remove the records of that account.
 
 ### Connectivity
 

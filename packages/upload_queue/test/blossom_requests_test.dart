@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:blossom_cache/blossom_cache.dart';
 import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_nip01/dostr_nip01.dart';
+import 'package:dostr_signer/dostr_signer.dart';
 import 'package:dostr_upload_queue/dostr_upload_queue.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
 import 'package:http/http.dart' as http;
@@ -220,6 +221,128 @@ void main() {
       expect(record.ackedServers, [_a]);
       expect(record.rejectedServers, {_a: 'HTTP 413'});
       expect((await cache.head(sha))!.pinned, isFalse);
+
+      await queue.dispose();
+    });
+  });
+
+  group('authorizations', () {
+    List<String> blobsOf(Map<String, dynamic> authorization) => [
+      for (final tag in authorization['tags'] as List)
+        if (tag[0] == 'x') tag[1] as String,
+    ];
+
+    Future<List<String>> queueBlobs(UploadQueue queue, int count) async {
+      final hashes = [sha, ...await putBlobs(cache, count - 1)];
+      for (final hash in hashes) {
+        await queue.enqueue(
+          hash,
+          serverSet: const UrlSet.explicit([_a]),
+          account: alice,
+        );
+      }
+      return hashes;
+    }
+
+    test('the records of an account share one authorization', () async {
+      fake.ackAll([_a]);
+      final queue = queueWith();
+      final hashes = await queueBlobs(queue, 3);
+
+      final report = await queue.sync();
+
+      expect(report.delivered, hasLength(3));
+      expect(accounts.signers[alice]!.signatures, 1);
+      expect({for (final call in fake.calls) call.header}, hasLength(1));
+      final authorization = fake.calls.first.authorization;
+      expect(authorization['content'], 'Upload 3 blobs');
+      expect(blobsOf(authorization), unorderedEquals(hashes));
+
+      await queue.dispose();
+    });
+
+    test('an authorization covers 32 blobs at most', () async {
+      fake.ackAll([_a]);
+      final queue = queueWith();
+      final hashes = await queueBlobs(queue, 40);
+
+      expect((await queue.sync()).delivered, hasLength(40));
+
+      expect(accounts.signers[alice]!.signatures, 2);
+      final covered = {
+        for (final call in fake.calls) call.header: blobsOf(call.authorization),
+      }.values;
+      expect(covered.map((blobs) => blobs.length), unorderedEquals([32, 8]));
+      expect(covered.expand((blobs) => blobs), unorderedEquals(hashes));
+
+      await queue.dispose();
+    });
+
+    test('a record queued after it gets one of its own', () async {
+      fake.ackAll([_a]);
+      final queue = queueWith();
+      final [first, second] = await queueBlobs(queue, 2);
+      await queue.sync();
+
+      final third = (await cache.put(
+        Uint8List.fromList([9]),
+        type: 'image/png',
+      )).sha256;
+      await queue.enqueue(
+        third,
+        serverSet: const UrlSet.explicit([_a]),
+        account: alice,
+      );
+      await queue.sync();
+
+      expect(accounts.signers[alice]!.signatures, 2);
+      expect(
+        blobsOf(fake.calls.first.authorization),
+        unorderedEquals([first, second]),
+      );
+      expect(blobsOf(fake.calls.last.authorization), [third]);
+
+      await queue.dispose();
+    });
+
+    test('a signer turning it down settles every record it covers', () async {
+      fake.ackAll([_a]);
+      accounts.signers[alice]!.error = SignerRequestRejectedException(
+        originalMessage: 'denied',
+      );
+      final queue = queueWith();
+      await queueBlobs(queue, 2);
+
+      final report = await queue.sync();
+
+      expect(report.rejected, hasLength(2));
+      for (final record in report.rejected) {
+        expect(record.rejectionCauses, {_a: RejectionCause.signer});
+      }
+      expect(fake.calls, isEmpty);
+
+      await queue.dispose();
+    });
+
+    test('a 401 to a shared one gives the record one of its own', () async {
+      fake.answer(_a, 401);
+      final queue = queueWith();
+      final hashes = await queueBlobs(queue, 2);
+
+      expect((await queue.sync()).failed, hasLength(2));
+      expect(accounts.signers[alice]!.signatures, 1);
+
+      fake.ackAll([_a]);
+      expect((await queue.sync()).delivered, hasLength(2));
+
+      expect(accounts.signers[alice]!.signatures, 3);
+      final retries = fake.calls.sublist(2);
+      expect(
+        [for (final call in retries) blobsOf(call.authorization)],
+        unorderedEquals([
+          for (final hash in hashes) [hash],
+        ]),
+      );
 
       await queue.dispose();
     });

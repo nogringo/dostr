@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:blossom_cache/blossom_cache.dart';
 import 'package:dostr_blossom_url/dostr_blossom_url.dart';
-import 'package:dostr_nip01/dostr_nip01.dart';
 import 'package:dostr_signer/dostr_signer.dart';
 import 'package:http/http.dart' as http;
 
@@ -37,9 +36,10 @@ final class Stops {
   }
 }
 
-/// What an attempt needs before it sends anything: the size of the blob, and
-/// the header of the kind 24242 event authorizing its upload.
-typedef Authorized = ({int size, String header});
+/// What an attempt needs before it sends anything: the size of the blob, the
+/// header of the kind 24242 event authorizing its upload, and whether that
+/// event covers other blobs too.
+typedef Authorized = ({int size, String header, bool shared});
 
 /// The requests of the attempts of an `UploadQueue`: signs their
 /// authorization, asks the servers which endpoints they take (BUD-01) and
@@ -55,6 +55,7 @@ class Delivery {
   final Duration? _stallTimeout;
   final int? _mirrorMinSize;
   final int Function() _now;
+  final Future<List<QueuedUpload>> Function(String account) _activeOf;
   final Authorizations _authorizations = Authorizations();
 
   /// The `OPTIONS /<sha256>` of each server, so that one is asked once
@@ -72,6 +73,8 @@ class Delivery {
   /// The servers that answered a BUD-04 mirror request as if they lacked it.
   final Set<BlossomServerUrl> _withoutLegacyMirror = {};
 
+  /// [activeOf] gives the records still to send of an account, in the order
+  /// they were queued, which an authorization of that account may cover.
   Delivery({
     required BlossomCache cache,
     required http.Client client,
@@ -82,6 +85,7 @@ class Delivery {
     required Duration? stallTimeout,
     required int? mirrorMinSize,
     required int Function() now,
+    required Future<List<QueuedUpload>> Function(String account) activeOf,
   }) : _cache = cache,
        _client = client,
        _accounts = accounts,
@@ -90,7 +94,8 @@ class Delivery {
        _checkTimeout = checkTimeout,
        _stallTimeout = stallTimeout,
        _mirrorMinSize = mirrorMinSize,
-       _now = now;
+       _now = now,
+       _activeOf = activeOf;
 
   /// Authorizes the upload of [record]'s blob to [targets], once the blob is
   /// found in the cache, so that no signer is asked for a blob that is gone.
@@ -103,7 +108,9 @@ class Delivery {
     final descriptor = await _cache.head(record.sha256);
     if (descriptor == null) throw const MissingBlob();
     final header = await _header(record, targets, cancellation);
-    return header == null ? null : (size: descriptor.size, header: header);
+    return header == null
+        ? null
+        : (size: descriptor.size, header: header.header, shared: header.shared);
   }
 
   /// Sends [record]'s blob to [targets] with [authorized], once each told
@@ -135,8 +142,19 @@ class Delivery {
       _discover(record, targets, stops),
     ).wait;
     if (stops.cancelled.isCompleted) return;
+
+    Future<void> answered(
+      BlossomServerUrl server,
+      blossom.BlossomAnswer answer,
+    ) {
+      if (answer.statusCode == 401 && authorized.shared) {
+        _authorizations.alone(record.key);
+      }
+      return onAnswer(server, answer);
+    }
+
     for (final MapEntry(key: server, value: answer) in stopped.entries) {
-      await onAnswer(server, answer);
+      await answered(server, answer);
     }
     final open = [
       for (final server in targets)
@@ -151,7 +169,7 @@ class Delivery {
         stops,
         onProgress == null ? null : (sent) => onProgress(server, sent),
       );
-      if (answer != null) await onAnswer(server, answer);
+      if (answer != null) await answered(server, answer);
       return answer;
     }
 
@@ -186,7 +204,7 @@ class Delivery {
       );
       if (answer == null) return;
       if (answer.isSuccess || answer.isRefusal) {
-        await onAnswer(server, answer);
+        await answered(server, answer);
       } else {
         await upload(server);
       }
@@ -312,49 +330,102 @@ class Delivery {
   }
 
   /// The header of the kind 24242 event every request of this attempt
-  /// carries. A record queued under an account reuses the one an earlier
-  /// attempt signed, see [Authorizations]. Otherwise signs one as [record]'s
-  /// account, or as a new throwaway key for a record queued under none.
-  /// Returns null when [cancellation] completes before the signer answers.
-  Future<String?> _header(
+  /// carries, and whether it covers other blobs. A record queued under an
+  /// account shares one with the other records of the account, see
+  /// [Authorizations]. One queued under none is signed by a new throwaway
+  /// key. Returns null when [cancellation] completes before the signer
+  /// answers.
+  Future<({String header, bool shared})?> _header(
     QueuedUpload record,
     List<BlossomServerUrl> targets,
     Completer<void> cancellation,
   ) async {
-    final now = _now();
     final domains = blossom.serverDomains(targets);
     final account = record.account;
-    if (account != null) {
-      if (_authorizations.reusable(record.key, domains, now)
-          case final header?) {
-        return header;
-      }
+    if (account == null) {
+      final signer = _signerFactory!.createWithNewKeyPair();
+      final header = await _orCancelled(
+        _sign(signer, signer.publicKey, [record.sha256], domains, _now()),
+        cancellation,
+      );
+      return header == null ? null : (header: header, shared: false);
     }
-    final signer = account == null
-        ? _signerFactory!.createWithNewKeyPair()
-        : _accounts?.getAccount(account) ??
-              (throw StateError('no account $account to sign with'));
+    final authorization = await _orCancelled(
+      _authorizations.cover(
+        account,
+        (key: record.key, sha256: record.sha256, domains: domains),
+        now: _now,
+        others: () => _coverable(account),
+        sign: (sha256s, domains, signedAt) async => _sign(
+          _accounts?.getAccount(account) ??
+              (throw StateError('no account $account to sign with')),
+          account,
+          sha256s,
+          domains,
+          signedAt,
+        ),
+      ),
+      cancellation,
+    );
+    if (authorization == null) return null;
+    final header = await _orCancelled(authorization.header, cancellation);
+    return header == null
+        ? null
+        : (header: header, shared: authorization.shared);
+  }
+
+  /// The blobs an authorization of [account] may cover besides the one it is
+  /// signed for: those of its records with servers to send to, the records
+  /// due first.
+  Future<List<Coverage>> _coverable(String account) async {
+    final now = _now();
+    final active = [
+      for (final record in await _activeOf(account))
+        if (record.pendingServerSet == null) record,
+    ];
+    return [
+      for (final due in [true, false])
+        for (final record in active)
+          if ((record.nextAttemptAt <= now) == due)
+            (
+              key: record.key,
+              sha256: record.sha256,
+              domains: blossom.serverDomains({
+                ...record.remainingServers,
+                ...?record.forcedServers,
+              }),
+            ),
+    ];
+  }
+
+  /// The header of the authorization of [sha256s] on [domains] that [signer]
+  /// signs as [pubkey] at [signedAt].
+  Future<String> _sign(
+    NostrSigner signer,
+    String pubkey,
+    List<String> sha256s,
+    Set<String> domains,
+    int signedAt,
+  ) async {
     final event = blossom.uploadAuthorization(
-      pubkey: account ?? signer.publicKey,
-      sha256: record.sha256,
+      pubkey: pubkey,
+      sha256s: sha256s,
       domains: domains,
-      createdAt: now ~/ 1000,
+      createdAt: signedAt ~/ 1000,
       validity: Authorizations.validity,
     );
-    final signed = await Future.any<Nip01Event?>([
-      signer.sign(event),
-      cancellation.future.then((_) => null),
-    ]);
-    if (signed == null) return null;
+    final signed = await signer.sign(event);
     if (signed.pubkey != event.pubkey) {
       throw StateError('signed as ${signed.pubkey} instead of ${event.pubkey}');
     }
-    final header = blossom.authorizationHeader(signed);
-    if (account != null) {
-      _authorizations.keep(record.key, header, domains, now);
-    }
-    return header;
+    return blossom.authorizationHeader(signed);
   }
+
+  /// [work], or null once [cancellation] completes first.
+  static Future<T?> _orCancelled<T extends Object>(
+    Future<T> work,
+    Completer<void> cancellation,
+  ) => Future.any<T?>([work, cancellation.future.then((_) => null)]);
 
   /// Asks the [targets] not asked yet which endpoints they take at
   /// `/<sha256>` (BUD-01). A server without an answer is asked again at the
