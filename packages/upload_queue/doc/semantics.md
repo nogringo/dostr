@@ -117,6 +117,12 @@ With a remote signer, that is one prompt per record every 12 hours at most, howe
 
 The signature has no timeout: a remote signer may wait for its user to approve. It takes no upload slot meanwhile, so the other records go ahead. Nor has the upload as a whole: a slow link, such as Tor, may take hours to send a large blob, and any deadline would assume a minimum speed nobody knows. An upload is aborted instead once `stallTimeout` (5 minutes by default) passes without the HTTP client taking a byte of the blob or the server answering, as on a connection the network dropped without closing it. The error is `no progress for 300s`, and the attempt is retried with backoff. In a browser, `package:http` takes the whole blob before sending it, so a slow upload would look stalled: `defaultStallTimeout` is null there. An upload also ends when the network fails it, when the device [goes offline](#connectivity), or when `remove`, a `clear*` method or `dispose` aborts it. `dispose` does not wait for a pending signature either. An attempt it aborts does not count: the answers it got are kept, and the record stays due for the next launch.
 
+## Progress
+
+`watchProgress(sha256, account:)` emits the `UploadProgress` of the attempt in flight for the record: the blob's `size`, and for each server the attempt sends it to, the bytes the HTTP client took so far. It emits at once when listened to, then each time the client takes a chunk, and null while no attempt sends the blob. It counts what the client took, not what the server received: in a browser, `package:http` takes the whole blob at once. The progress is kept in memory only, starts over with each attempt, and its stream ends with `dispose`.
+
+## Transport
+
 Pass an `httpClient` to choose the transport, for instance one with a proxy or custom certificates. It stays yours to close. A client the queue opened itself is closed by `dispose`.
 
 ## Connectivity

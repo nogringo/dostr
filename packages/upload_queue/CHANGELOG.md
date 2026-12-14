@@ -37,5 +37,6 @@
  - A device clock set back no longer holds back a record: a wait that ends further ahead than the longer of `initialBackoff` and `maxBackoff` is over.
  - `dispose` waits for the scans of due records and the writes to the store, so the database can be closed after it, and ends the streams of `watch` and `watchPending`.
  - Records stored by the shim 0.8.0 or older, which carry `pinnedByShim`, no longer have their pin moved to the queue's holder.
+ - `watchProgress` follows the bytes the attempt in flight sent each server, kept in memory only.
  - `sync(timeout:)` returns once `timeout` passes, the records whose attempt has not finished in `SyncReport.unfinished`.
  - `QueuedUpload` has `==`, `hashCode` and `toString`.

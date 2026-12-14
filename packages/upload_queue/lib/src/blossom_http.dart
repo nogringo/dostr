@@ -116,8 +116,8 @@ Future<BlossomAnswer> checkUpload(
 );
 
 /// Sends the [size] bytes of [body] to [server] (BUD-02), calling
-/// [onProgress] each time the client takes a chunk of it. Completing [abort]
-/// aborts the request.
+/// [onProgress] with the bytes the client took so far each time it takes a
+/// chunk. Completing [abort] aborts the request.
 Future<BlossomAnswer> upload(
   http.Client client,
   BlossomServerUrl server, {
@@ -127,17 +127,12 @@ Future<BlossomAnswer> upload(
   required String authorization,
   String? contentType,
   Future<void>? abort,
-  void Function()? onProgress,
+  void Function(int sent)? onProgress,
 }) => _answer(
   client,
   _StreamedPut(
       _uploadEndpoint(server),
-      onProgress == null
-          ? body
-          : body.map((chunk) {
-              onProgress();
-              return chunk;
-            }),
+      onProgress == null ? body : _counted(body, onProgress),
       abortTrigger: abort,
     )
     ..contentLength = size
@@ -150,6 +145,17 @@ Future<BlossomAnswer> upload(
 );
 
 Uri _uploadEndpoint(BlossomServerUrl server) => Uri.parse('$server/upload');
+
+Stream<List<int>> _counted(
+  Stream<List<int>> body,
+  void Function(int sent) onProgress,
+) {
+  var sent = 0;
+  return body.map((chunk) {
+    onProgress(sent += chunk.length);
+    return chunk;
+  });
+}
 
 /// A PUT that listens to its body only once the client sends it, unlike
 /// `http.StreamedRequest`, whose sink must be fed beforehand.

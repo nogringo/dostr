@@ -12,6 +12,7 @@ import 'queue_store.dart';
 import 'queued_upload.dart';
 import 'server_set_resolution.dart';
 import 'unreachable_servers.dart';
+import 'upload_progress.dart';
 import 'upload_slots.dart';
 
 /// How the network went during an attempt, see [Connectivity.during].
@@ -26,6 +27,7 @@ class AttemptRunner {
   final Connectivity _connectivity;
   final UnreachableServers _unreachable;
   final UploadSlots _slots;
+  final ProgressBoard _progress;
   final UrlListFn? _serverListFn;
   final Duration _initialBackoff;
   final Duration? _giveUpAfter;
@@ -43,6 +45,7 @@ class AttemptRunner {
     required Connectivity connectivity,
     required UnreachableServers unreachable,
     required UploadSlots slots,
+    required ProgressBoard progress,
     required UrlListFn? serverListFn,
     required Duration initialBackoff,
     required Duration? giveUpAfter,
@@ -55,6 +58,7 @@ class AttemptRunner {
        _connectivity = connectivity,
        _unreachable = unreachable,
        _slots = slots,
+       _progress = progress,
        _serverListFn = serverListFn,
        _initialBackoff = initialBackoff,
        _giveUpAfter = giveUpAfter,
@@ -144,7 +148,16 @@ class AttemptRunner {
             sent = _stillReachable(targets, forced, waiting);
             try {
               if (sent.isEmpty) return;
-              await _delivery.send(record, sent, authorized, stops, save);
+              _progress.start(key, authorized.size, sent);
+              await _delivery.send(
+                record,
+                sent,
+                authorized,
+                stops,
+                save,
+                onProgress: (server, bytes) =>
+                    _progress.update(key, server, bytes),
+              );
             } finally {
               // Before the slot goes to the next record, so that it skips
               // the servers this one found unreachable.
@@ -160,6 +173,8 @@ class AttemptRunner {
             e is SignerRequestRejectedException ||
             e is SignerRequestCancelledException;
         blobMissing = e is MissingBlob;
+      } finally {
+        _progress.end(key);
       }
     }
     final (:online, :offline) = network ?? observe();

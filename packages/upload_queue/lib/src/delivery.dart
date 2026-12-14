@@ -90,56 +90,80 @@ class Delivery {
   /// Sends [record]'s blob to [targets] with [authorized], checking it with
   /// them first when it is large. Hands each server's answer to [onAnswer]
   /// as soon as it comes back, so a slower server never holds back the
-  /// others. Returns early once [stops] cancels it.
+  /// others, and the bytes each upload sent so far to [onProgress]. Returns
+  /// early once [stops] cancels it.
   Future<void> send(
     QueuedUpload record,
     List<BlossomServerUrl> targets,
     Authorized authorized,
     Stops stops,
     Future<void> Function(BlossomServerUrl server, blossom.BlossomAnswer answer)
-    onAnswer,
-  ) async {
-    final (:size, header: authorization) = authorized;
+    onAnswer, {
+    void Function(BlossomServerUrl server, int sent)? onProgress,
+  }) async {
+    final size = authorized.size;
     final stopped = size < _checkMinSize
         ? const <BlossomServerUrl, blossom.BlossomAnswer>{}
-        : await _check(record, targets, size, authorization, stops);
+        : await _check(record, targets, size, authorized.header, stops);
     if (stops.cancelled.isCompleted) return;
     for (final MapEntry(key: server, value: answer) in stopped.entries) {
       await onAnswer(server, answer);
     }
-    final stall = switch (_stallTimeout) {
+    final open = [
+      for (final server in targets)
+        if (!stopped.containsKey(server)) server,
+    ];
+
+    Future<void> upload(BlossomServerUrl server) async {
+      final answer = await _upload(
+        record,
+        server,
+        authorized,
+        stops,
+        onProgress == null ? null : (sent) => onProgress(server, sent),
+      );
+      if (answer != null) await onAnswer(server, answer);
+    }
+
+    await Future.wait(open.map(upload));
+  }
+
+  /// Sends [record]'s blob to [server], aborted once it makes no progress for
+  /// `stallTimeout`. Resolves to null when [stops] cancels it.
+  Future<blossom.BlossomAnswer?> _upload(
+    QueuedUpload record,
+    BlossomServerUrl server,
+    Authorized authorized,
+    Stops stops,
+    void Function(int sent)? onProgress,
+  ) => _send(
+    (abort, progress) async {
+      final body = await _cache.getStream(record.sha256);
+      if (body == null) throw const MissingBlob();
+      return blossom.upload(
+        _client,
+        server,
+        body: body,
+        size: authorized.size,
+        sha256: record.sha256,
+        contentType: record.contentType,
+        authorization: authorized.header,
+        abort: abort,
+        onProgress: (sent) {
+          progress();
+          onProgress?.call(sent);
+        },
+      );
+    },
+    stops,
+    idle: switch (_stallTimeout) {
       final after? => (
         after: after,
         error: 'no progress for ${after.inSeconds}s',
       ),
       null => null,
-    };
-    await Future.wait([
-      for (final server in targets)
-        if (!stopped.containsKey(server))
-          _send(
-            (abort, progress) async {
-              final body = await _cache.getStream(record.sha256);
-              if (body == null) throw const MissingBlob();
-              return blossom.upload(
-                _client,
-                server,
-                body: body,
-                size: size,
-                sha256: record.sha256,
-                contentType: record.contentType,
-                authorization: authorization,
-                abort: abort,
-                onProgress: progress,
-              );
-            },
-            stops,
-            idle: stall,
-          ).then((answer) async {
-            if (answer != null) await onAnswer(server, answer);
-          }),
-    ]);
-  }
+    },
+  );
 
   /// The header of the kind 24242 event every request of this attempt
   /// carries. A record queued under an account reuses the one an earlier

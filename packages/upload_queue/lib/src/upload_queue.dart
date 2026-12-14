@@ -17,6 +17,7 @@ import 'queuing.dart';
 import 'server_set_resolution.dart';
 import 'sync_report.dart';
 import 'unreachable_servers.dart';
+import 'upload_progress.dart';
 import 'upload_queue_store.dart';
 import 'upload_slots.dart';
 
@@ -85,6 +86,7 @@ class UploadQueue {
   final void Function(Object error, StackTrace stackTrace)? _onError;
   final int Function() _now;
   final Connectivity _connectivity = Connectivity();
+  final ProgressBoard _progress = ProgressBoard();
   late final UnreachableServers _unreachable = UnreachableServers(_longestWait);
   late final AttemptRunner _runner;
 
@@ -245,6 +247,7 @@ class UploadQueue {
       connectivity: _connectivity,
       unreachable: _unreachable,
       slots: UploadSlots(maxConcurrentUploads),
+      progress: _progress,
       serverListFn: serverListFn,
       initialBackoff: initialBackoff,
       giveUpAfter: giveUpAfter,
@@ -551,6 +554,13 @@ class UploadQueue {
   /// Ends once the queue is disposed.
   Stream<List<QueuedUpload>> watchPending() => _store.watchPending();
 
+  /// How far the attempt in flight for `(sha256, account)` has sent its
+  /// blob: emits it at once, then each time it changes, and null while no
+  /// attempt sends the blob. Kept in memory only, and started over by each
+  /// attempt. Ends once the queue is disposed.
+  Stream<UploadProgress?> watchProgress(String sha256, {String? account}) =>
+      _progress.watch(QueuedUpload.keyFor(sha256: sha256, account: account));
+
   /// One-shot read of every record in the store, settled or not, across all
   /// accounts, in the order they were queued.
   Future<List<QueuedUpload>> listAll() => _store.findAll();
@@ -634,7 +644,7 @@ class UploadQueue {
   /// or a server set resolution still pending is not waited for. An aborted
   /// attempt does not count: the answers it got are kept, and the record
   /// stays due. Closes the HTTP client if the queue opened it. The streams
-  /// of [watch] and [watchPending] end.
+  /// of [watch], [watchPending] and [watchProgress] end.
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
@@ -647,6 +657,7 @@ class UploadQueue {
     await Future.wait(_inFlight.values.toList());
     await _store.idle;
     await _store.close();
+    await _progress.close();
     if (_ownsHttpClient) _httpClient.close();
   }
 

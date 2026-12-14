@@ -7,6 +7,7 @@ library;
 export 'src/memory_upload_queue_store.dart' show MemoryUploadQueueStore;
 export 'src/queued_upload.dart' show QueuedUploadStatus, QueuedUpload;
 export 'src/sync_report.dart' show SyncReport;
+export 'src/upload_progress.dart' show UploadProgress;
 export 'src/upload_queue.dart'
     show UploadQueue, defaultPinHolder, defaultStallTimeout;
 export 'src/upload_queue_store.dart' show UploadQueueStore;

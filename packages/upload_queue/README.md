@@ -117,6 +117,20 @@ UploadQueue(
 
 While it says offline, the periodic retries pause, and coming back online sends everything due at once. Without it, the queue assumes it is online.
 
+### Progress
+
+`watchProgress(sha256, account:)` follows the attempt sending a blob: the bytes each server took so far, out of `size`. It gives null while no attempt sends the blob.
+
+```dart
+queue.watchProgress(blob.sha256, account: pubkey).listen((progress) {
+  if (progress == null) return;
+  final sent = progress.sent.values.fold(0, max);
+  showProgress(sent / progress.size);
+});
+```
+
+The progress is kept in memory only, and starts over with each attempt.
+
 ### Sending on demand
 
 An app that only sends when asked, such as a CLI with `add` and `sync` commands, never calls `start()`. Each command is a short-lived process:
