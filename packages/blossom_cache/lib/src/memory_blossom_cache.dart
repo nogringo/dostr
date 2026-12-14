@@ -54,7 +54,11 @@ class MemoryBlossomCache extends BlossomCache {
   Future<bool> pin(
     String sha256, {
     String by = BlossomCache.defaultHolder,
-  }) async => _find(sha256)?.pinnedBy.add(by) ?? false;
+  }) async {
+    final entry = _find(sha256);
+    if (entry == null) throw StateError('blob $sha256 is not in the cache');
+    return entry.pinnedBy.add(by);
+  }
 
   @override
   Future<bool> unpin(
@@ -72,9 +76,9 @@ class MemoryBlossomCache extends BlossomCache {
   }
 
   @override
-  Future<List<BlobDescriptor>> list() async => [
+  Stream<BlobDescriptor> list() => Stream.fromIterable([
     for (final MapEntry(:key, :value) in _entries.entries) value.describe(key),
-  ];
+  ]);
 
   @override
   Future<void> clearAllLocalData() async => _entries.clear();

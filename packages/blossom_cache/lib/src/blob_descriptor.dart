@@ -1,7 +1,4 @@
 /// Metadata describing a blob stored in a [BlossomCache].
-///
-/// The shape mirrors the descriptor returned by Blossom servers (BUD-02), so
-/// it can be serialized over a protocol boundary if needed.
 class BlobDescriptor {
   /// The sha256 of the blob's bytes, lowercase hex.
   final String sha256;
@@ -12,7 +9,7 @@ class BlobDescriptor {
   /// MIME type, if known.
   final String? type;
 
-  /// When the blob was added to the cache.
+  /// When the blob was last put in the cache: putting it again refreshes it.
   final DateTime uploadedAt;
 
   /// Holders currently pinning this blob. Unmodifiable.
@@ -30,19 +27,9 @@ class BlobDescriptor {
     Set<String> pinnedBy = const {},
   }) : pinnedBy = Set.unmodifiable(pinnedBy);
 
-  /// JSON shape compatible with Blossom protocol responses. The `pinned`
-  /// field is a local extension and not part of the standard Blossom spec.
-  Map<String, Object?> toJson() => {
-    'sha256': sha256,
-    'size': size,
-    if (type != null) 'type': type,
-    'uploaded': uploadedAt.millisecondsSinceEpoch ~/ 1000,
-    if (pinned) 'pinned': true,
-  };
-
   /// A lossless, JSON-encodable map for backends that persist descriptors,
-  /// read back by [BlobDescriptor.fromMap]. Unlike [toJson], it keeps every
-  /// holder and microsecond precision. Dates are microseconds since epoch.
+  /// read back by [BlobDescriptor.fromMap]. It keeps every holder, and dates
+  /// as microseconds since epoch.
   Map<String, Object?> toMap() => {
     'sha256': sha256,
     'size': size,

@@ -114,7 +114,7 @@ void runBlossomCacheTestSuite({
             );
           }
         }
-        expect((await cache.list()).map(_fields), [_fields(stored)]);
+        expect((await cache.list().toList()).map(_fields), [_fields(stored)]);
       });
     });
 
@@ -141,7 +141,7 @@ void runBlossomCacheTestSuite({
           _mismatch(expected: _worldSha, actual: _helloSha),
         );
 
-        expect((await cache.list()).map(_fields), [_fields(stored)]);
+        expect((await cache.list().toList()).map(_fields), [_fields(stored)]);
         expect(await cache.get(_worldSha), _world);
       });
 
@@ -190,7 +190,7 @@ void runBlossomCacheTestSuite({
           expect(descriptor.size, 5);
           expect(descriptor.uploadedAt.toUtc(), _time(20));
           expect(await cache.get(_helloSha), _hello);
-          expect(await cache.list(), hasLength(1));
+          expect(await cache.list().toList(), hasLength(1));
         },
       );
 
@@ -257,7 +257,7 @@ void runBlossomCacheTestSuite({
           _mismatch(expected: _worldSha, actual: _helloSha),
         );
 
-        expect((await cache.list()).map(_fields), [_fields(stored)]);
+        expect((await cache.list().toList()).map(_fields), [_fields(stored)]);
         expect(await cache.get(_worldSha), _world);
       });
 
@@ -268,7 +268,7 @@ void runBlossomCacheTestSuite({
         chunks.add('he'.codeUnits);
         await pumpEventQueue();
         expect(await cache.head(_helloSha), isNull);
-        expect(await cache.list(), isEmpty);
+        expect(await cache.list().toList(), isEmpty);
 
         chunks.add('llo'.codeUnits);
         await chunks.close();
@@ -283,7 +283,7 @@ void runBlossomCacheTestSuite({
           throwsStateError,
         );
 
-        expect(await cache.list(), isEmpty);
+        expect(await cache.list().toList(), isEmpty);
       });
 
       test('leaves a blob as it was when the stream fails', () async {
@@ -402,7 +402,7 @@ void runBlossomCacheTestSuite({
         expect(await cache.delete(_helloSha), isFalse);
         expect(await cache.get(_helloSha), isNull);
         expect(await cache.head(_helloSha), isNull);
-        expect(await cache.list(), isEmpty);
+        expect(await cache.list().toList(), isEmpty);
       });
 
       test('ignores the pins', () async {
@@ -433,8 +433,8 @@ void runBlossomCacheTestSuite({
         );
       });
 
-      test('pin and unpin return false for a missing blob', () async {
-        expect(await cache.pin(_helloSha), isFalse);
+      test('pin throws for a missing blob, unpin returns false', () async {
+        await expectLater(cache.pin(_helloSha), throwsStateError);
         expect(await cache.unpin(_helloSha), isFalse);
         expect(await cache.head(_helloSha), isNull);
       });
@@ -472,7 +472,7 @@ void runBlossomCacheTestSuite({
 
     group('list', () {
       test('is empty for an empty cache', () async {
-        expect(await cache.list(), isEmpty);
+        expect(await cache.list().toList(), isEmpty);
       });
 
       test('gives the descriptor of every blob, as head does', () async {
@@ -483,7 +483,7 @@ void runBlossomCacheTestSuite({
         await _at(20, () => cache.put(_world));
 
         expect(
-          (await cache.list()).map(_fields),
+          (await cache.list().toList()).map(_fields),
           unorderedEquals([
             {
               'sha256': _helloSha,
@@ -511,7 +511,7 @@ void runBlossomCacheTestSuite({
 
         await cache.clearAllLocalData();
 
-        expect(await cache.list(), isEmpty);
+        expect(await cache.list().toList(), isEmpty);
         expect(await cache.get(_helloSha), isNull);
         expect(await cache.head(_worldSha), isNull);
       });
@@ -519,7 +519,7 @@ void runBlossomCacheTestSuite({
       test('does nothing on an empty cache', () async {
         await cache.clearAllLocalData();
 
-        expect(await cache.list(), isEmpty);
+        expect(await cache.list().toList(), isEmpty);
       });
 
       test('leaves the cache usable', () async {
@@ -553,11 +553,14 @@ void runBlossomCacheTestSuite({
         );
         await _at(30, () => cache.put(Uint8List(0)));
         await cache.pin(_helloSha, by: 'profile');
-        final before = (await cache.list()).map(_fields).toList();
+        final before = (await cache.list().toList()).map(_fields).toList();
 
         await reopen();
 
-        expect((await cache.list()).map(_fields), unorderedEquals(before));
+        expect(
+          (await cache.list().toList()).map(_fields),
+          unorderedEquals(before),
+        );
         expect(await cache.get(_helloSha), _hello);
         expect(await _read(await cache.getStream(_worldSha)), _world);
         expect(await cache.get(_emptySha), isEmpty);
@@ -603,7 +606,7 @@ void runBlossomCacheTestSuite({
 
         await reopen();
 
-        expect(await cache.list(), isEmpty);
+        expect(await cache.list().toList(), isEmpty);
       });
     }, skip: reopenCache == null ? 'no reopenCache given' : false);
   });

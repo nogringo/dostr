@@ -27,14 +27,14 @@ await cache.put(bytes, sha256: sha, type: 'image/png');
 
 final read = await cache.get(sha);    // Uint8List?
 final meta = await cache.head(sha);   // BlobDescriptor?, metadata only
-final all  = await cache.list();      // List<BlobDescriptor>
-await cache.delete(sha);              // bool, manual delete
+final all  = cache.list();            // Stream<BlobDescriptor>
 
 await cache.pin(sha);                 // protect from future auto-eviction
 await cache.unpin(sha);
 await cache.pin(sha, by: 'chat');     // pin on behalf of a holder
 await cache.unpinAll('chat');         // release every pin that holder has
 
+await cache.delete(sha);              // bool, manual delete, pins ignored
 await cache.clearAllLocalData();      // wipe everything, pinned included
 ```
 
@@ -72,6 +72,8 @@ The blob appears once the stream is done and its hash checked. If the stream fai
 A blob can be pinned by several holders. A backend that evicts on its own will not evict a blob while at least one holder pins it. Manual `delete` ignores pins and always removes the blob.
 
 A holder is any string you choose: a feature name, an account pubkey, etc. `pin` and `unpin` use `BlossomCache.defaultHolder` when none is given, which is enough for a single consumer.
+
+`pin` throws a `StateError` for a blob that is not in the cache. `put` with `pinBy` stores and pins a blob in one step, so a backend that evicts never sees it unpinned.
 
 ```dart
 // Avatar, evictable
@@ -114,10 +116,11 @@ Every implementation must follow these rules:
 - Changing the bytes given to `put` never changes the stored blob, and neither does changing the bytes `get` returns, which may be read-only.
 - `getStream` takes `start` and `end` like `List.sublist`, and its future throws a `RangeError` for a range outside the blob.
 - `delete` ignores pins. Eviction, if the backend does any, skips pinned blobs.
-- `pin` and `unpin` return `true` only when they changed something, and `false` for a missing blob. `unpinAll` returns the number of blobs that lost a pin.
+- `pin` and `unpin` return `true` only when they changed something. `pin` throws a `StateError` for a missing blob, and `unpin` returns `false`. `unpinAll` returns the number of blobs that lost a pin.
+- `list` streams the descriptor of every blob, in any order, as `head` gives it.
 - `clearAllLocalData` removes everything, pinned blobs included, and leaves the cache usable.
 - The current time is `clock.now()` of [`package:clock`](https://pub.dev/packages/clock), read when a method is called, so a test sets it with `withClock`.
 
-To persist descriptors, `BlobDescriptor.toMap` and `BlobDescriptor.fromMap` round-trip them through JSON, holders and microseconds included. `toJson` is the Blossom protocol shape and drops both.
+To persist descriptors, `BlobDescriptor.toMap` and `BlobDescriptor.fromMap` round-trip them through JSON, holders and microseconds included.
 
 `MemoryBlossomCache` is a short reference implementation. [`blossom_cache_test_suite`](https://pub.dev/packages/blossom_cache_test_suite) checks every rule above, and what your backend keeps once reopened: add it as a dev dependency and run `runBlossomCacheTestSuite` against your backend.

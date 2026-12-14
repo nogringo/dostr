@@ -104,7 +104,10 @@ abstract class BlossomCache {
 
   /// Pins the blob on behalf of [by]. A backend that evicts on its own skips
   /// a blob while at least one holder pins it. Returns `true` if [by] was
-  /// added, `false` if it already held a pin or the blob does not exist.
+  /// added, `false` if it already held a pin.
+  ///
+  /// Throws a [StateError] when the blob is not in the cache. [put] with
+  /// `pinBy` stores and pins a blob in one step.
   Future<bool> pin(String sha256, {String by = defaultHolder});
 
   /// Releases the pin held by [by]. The blob stays pinned if other holders
@@ -116,8 +119,10 @@ abstract class BlossomCache {
   /// the number of blobs that lost a pin.
   Future<int> unpinAll(String by);
 
-  /// Lists every blob descriptor currently held by the cache.
-  Future<List<BlobDescriptor>> list();
+  /// Streams the descriptor of every blob held by the cache, in no particular
+  /// order, so a backend can read them one at a time. A blob put or removed
+  /// while the stream runs may or may not appear.
+  Stream<BlobDescriptor> list();
 
   /// Removes every blob and its metadata, pinned ones included.
   ///

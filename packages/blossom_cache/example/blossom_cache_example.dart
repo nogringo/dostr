@@ -21,5 +21,5 @@ Future<void> main() async {
   await cache.pin(sha);
   print('Pinned: ${(await cache.head(sha))!.pinned}');
 
-  print('All blobs: ${(await cache.list()).length}');
+  print('All blobs: ${await cache.list().length}');
 }
