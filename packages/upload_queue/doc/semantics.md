@@ -149,7 +149,7 @@ An attempt counts as offline when no server answered while it ran and `onlineSig
 
 ## Unreachable servers
 
-A server found unreachable while online, without an answer or with a 502, 503 or 504, waits out a backoff of its own, whatever the record: the other records owed to it skip it meanwhile, with its error in `lastErrors`. So a dead server is tried once a round, not once per record. Without `onlineSignal`, a server counts as unreachable only while other servers answer, so an outage of the device is not blamed on the servers. Any other answer, a 500 included, ends the server's wait.
+A server found unreachable while online, without an answer or with a 502, 503 or 504, waits out a backoff of its own, whatever the record: the other records owed to it skip it meanwhile, with its error in `lastErrors`. So a dead server is tried once a round, not once per record. A server answering 429 (too many requests) waits the same way. When the answer carries a `Retry-After`, in seconds or as an HTTP date, the server waits that long instead, up to `maxBackoff`. Without `onlineSignal`, a server counts as unreachable only while other servers answer, so an outage of the device is not blamed on the servers. Any other answer, a 500 included, ends the server's wait.
 
 A record waiting for an upload slot checks again once it gets one, so it skips a server another record found unreachable meanwhile.
 

@@ -2,12 +2,13 @@ import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 
 import 'backoff.dart';
 
-/// A server found unreachable while online: how many rounds in a row, the
+/// A server found unavailable while online: how many rounds in a row, the
 /// last error, and when it can be tried again.
 typedef UnreachableServer = ({int failures, String error, int retryAt});
 
-/// The servers found unreachable while online, shared by every queued blob,
-/// so that a dead server is tried once a round rather than once per blob.
+/// The servers found unavailable while online, unreachable or asking for
+/// fewer requests, shared by every queued blob, so that such a server is
+/// tried once a round rather than once per blob.
 class UnreachableServers {
   /// The longest wait [failed] is given.
   final Duration longestWait;
@@ -25,21 +26,24 @@ class UnreachableServers {
         _ => null,
       };
 
-  /// Records that [server] could not be reached at [now]. Failures reported
+  /// Records that [server] was unavailable at [now]. Failures reported
   /// before its next try belong to the same round and count once. [delay]
-  /// gives the wait after a number of failures.
+  /// gives the wait after a number of failures, unless the server asked for
+  /// [wait], which stops at [longestWait].
   void failed(
     BlossomServerUrl server,
     String error,
     int now,
-    Duration Function(int failures) delay,
-  ) {
+    Duration Function(int failures) delay, {
+    Duration? wait,
+  }) {
     if (waiting(server, now) != null) return;
     final failures = (_servers[server]?.failures ?? 0) + 1;
+    final pause = wait ?? delay(failures);
     _servers[server] = (
       failures: failures,
       error: error,
-      retryAt: now + delay(failures).inMilliseconds,
+      retryAt: now + (pause < longestWait ? pause : longestWait).inMilliseconds,
     );
   }
 

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 import 'package:dostr_nip01/dostr_nip01.dart';
@@ -25,12 +26,16 @@ class BlossomAnswer {
   /// The http or https url the blob descriptor of a 2xx gives the blob.
   final String? url;
 
+  /// The server's `Retry-After` header, as it gave it.
+  final String? retryAfter;
+
   const BlossomAnswer({
     this.statusCode,
     this.reason,
     this.error,
     this.storedAs,
     this.url,
+    this.retryAfter,
   });
 
   /// A 2xx that stored the blob sent.
@@ -48,10 +53,11 @@ class BlossomAnswer {
   bool get isDenial =>
       statusCode == 401 || statusCode == 402 || statusCode == 403;
 
-  /// No answer, or one saying the server cannot be reached for now (502, 503
-  /// or 504).
-  bool get isUnreachable =>
+  /// No answer, or one saying the server takes no request for now: too many
+  /// requests (429), or unreachable (502, 503 or 504).
+  bool get isUnavailable =>
       statusCode == null ||
+      statusCode == 429 ||
       statusCode == 502 ||
       statusCode == 503 ||
       statusCode == 504;
@@ -250,11 +256,44 @@ Future<BlossomAnswer> _answer(
       reason: response.headers['x-reason'],
       storedAs: stored != null && stored.toLowerCase() != sent ? stored : null,
       url: descriptor?.url,
+      retryAfter: response.headers['retry-after'],
     );
   } catch (e) {
     return BlossomAnswer(error: e.toString());
   }
 }
+
+/// The wait the `Retry-After` header [retryAfter] asks for at [now], in
+/// seconds or as an HTTP date. Null when it is missing or unreadable.
+Duration? retryDelay(String? retryAfter, int now) {
+  if (retryAfter == null) return null;
+  final value = retryAfter.trim();
+  if (_digits.hasMatch(value)) {
+    return Duration(
+      seconds: min(int.tryParse(value) ?? _maxSeconds, _maxSeconds),
+    );
+  }
+  final date = _httpDate.firstMatch(value);
+  final month = _months.indexOf(date?[2] ?? '') + 1;
+  if (date == null || month == 0) return null;
+  final [day, year, hour, minute, second] = [
+    for (final group in [1, 3, 4, 5, 6]) int.parse(date[group]!),
+  ];
+  final at = DateTime.utc(year, month, day, hour, minute, second);
+  return Duration(milliseconds: max(0, at.millisecondsSinceEpoch - now));
+}
+
+final _digits = RegExp(r'^\d+$');
+
+/// Far beyond any wait the queue keeps, and far from overflowing a Duration.
+const _maxSeconds = 1 << 32;
+
+/// The IMF-fixdate form of an HTTP date (RFC 9110), the one senders use.
+final _httpDate = RegExp(
+  r'^[A-Za-z]{3}, (\d{2}) ([A-Za-z]{3}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$',
+);
+
+final _months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 
 bool _is2xx(int? code) => code != null && code >= 200 && code < 300;
 

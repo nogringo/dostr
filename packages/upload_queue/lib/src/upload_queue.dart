@@ -144,9 +144,10 @@ class UploadQueue {
   /// regardless of it. Without it, the queue assumes it is online.
   ///
   /// A server found unreachable while online, with no answer or a 502, 503
-  /// or 504, is not sent a blob again before its backoff runs out, whatever
-  /// the record: the others owed to it skip it meanwhile. So a dead server
-  /// is tried once a round, not once per record. An attempt counts as online
+  /// or 504, or answering 429, is not sent a blob again before its backoff
+  /// runs out, or the wait its `Retry-After` asks for, up to [maxBackoff],
+  /// whatever the record: the others owed to it skip it meanwhile. So a
+  /// dead server is tried once a round, not once per record. An attempt counts as online
   /// when a server answered while it ran, or when [onlineSignal] said so
   /// both when it started and when it ended. An attempt [onlineSignal] shows
   /// offline is retried after [initialBackoff] without growing the backoff.

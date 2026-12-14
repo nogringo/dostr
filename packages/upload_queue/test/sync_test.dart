@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:blossom_cache/blossom_cache.dart';
 import 'package:dostr_upload_queue/dostr_upload_queue.dart';
@@ -12,6 +11,7 @@ import 'support/helpers.dart';
 
 const _a = UrlSet.explicit(['https://a']);
 const _ab = UrlSet.explicit(['https://a', 'https://b']);
+const _b = UrlSet.explicit(['https://b']);
 
 void main() {
   late MemoryUploadQueueStore store;
@@ -48,12 +48,6 @@ void main() {
     now: now,
   );
 
-  /// Puts [count] more blobs in the cache and gives their hashes.
-  Future<List<String>> moreBlobs(int count) async => [
-    for (var i = 0; i < count; i++)
-      (await cache.put(Uint8List.fromList([i]), type: 'image/png')).sha256,
-  ];
-
   group('enqueue and sync', () {
     test('enqueue touches no network', () async {
       fake.ackAll(['https://a']);
@@ -73,7 +67,7 @@ void main() {
         ..ackAll(['https://a'])
         ..fail('https://b')
         ..answer('https://c', 413);
-      final [delivered, failed, rejected] = await moreBlobs(3);
+      final [delivered, failed, rejected] = await putBlobs(cache, 3);
       final queue = queueWith();
 
       await queue.enqueue(delivered, serverSet: _a);
@@ -235,7 +229,7 @@ void main() {
           await Future.delayed(const Duration(milliseconds: 10));
           running--;
         };
-      final hashes = await moreBlobs(6);
+      final hashes = await putBlobs(cache, 6);
       final queue = queueWith(maxConcurrentUploads: 2);
 
       for (final hash in hashes) {
@@ -272,7 +266,7 @@ void main() {
 
     test('sync reports in the order records were queued', () async {
       fake.ackAll(['https://a']);
-      final hashes = await moreBlobs(3);
+      final hashes = await putBlobs(cache, 3);
       final queue = queueWith(maxConcurrentUploads: 1);
 
       for (final hash in hashes.reversed) {
@@ -361,7 +355,7 @@ void main() {
         (r) => r.status == QueuedUploadStatus.delivered,
       );
 
-      final [later] = await moreBlobs(1);
+      final [later] = await putBlobs(cache, 1);
       await queue.enqueue(later, serverSet: _a);
       await waitFor(
         queue,
@@ -439,7 +433,7 @@ void main() {
     });
 
     test('going offline spares the requests sent afterwards', () async {
-      final [other] = await moreBlobs(1);
+      final [other] = await putBlobs(cache, 1);
       fake
         ..ackAll(['https://a'])
         ..beforeUpload = (_) => Completer<void>().future;
@@ -502,7 +496,7 @@ void main() {
 
       queue.start();
       await Future.delayed(const Duration(milliseconds: 10));
-      final [other] = await moreBlobs(1);
+      final [other] = await putBlobs(cache, 1);
       await queue.enqueue(sha, serverSet: _a);
       await queue.enqueue(other, serverSet: _a);
 
@@ -609,7 +603,7 @@ void main() {
           fake.ackAll(['https://a']);
           breakB(fake);
           final queue = queueWith();
-          final [other] = await moreBlobs(1);
+          final [other] = await putBlobs(cache, 1);
 
           await queue.upload(sha, serverSet: _ab);
           await waitFor(queue, sha, (r) => r.attempts == 1);
@@ -637,7 +631,7 @@ void main() {
         ..ackAll(['https://a'])
         ..answer('https://b', 503);
       final queue = queueWith(maxConcurrentUploads: 1);
-      final hashes = await moreBlobs(3);
+      final hashes = await putBlobs(cache, 3);
 
       for (final hash in hashes) {
         await queue.enqueue(hash, serverSet: _ab);
@@ -658,10 +652,45 @@ void main() {
       await queue.dispose();
     });
 
+    final retryAfters = <String, (String, Duration)>{
+      'for its Retry-After': ('120', const Duration(minutes: 2)),
+      'for maxBackoff at most': ('86400', const Duration(minutes: 30)),
+    };
+    for (final MapEntry(key: name, value: (retryAfter, wait))
+        in retryAfters.entries) {
+      test('a server answering 429 waits $name', () async {
+        const now = 1700000000000;
+        fake
+          ..ackAll(['https://a'])
+          ..answer('https://b', 429, headers: {'retry-after': retryAfter});
+        final queue = queueWith(now: () => now);
+        final [other] = await putBlobs(cache, 1);
+
+        await queue.upload(sha, serverSet: _ab);
+        await waitFor(queue, sha, (r) => r.attempts == 1);
+        await queue.upload(other, serverSet: _b);
+        final skipped = await waitFor(
+          queue,
+          other,
+          (r) => r.lastErrors.isNotEmpty,
+        );
+
+        expect(
+          fake.calls.where((c) => c.servers.contains('https://b')),
+          hasLength(1),
+        );
+        expect(skipped.attempts, 0);
+        expect(skipped.lastErrors, {'https://b': 'HTTP 429'});
+        expect(skipped.nextAttemptAt, now + wait.inMilliseconds);
+
+        await queue.dispose();
+      });
+    }
+
     test('without a sign of being online, each record tries it', () async {
       fake.fail('https://a');
       final queue = queueWith();
-      final [other] = await moreBlobs(1);
+      final [other] = await putBlobs(cache, 1);
 
       await queue.upload(sha, serverSet: _a);
       await waitFor(queue, sha, (r) => r.attempts == 1);
@@ -679,7 +708,7 @@ void main() {
         ..fail('https://b');
       final online = StreamController<bool>();
       final queue = queueWith(onlineSignal: online.stream);
-      final [other] = await moreBlobs(1);
+      final [other] = await putBlobs(cache, 1);
 
       queue.start();
       online.add(true);
@@ -896,7 +925,7 @@ void main() {
           tickInterval: const Duration(milliseconds: 10),
           now: () => clock,
         );
-        final [pending] = await moreBlobs(1);
+        final [pending] = await putBlobs(cache, 1);
 
         await queue.enqueue(sha, serverSet: _a);
         await queue.enqueue(
@@ -947,7 +976,7 @@ void main() {
         ..ackAll(['https://a'])
         ..answer('https://b', 500);
       final queue = queueWith();
-      final [pending, pushed] = await moreBlobs(2);
+      final [pending, pushed] = await putBlobs(cache, 2);
 
       await queue.enqueue(sha, serverSet: _a);
       await queue.enqueue(pushed, serverSet: _a);

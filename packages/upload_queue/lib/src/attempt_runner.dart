@@ -234,7 +234,7 @@ class AttemptRunner {
   }
 
   /// How the network went during an attempt that got [answers], and which
-  /// servers it found unreachable while online.
+  /// servers it found unavailable while online.
   Network _observe(
     Map<BlossomServerUrl, blossom.BlossomAnswer> answers,
     Stops stops, {
@@ -252,10 +252,16 @@ class AttemptRunner {
     final online = during.online && !wentOffline;
     final answeredAt = _now();
     for (final MapEntry(key: server, value: answer) in answers.entries) {
-      if (!answer.isUnreachable) {
+      if (!answer.isUnavailable) {
         _unreachable.forget(server);
       } else if (online) {
-        _unreachable.failed(server, '$answer', answeredAt, _backoff);
+        _unreachable.failed(
+          server,
+          '$answer',
+          answeredAt,
+          _backoff,
+          wait: blossom.retryDelay(answer.retryAfter, answeredAt),
+        );
       }
     }
     return (online: online, offline: during.offline || wentOffline);

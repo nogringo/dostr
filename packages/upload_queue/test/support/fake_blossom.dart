@@ -126,8 +126,13 @@ class FakeBlossom {
     responders[server] = () => throw http.ClientException(error);
   }
 
-  void answer(String server, int statusCode, {String? reason}) =>
-      responders[server] = () => _status(statusCode, reason);
+  void answer(
+    String server,
+    int statusCode, {
+    String? reason,
+    Map<String, String> headers = const {},
+  }) => responders[server] = () =>
+      http.Response('', statusCode, headers: {'x-reason': ?reason, ...headers});
 
   void answerCheck(String server, int statusCode, {String? reason}) =>
       checkResponders[server] = () => _status(statusCode, reason);

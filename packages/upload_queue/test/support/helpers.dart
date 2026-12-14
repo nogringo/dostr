@@ -25,6 +25,12 @@ Future<BlossomCache> openCache() async {
   return cache;
 }
 
+/// Puts [count] more blobs in [cache] and gives their hashes.
+Future<List<String>> putBlobs(BlossomCache cache, int count) async => [
+  for (var i = 0; i < count; i++)
+    (await cache.put(Uint8List.fromList([i]), type: 'image/png')).sha256,
+];
+
 /// A queue signing with [accounts] and throwaway BIP-340 keys.
 UploadQueue newQueue({
   required BlossomCache cache,
