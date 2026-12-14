@@ -29,6 +29,7 @@
  - An upload is aborted once `stallTimeout` passes without progress, 5 minutes by default and none in a browser, and going offline aborts the requests in flight, so a connection the network dropped no longer holds an upload slot until `dispose`.
  - A 401, 402 or 403 to the BUD-06 check holds back the upload to that server until the next attempt, instead of sending the blob for the same answer.
  - A 2xx whose blob descriptor names another sha256 refuses the blob for good: the server altered it before storing it.
+ - Settled records are removed `removeSettledAfter` after they settled, 30 days by default, where the shim kept them until removed, and `removeSettled` removes them on demand. Null keeps them.
  - A device clock set back no longer holds back a record: a wait that ends further ahead than the longer of `initialBackoff` and `maxBackoff` is over.
  - `dispose` waits for the scans of due records and the writes to the store, so the database can be closed after it, and ends the streams of `watch` and `watchPending`.
  - Records stored by the shim 0.8.0 or older, which carry `pinnedByShim`, no longer have their pin moved to the queue's holder.

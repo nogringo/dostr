@@ -31,6 +31,7 @@ void main() {
     Duration tickInterval = const Duration(seconds: 30),
     int maxConcurrentUploads = 4,
     Stream<bool>? onlineSignal,
+    Duration? removeSettledAfter = const Duration(days: 30),
     int Function()? now,
   }) => newQueue(
     cache: cache,
@@ -41,6 +42,7 @@ void main() {
     tickInterval: tickInterval,
     maxConcurrentUploads: maxConcurrentUploads,
     onlineSignal: onlineSignal,
+    removeSettledAfter: removeSettledAfter,
     now: now,
   );
 
@@ -662,6 +664,94 @@ void main() {
       final retried = await waitFor(queue, sha, (r) => r.attempts == 6);
       expect(retried.onlineFailures, 1);
       expect(retried.nextAttemptAt - clock, 10000);
+
+      await queue.dispose();
+    });
+  });
+
+  group('removing settled records', () {
+    test(
+      'ticks remove those settled longer than removeSettledAfter ago',
+      () async {
+        var clock = 1700000000000;
+        fake
+          ..ackAll(['https://a'])
+          ..answer('https://b', 500);
+        final queue = queueWith(
+          tickInterval: const Duration(milliseconds: 10),
+          now: () => clock,
+        );
+        final [pending] = await moreBlobs(1);
+
+        await queue.enqueue(sha256: sha, serverSet: _a);
+        await queue.enqueue(
+          sha256: pending,
+          serverSet: const UrlSet.explicit(['https://b']),
+        );
+        await queue.sync();
+
+        clock += const Duration(days: 30).inMilliseconds;
+        queue.start();
+        await Future.delayed(const Duration(milliseconds: 50));
+        expect(await queue.get(sha), isNotNull, reason: 'not longer ago yet');
+
+        clock += 1;
+        for (var i = 0; i < 100 && await queue.get(sha) != null; i++) {
+          await Future.delayed(const Duration(milliseconds: 5));
+        }
+        expect(await queue.get(sha), isNull);
+        expect(await queue.get(pending), isNotNull);
+        expect((await storedMaps(store)).keys, [pending]);
+
+        await queue.dispose();
+      },
+    );
+
+    test('removeSettledAfter null keeps them', () async {
+      var clock = 1700000000000;
+      fake.ackAll(['https://a']);
+      final queue = queueWith(
+        tickInterval: const Duration(milliseconds: 10),
+        removeSettledAfter: null,
+        now: () => clock,
+      );
+
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.sync();
+      clock += const Duration(days: 3650).inMilliseconds;
+      queue.start();
+      await Future.delayed(const Duration(milliseconds: 50));
+
+      expect(await queue.get(sha), isNotNull);
+
+      await queue.dispose();
+    });
+
+    test('removeSettled keeps pending records and pushes owed', () async {
+      fake
+        ..ackAll(['https://a'])
+        ..answer('https://b', 500);
+      final queue = queueWith();
+      final [pending, pushed] = await moreBlobs(2);
+
+      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha256: pushed, serverSet: _a);
+      await queue.enqueue(
+        sha256: pending,
+        serverSet: const UrlSet.explicit(['https://b']),
+      );
+      await queue.sync();
+      fake.answer('https://a', 500);
+      await queue.reupload(pushed);
+      await waitFor(queue, pushed, (r) => r.attempts == 2);
+
+      await queue.removeSettled(
+        settledBefore: DateTime.now().add(const Duration(days: 1)),
+      );
+
+      expect(await queue.get(sha), isNull);
+      expect(await queue.get(pending), isNotNull);
+      expect(await queue.get(pushed), isNotNull);
 
       await queue.dispose();
     });

@@ -48,8 +48,10 @@ final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 ///    each `pending` record until every server has accepted the blob or
 ///    refused it for good, with an HTTP 413 or 415, or by storing another
 ///    blob in its place.
-///  - Records are never removed on their own: `remove`,
-///    `clearLocalAccountData` and `clearAllLocalData` remove them.
+///  - Settled records are removed `removeSettledAfter` after they settled,
+///    30 days by default. Null keeps them for `reupload` until `remove`,
+///    `removeSettled`, `clearLocalAccountData` or `clearAllLocalData`
+///    removes them.
 ///  - A record queued under an account is signed by that account on every
 ///    attempt, and waits rather than being signed by anyone else while that
 ///    account cannot sign. A record queued under none is signed by a
@@ -80,6 +82,7 @@ class UploadQueue {
   /// The longest wait the queue sets, see [waitOver].
   final Duration _longestWait;
   late final Delivery _delivery;
+  final Duration? _removeSettledAfter;
   final UploadSlots _slots;
   final void Function(Object error, StackTrace stackTrace)? _onError;
   final Random _random;
@@ -161,6 +164,10 @@ class UploadQueue {
   /// only a hint: when it fails, gets no answer within [checkUploadTimeout],
   /// or a server does not support it, the upload goes ahead.
   ///
+  /// [removeSettledAfter] removes each record once it settled longer ago, as
+  /// [removeSettled] does, at each tick: 30 days by default. Null keeps the
+  /// records until removed.
+  ///
   /// The queue schedules with the wall clock of [now]. A wait that ends
   /// further ahead than the longer of [initialBackoff] and [maxBackoff] means
   /// the clock was set back, and is over.
@@ -186,6 +193,7 @@ class UploadQueue {
     int checkUploadMinSize = 1024 * 1024,
     Duration checkUploadTimeout = const Duration(seconds: 30),
     Duration? stallTimeout = defaultStallTimeout,
+    Duration? removeSettledAfter = const Duration(days: 30),
     void Function(Object error, StackTrace stackTrace)? onError,
     Random? random,
     int Function()? now,
@@ -205,6 +213,7 @@ class UploadQueue {
        _initialBackoff = initialBackoff,
        _maxBackoff = maxBackoff,
        _longestWait = initialBackoff > maxBackoff ? initialBackoff : maxBackoff,
+       _removeSettledAfter = removeSettledAfter,
        _slots = UploadSlots(maxConcurrentUploads),
        _onError = onError,
        _random = random ?? Random(),
@@ -615,6 +624,15 @@ class UploadQueue {
     );
   }
 
+  /// Removes the records that settled before [settledBefore], across all
+  /// accounts: delivered or rejected before that date (see
+  /// [QueuedUpload.deliveredAt]), unless a [reupload] push still owes an
+  /// answer. Pending records stay, and the blobs stay in the cache.
+  Future<void> removeSettled({required DateTime settledBefore}) {
+    _ensureNotDisposed();
+    return _removeSettledBefore(settledBefore.millisecondsSinceEpoch);
+  }
+
   /// Starts the periodic retry timer and replays anything already due. Also
   /// subscribes to the online signal. Idempotent: calling it more than once
   /// is a no-op.
@@ -665,9 +683,22 @@ class UploadQueue {
   }
 
   void _periodicTick() {
-    if (_disposed || _connectivity.knownOffline) return;
+    if (_disposed) return;
+    if (_removeSettledAfter case final after?) {
+      _background(_removeSettledBefore(_now() - after.inMilliseconds));
+    }
+    if (_connectivity.knownOffline) return;
     _background(_tick());
   }
+
+  Future<void> _removeSettledBefore(int settledBefore) => _store.deleteSettled(
+    settledBefore: settledBefore,
+    afterDeleted: (deleted) async {
+      for (final (:sha256, :account) in deleted) {
+        await _cache.unpin(sha256, by: _holderFor(account));
+      }
+    },
+  );
 
   Future<void> _tick() {
     if (_disposed) return Future.value();

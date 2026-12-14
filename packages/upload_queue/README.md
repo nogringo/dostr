@@ -213,6 +213,11 @@ Both reset the [backoff](#backoff).
 
 ### Removing records
 
+A settled record, `delivered` or `rejected`, is removed `removeSettledAfter` after its `deliveredAt`, 30 days by default, at a periodic tick, unless a `reupload` push still owes an answer.
+Pass `removeSettledAfter: null` to keep the records until you remove them, for a `reupload` months later for instance.
+A record queued again after its removal starts over, and sends the blob to every server again.
+
+ - `removeSettled(settledBefore: ...)` deletes the records settled before that date, as the ticks do. An app that never calls `start()` calls it itself.
  - `remove(sha256, account: ...)` deletes that one record, settled or not, and returns it, or `null` if there is none. An attempt in flight is aborted, and the record stays gone.
  - `clearLocalAccountData(account: ...)` deletes every record queued under that account, settled or not. Other accounts and records without an account are untouched.
  - `clearAllLocalData()` deletes every record.
@@ -338,7 +343,6 @@ Without `onError`, these errors are uncaught errors of the zone, which end a Dar
  - **It never hashes.** The caller gives the sha256, which `BlossomCache.put` computes by default.
  - **It never uses BUD-05 `/media`.** The server would re-encode the blob and change its sha256.
  - **It never mirrors (BUD-04)** from one server to another: each server gets the blob from the device.
- - **It never removes a record on its own.** Even after full delivery, the record stays in the store until `remove`, `clearLocalAccountData` or `clearAllLocalData`, so it can be reuploaded later, to a server found later for instance.
  - **It never shares its store.** Two queues on one database, in two isolates for instance, undo each other's writes: see [Storage](#storage).
  - **It does not give up on other failures.** Only a refusal for good stops it for a server. Anything else, such as a server that is down or asks for payment, is retried forever with exponential backoff. Inspect `QueuedUpload.lastErrors` and call `remove` if needed.
 
@@ -356,6 +360,7 @@ UploadQueue(
   checkUploadMinSize: 1024 * 1024,                  // BUD-06 check before sending blobs this big
   checkUploadTimeout: const Duration(seconds: 30),  // abort a BUD-06 check after this
   stallTimeout: defaultStallTimeout,                // abort an upload without progress for this, 5 minutes, none in a browser
+  removeSettledAfter: const Duration(days: 30),     // remove a settled record this long after, null to keep it
 );
 ```
 
@@ -391,6 +396,7 @@ The other renames and API changes:
  - `UploadQueueStore` keeps maps of JSON-compatible values, and the queue does the rest: it has no `name`, `update`, `watch` or `watchPending`. `SembastUploadQueueStore(db, storeName: storeName)` of [`dostr_upload_queue_sembast`](https://pub.dev/packages/dostr_upload_queue_sembast) reads the queue the shim stored, and `InMemoryUploadQueueStore` is `MemoryUploadQueueStore`.
  - The shim pinned under `blossom_upload_queue_shim:<name>`, the name of its store. Pass `pinHolder: 'blossom_upload_queue_shim:blob_uploads'`, or your `storeName` in place of `blob_uploads`, so the queue releases the pins of the records the shim queued.
  - `sync(concurrency:)` is `maxConcurrentUploads` on the constructor, 4 by default, which caps every attempt, not only those of `sync`.
+ - The shim kept settled records until removed. The queue removes them 30 days after they settled: pass `removeSettledAfter: null` to keep them.
  - `watchPending` takes no `pubkey`: filter on `QueuedUpload.account`.
  - `UrlSet` comes from `dostr_url_set`, which this package does not re-export.
  - `QueuedUpload.servers`, `ackedServers`, `forcedServers` and the keys of `lastErrors` and `rejectedServers` are `BlossomServerUrl`s.

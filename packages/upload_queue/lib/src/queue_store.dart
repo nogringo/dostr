@@ -9,6 +9,7 @@ typedef AfterStored = Future<void> Function(QueuedUpload stored);
 
 /// What the queue keeps in memory of a stored record, whatever its status.
 final class _Summary {
+  final String sha256;
   final String? account;
   final int createdAt;
 
@@ -16,7 +17,17 @@ final class _Summary {
   /// between records queued in the same millisecond.
   final int sequence;
 
-  const _Summary(this.account, this.createdAt, this.sequence);
+  /// [QueuedUpload.deliveredAt] once the record is no longer to send, null
+  /// before.
+  final int? settledAt;
+
+  const _Summary(
+    this.sha256,
+    this.account,
+    this.createdAt,
+    this.sequence,
+    this.settledAt,
+  );
 }
 
 /// The records of an [UploadQueueStore], read once. The records still to
@@ -126,6 +137,24 @@ class QueueStore {
     ];
     await _remove(keys);
     await afterDeleted?.call(keys);
+  });
+
+  /// Deletes the records settled before [settledBefore], those a `reupload`
+  /// push still owes excepted, then runs [afterDeleted] with them before the
+  /// next write starts.
+  Future<void> deleteSettled({
+    required int settledBefore,
+    Future<void> Function(List<({String sha256, String? account})> deleted)?
+    afterDeleted,
+  }) => _serialized(() async {
+    final deleted = {
+      for (final MapEntry(:key, :value) in _summaries.entries)
+        if (value.settledAt case final settledAt?
+            when settledAt < settledBefore && !_active.containsKey(key))
+          key: (sha256: value.sha256, account: value.account),
+    };
+    await _remove(deleted.keys.toList());
+    if (deleted.isNotEmpty) await afterDeleted?.call([...deleted.values]);
   });
 
   /// Deletes every record, then runs [afterDeleted] before the next write
@@ -318,9 +347,11 @@ class QueueStore {
   void _set(QueuedUpload record) {
     final key = record.key;
     _summaries[key] = _Summary(
+      record.sha256,
       record.account,
       record.createdAt,
       _summaries[key]?.sequence ?? _nextSequence++,
+      record.toSend ? null : record.deliveredAt,
     );
     if (record.toSend) {
       _active[key] = record;
