@@ -206,6 +206,24 @@ void main() {
       await queue.dispose();
     });
 
+    test('sync returns at its timeout, with the attempts unfinished', () async {
+      fake.ackAll(['https://a']);
+      accounts.signers[alice]!.gate = Completer<void>().future;
+      final queue = queueWith();
+
+      await queue.enqueue(sha, serverSet: _a, account: alice);
+      await queue.enqueue(sha, serverSet: _a, account: bob);
+      final report = await queue.sync(
+        timeout: const Duration(milliseconds: 50),
+      );
+
+      expect(report.delivered.single.account, bob);
+      expect(report.unfinished.single.account, alice);
+      expect(report.failed, isEmpty);
+
+      await queue.dispose();
+    });
+
     test('attempts never exceed maxConcurrentUploads', () async {
       var running = 0;
       var peak = 0;

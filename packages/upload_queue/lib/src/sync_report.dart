@@ -20,10 +20,16 @@ class SyncReport {
   /// account is missing from the queue's accounts or cannot sign.
   final List<QueuedUpload> skipped;
 
+  /// Records whose attempt had not finished when the `timeout` of
+  /// `UploadQueue.sync` passed, such as one whose signer has not answered.
+  /// The attempt goes on in the background.
+  final List<QueuedUpload> unfinished;
+
   const SyncReport({
     required this.delivered,
     required this.failed,
     required this.rejected,
     required this.skipped,
+    this.unfinished = const [],
   });
 }

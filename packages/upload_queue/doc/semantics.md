@@ -49,7 +49,7 @@ A record queued under no account is signed by a key `signerFactory` makes for ea
 
 Forces an immediate scan of due records, bypassing the online signal. Use it as an explicit override (e.g. when the user pulls to refresh). Records waiting out their backoff are left for later: use `sync()` to attempt them too.
 
-## `sync({String? account})`
+## `sync({String? account, Duration? timeout})`
 
 Attempts every pending record once, plus those awaiting a `reupload`, ignoring both the backoff, that of the [unreachable servers](#unreachable-servers) included, and the online signal. Unlike `retryNow()`, it completes only when every attempt has finished, and returns a `SyncReport`:
 
@@ -59,6 +59,8 @@ Attempts every pending record once, plus those awaiting a `reupload`, ignoring b
  - `skipped`: not attempted, because the record's account cannot sign right now.
 
 The attempts take their turn within `maxConcurrentUploads`, in the order the records were queued. A record whose signer has not answered lets the others go first. An attempt already in flight is awaited, not duplicated. Pass `account` to sync the records of one account only.
+
+Neither a signature nor a [server set](#server-sets) lookup has a timeout, so a remote signer that never answers holds `sync` back. Pass `timeout` to return once it passes: the records whose attempt has not finished by then are in `unfinished`, and their attempts go on in the background, or end with `dispose`.
 
 ## `reupload(sha256, {String? account, String? server})`
 

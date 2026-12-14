@@ -481,7 +481,12 @@ class UploadQueue {
   /// `maxConcurrentUploads`, in the order they were queued, but a record
   /// whose signer has not answered lets the others go first. Narrowed to the
   /// records queued under [account] when given.
-  Future<SyncReport> sync({String? account}) async {
+  ///
+  /// Neither a signature nor a server set lookup has a timeout, so a remote
+  /// signer that never answers holds `sync` back. Give a [timeout] to return
+  /// once it passes: the attempts not finished by then go on in the
+  /// background, and their records are in [SyncReport.unfinished].
+  Future<SyncReport> sync({String? account, Duration? timeout}) async {
     _ensureNotDisposed();
     _unreachable.clear();
     final queued = await _store.findActive(account: account);
@@ -493,21 +498,29 @@ class UploadQueue {
       for (final record in queued)
         if (!_canSign(record)) record,
     ];
-    await Future.wait([
+    final finished = <String>{};
+    final attempts = Future.wait([
       for (final record in attempted)
-        (_inFlight[record.key] ?? _attempt(record.key)).then(
-          (_) {},
-          onError: _onError,
-        ),
+        (_inFlight[record.key] ?? _attempt(record.key))
+            .then((_) {}, onError: _onError)
+            .whenComplete(() => finished.add(record.key)),
     ]);
+    if (timeout == null) {
+      await attempts;
+    } else {
+      await attempts.timeout(timeout, onTimeout: () => const []);
+    }
 
     final delivered = <QueuedUpload>[];
     final failed = <QueuedUpload>[];
     final rejected = <QueuedUpload>[];
+    final unfinished = <QueuedUpload>[];
     for (final record in attempted) {
       final current = await _store.get(record.key);
       if (current == null) continue;
-      final bucket = current.toSend
+      final bucket = !finished.contains(record.key)
+          ? unfinished
+          : current.toSend
           ? failed
           : current.status == QueuedUploadStatus.rejected
           ? rejected
@@ -519,6 +532,7 @@ class UploadQueue {
       failed: failed,
       rejected: rejected,
       skipped: skipped,
+      unfinished: unfinished,
     );
   }
 

@@ -139,7 +139,7 @@ for (final record in report.failed) {
 await queue.dispose();
 ```
 
-`sync` attempts every pending record once, whatever its backoff, and sorts them in its `SyncReport` into `delivered`, `failed`, `rejected` and `skipped`.
+`sync` attempts every pending record once, whatever its backoff, and sorts them in its `SyncReport` into `delivered`, `failed`, `rejected` and `skipped`. A signature has no timeout, so a remote signer that never answers holds `sync` back: pass `timeout` to return once it passes, the records still attempted in `unfinished`.
 
 ### Removing records
 
