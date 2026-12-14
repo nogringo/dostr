@@ -45,7 +45,7 @@ class MemoryBlossomCache extends BlossomCache {
     final entry = _Entry(
       existing?.bytes ?? Uint8List.fromList(bytes).asUnmodifiableView(),
       type ?? existing?.type,
-      clock.now().toUtc(),
+      clock.now(),
       {...?existing?.pinnedBy, ?pinBy},
     );
     _entries[key] = entry;
@@ -109,6 +109,9 @@ class MemoryBlossomCache extends BlossomCache {
   Stream<BlobDescriptor> list() => Stream.fromIterable([
     for (final MapEntry(:key, :value) in _entries.entries) value.describe(key),
   ]);
+
+  @override
+  Future<int> usage() async => _size;
 
   @override
   Future<void> clearAllLocalData() async {

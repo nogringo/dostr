@@ -30,6 +30,7 @@ await cache.put(bytes, sha256: sha, type: 'image/png');
 final read = await cache.get(sha);    // Uint8List?
 final meta = await cache.head(sha);   // BlobDescriptor?, metadata only
 final all  = cache.list();            // Stream<BlobDescriptor>
+final used = await cache.usage();     // int, bytes of all the blobs
 
 await cache.pin(sha);                 // protect from future auto-eviction
 await cache.unpin(sha);
@@ -73,6 +74,8 @@ The blob appears once the stream is done and its hash checked. If the stream fai
 
 `start` and `end` work like in `List.sublist`: `end` is exclusive and defaults to the blob's size, and a range outside the blob throws a `RangeError`.
 
+A blob removed before its stream is done, by `delete`, `clearAllLocalData` or an eviction, may end the stream with an error. Pin a blob to keep it from eviction while you read it.
+
 `MemoryBlossomCache` uses the default implementations, which go through `put` and `get` and hold the whole blob in memory. A persistent backend overrides them to stream from its storage, as `blossom_cache_sembast` does.
 
 ## Pinning
@@ -109,7 +112,7 @@ Re-putting a blob keeps its existing holders. `BlobDescriptor.pinnedBy` lists th
 
 ## Custom backends
 
-Extend `BlossomCache` and implement its nine abstract methods against the storage of your choice: `put`, `get`, `head`, `delete`, `pin`, `unpin`, `unpinAll`, `list`, `clearAllLocalData`. `putStream` and `getStream` have defaults built on `put` and `get`: override them when your storage can stream.
+Extend `BlossomCache` and implement its nine abstract methods against the storage of your choice: `put`, `get`, `head`, `delete`, `pin`, `unpin`, `unpinAll`, `list`, `clearAllLocalData`. `putStream` and `getStream` have defaults built on `put` and `get`: override them when your storage can stream. `usage` has a default built on `list`: override it when your storage keeps a total.
 
 Extend rather than implement: methods added in later versions come with a default, so a backend that extends keeps compiling.
 
@@ -123,10 +126,11 @@ Every implementation must follow these rules:
 - Putting a blob already stored keeps its bytes, refreshes `storedAt`, replaces the type only when one is given, and keeps the existing holders, plus `pinBy` if set.
 - `putStream` shows the blob only once the stream is done and its hash checked. If the stream fails, the cache is left as it was and the future completes with the stream's error.
 - Changing the bytes given to `put` never changes the stored blob, and neither does changing the bytes `get` returns, which may be read-only.
-- `getStream` takes `start` and `end` like `List.sublist`, and its future throws a `RangeError` for a range outside the blob.
+- `getStream` takes `start` and `end` like `List.sublist`, and its future throws a `RangeError` for a range outside the blob. Its stream gives every byte of the range. If the blob is removed before the stream is done, the stream may end with an error instead, never with fewer bytes.
 - `delete` ignores pins. Eviction, if the backend does any, skips pinned blobs.
 - `pin` and `unpin` return `true` only when they changed something. `pin` throws a `StateError` for a missing blob, and `unpin` returns `false`. `unpinAll` returns the number of blobs that lost a pin.
 - `list` streams the descriptor of every blob, in any order, as `head` gives it.
+- `usage` gives the sum of the sizes of the blobs.
 - `clearAllLocalData` removes everything, pinned blobs included, and leaves the cache usable.
 - The current time is `clock.now()` of [`package:clock`](https://pub.dev/packages/clock), read when a method is called, so a test sets it with `withClock`.
 

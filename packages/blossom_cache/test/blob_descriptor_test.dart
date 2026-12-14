@@ -9,6 +9,14 @@ BlobDescriptor _roundTrip(BlobDescriptor d) =>
     BlobDescriptor.fromMap(jsonDecode(jsonEncode(d.toMap())));
 
 void main() {
+  test('BlobDescriptor keeps storedAt in UTC', () {
+    final local = DateTime.fromMicrosecondsSinceEpoch(1765620000123456);
+    final d = BlobDescriptor(sha256: _sha, size: 1, storedAt: local);
+
+    expect(d.storedAt.isUtc, isTrue);
+    expect(d, BlobDescriptor(sha256: _sha, size: 1, storedAt: local.toUtc()));
+  });
+
   group('BlobDescriptor.toMap/fromMap', () {
     test('round-trips through JSON with holders and microseconds', () {
       final d = BlobDescriptor(

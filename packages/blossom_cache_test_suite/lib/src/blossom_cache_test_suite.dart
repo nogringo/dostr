@@ -40,7 +40,7 @@ Map<String, Object?> _fields(BlobDescriptor descriptor) => {
   'sha256': descriptor.sha256,
   'size': descriptor.size,
   'type': descriptor.type,
-  'storedAt': descriptor.storedAt.toUtc(),
+  'storedAt': descriptor.storedAt,
   'pinnedBy': descriptor.pinnedBy,
 };
 
@@ -55,8 +55,8 @@ Matcher _mismatch({required String expected, required String actual}) =>
 /// the keys, the hash check and the times of [BlossomCache.put] and
 /// [BlossomCache.putStream], the reads of [BlossomCache.get] and
 /// [BlossomCache.getStream], the pins of each holder, [BlossomCache.delete],
-/// [BlossomCache.list], [BlossomCache.clearAllLocalData], and calls that
-/// overlap.
+/// [BlossomCache.list], [BlossomCache.usage],
+/// [BlossomCache.clearAllLocalData], and calls that overlap.
 ///
 /// [createCache] returns an empty cache for each test. A cache that must be
 /// closed registers it with `addTearDown`.
@@ -189,7 +189,7 @@ void runBlossomCacheTestSuite({
 
           final descriptor = (await cache.head(_helloSha))!;
           expect(descriptor.size, 5);
-          expect(descriptor.storedAt.toUtc(), _time(20));
+          expect(descriptor.storedAt, _time(20));
           expect(await cache.get(_helloSha), _hello);
           expect(await cache.list().toList(), hasLength(1));
         },
@@ -387,6 +387,21 @@ void runBlossomCacheTestSuite({
 
         expect(_fields((await cache.head(_helloSha))!), _fields(put));
       });
+
+      test('gives every byte or an error once the blob is removed', () async {
+        await cache.put(_hello);
+        final stream = await cache.getStream(_helloSha);
+
+        await cache.delete(_helloSha);
+
+        final List<int> read;
+        try {
+          read = await _read(stream);
+        } on Object {
+          return;
+        }
+        expect(read, _hello);
+      });
     });
 
     group('head', () {
@@ -505,6 +520,30 @@ void runBlossomCacheTestSuite({
       });
     });
 
+    group('usage', () {
+      test('sums the sizes of the blobs', () async {
+        expect(await cache.usage(), 0);
+
+        await cache.put(_hello);
+        await cache.putStream(_chunks(['wo', 'rld']));
+        await cache.put(Uint8List(3));
+        expect(await cache.usage(), 13);
+
+        await cache.put(_hello, pinBy: 'chat');
+        await expectLater(
+          cache.put(_hello, sha256: _worldSha),
+          _mismatch(expected: _worldSha, actual: _helloSha),
+        );
+        expect(await cache.usage(), 13);
+
+        await cache.delete(_helloSha);
+        expect(await cache.usage(), 8);
+
+        await cache.clearAllLocalData();
+        expect(await cache.usage(), 0);
+      });
+    });
+
     group('clearAllLocalData', () {
       test('removes every blob, pinned ones included', () async {
         await cache.put(_hello, pinBy: 'chat');
@@ -574,6 +613,7 @@ void runBlossomCacheTestSuite({
 
         expect((await cache.head(_helloSha))!.pinnedBy, {'a', 'b', 'c'});
         expect(await cache.list().toList(), hasLength(1));
+        expect(await cache.usage(), 5);
         expect(await cache.get(_helloSha), _hello);
       });
 
@@ -658,6 +698,7 @@ void runBlossomCacheTestSuite({
           (await cache.list().toList()).map(_fields),
           unorderedEquals(before),
         );
+        expect(await cache.usage(), 10);
         expect(await cache.get(_helloSha), _hello);
         expect(await _read(await cache.getStream(_worldSha)), _world);
         expect(await cache.get(_emptySha), isEmpty);

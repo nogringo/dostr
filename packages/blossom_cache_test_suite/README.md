@@ -57,11 +57,12 @@ The suite sets the time with `withClock` of [`package:clock`](https://pub.dev/pa
 | **put** | Stores the bytes under their sha256, given or not; refuses a `sha256` the bytes do not hash to with a `BlossomCacheHashMismatchException` and stores nothing; returns the descriptor `head` gives, with `storedAt` set to now; stores an empty blob; keeps its own copy of the bytes; putting a blob again keeps its bytes, refreshes `storedAt`, replaces the type only when one is given, and keeps the holders, adding `pinBy` |
 | **putStream** | Stores every chunk under the sha256 it computes, with the descriptor `put` would give; accepts the sha256 the bytes hash to and keeps the holders; refuses one they do not hash to; shows the blob only once the stream is done; leaves the cache as it was when the stream fails; stores an empty stream |
 | **get** | Returns `null` for a missing blob; gives bytes whose change does not reach the blob; leaves the descriptor as it was |
-| **getStream** | Reads the whole blob or a range, like `List.sublist`; returns `null` for a missing blob; throws a `RangeError` for a range outside the blob; leaves the descriptor as it was |
+| **getStream** | Reads the whole blob or a range, like `List.sublist`; returns `null` for a missing blob; throws a `RangeError` for a range outside the blob; leaves the descriptor as it was; gives every byte, or an error, for a blob removed before its stream is read |
 | **head** | Returns `null` for a missing blob |
 | **delete** | Removes the blob and tells whether it was there; ignores the pins |
 | **pins** | `pin` and `unpin` return `true` only when they change something; `pin` throws a `StateError` for a missing blob, and `unpin` returns `false`; a blob stays pinned until every holder releases it; `unpinAll` releases one holder and counts the blobs |
 | **list** | Is empty for an empty cache; gives the descriptor of every blob, as `head` does |
+| **usage** | Sums the sizes of the blobs, through puts, a refused put, `delete` and `clearAllLocalData` |
 | **clearAllLocalData** | Removes every blob, pinned ones included; does nothing on an empty cache; leaves the cache usable |
-| **concurrent calls** | Overlapping `pin`, `unpin`, `unpinAll`, `put` and `putStream` lose no holder; overlapping puts of a new blob store it once; overlapping puts of different blobs all land |
-| **once reopened** | Keeps the bytes and descriptors of every blob, from `put`, `putStream` or empty, with their `storedAt` and holders; keeps what putting a blob again changed; keeps what `delete`, `unpin`, `unpinAll` and `clearAllLocalData` removed |
+| **concurrent calls** | Overlapping `pin`, `unpin`, `unpinAll`, `put` and `putStream` lose no holder; overlapping puts of a new blob store it once and count it once in `usage`; overlapping puts of different blobs all land |
+| **once reopened** | Keeps the bytes and descriptors of every blob, from `put`, `putStream` or empty, with their `storedAt` and holders, and their `usage`; keeps what putting a blob again changed; keeps what `delete`, `unpin`, `unpinAll` and `clearAllLocalData` removed |

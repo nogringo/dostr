@@ -9,7 +9,8 @@ class BlobDescriptor {
   /// MIME type, if known.
   final String? type;
 
-  /// When the blob was last put in the cache: putting it again refreshes it.
+  /// When the blob was last put in the cache, in UTC: putting it again
+  /// refreshes it.
   final DateTime storedAt;
 
   /// Holders currently pinning this blob. Unmodifiable.
@@ -22,10 +23,11 @@ class BlobDescriptor {
   BlobDescriptor({
     required this.sha256,
     required this.size,
-    required this.storedAt,
+    required DateTime storedAt,
     this.type,
     Set<String> pinnedBy = const {},
-  }) : pinnedBy = Set.unmodifiable(pinnedBy);
+  }) : storedAt = storedAt.toUtc(),
+       pinnedBy = Set.unmodifiable(pinnedBy);
 
   /// A lossless, JSON-encodable map for backends that persist descriptors,
   /// read back by [BlobDescriptor.fromMap]. It keeps every holder, and dates
@@ -38,17 +40,14 @@ class BlobDescriptor {
     'pinnedBy': pinnedBy.toList(),
   };
 
-  /// Reads a map written by [toMap]. Dates come back in UTC.
+  /// Reads a map written by [toMap].
   factory BlobDescriptor.fromMap(Map<String, Object?> map) => BlobDescriptor(
     sha256: map['sha256'] as String,
     size: map['size'] as int,
     type: map['type'] as String?,
-    storedAt: _utc(map['storedAt'] as int),
+    storedAt: DateTime.fromMicrosecondsSinceEpoch(map['storedAt'] as int),
     pinnedBy: {...?(map['pinnedBy'] as List?)?.cast<String>()},
   );
-
-  static DateTime _utc(int microseconds) =>
-      DateTime.fromMicrosecondsSinceEpoch(microseconds, isUtc: true);
 
   @override
   bool operator ==(Object other) =>
@@ -72,5 +71,6 @@ class BlobDescriptor {
 
   @override
   String toString() =>
-      'BlobDescriptor(sha256: $sha256, size: $size, type: $type, pinnedBy: $pinnedBy)';
+      'BlobDescriptor(sha256: $sha256, size: $size, type: $type, '
+      'storedAt: $storedAt, pinnedBy: $pinnedBy)';
 }

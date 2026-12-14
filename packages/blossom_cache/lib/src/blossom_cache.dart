@@ -86,6 +86,9 @@ abstract class BlossomCache {
   /// The range follows the rules of [List.sublist]: the returned future
   /// throws a [RangeError] when it falls outside the blob.
   ///
+  /// The stream gives every byte of the range. If the blob is removed before
+  /// the stream is done, the stream may end with an error instead.
+  ///
   /// The default loads the whole blob through [get]. Override it when the
   /// storage can read a range on its own.
   Future<Stream<List<int>>?> getStream(
@@ -128,6 +131,15 @@ abstract class BlossomCache {
   /// order, so a backend can read them one at a time. A blob put or removed
   /// while the stream runs may or may not appear.
   Stream<BlobDescriptor> list();
+
+  /// Returns the size in bytes of all the blobs, such as for a settings
+  /// screen that offers to clear the cache.
+  ///
+  /// The default sums the sizes [list] gives, so a blob put or removed
+  /// meanwhile may or may not count. Override it when the storage keeps a
+  /// total.
+  Future<int> usage() =>
+      list().fold(0, (total, descriptor) => total + descriptor.size);
 
   /// Removes every blob and its metadata, pinned ones included.
   ///

@@ -51,6 +51,7 @@ void main() {
       final c = await put(3, 4);
 
       expect(await _shas(cache), {b, c});
+      expect(await cache.usage(), 8);
     });
 
     test('counts get and getStream as a use, but not head', () async {
