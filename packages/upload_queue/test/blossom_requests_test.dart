@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:blossom_cache/blossom_cache.dart';
 import 'package:dostr_bip340/dostr_bip340.dart';
@@ -361,6 +362,36 @@ void main() {
       },
     );
 
+    test('an attempt streams the blob to each server', () async {
+      cache = _ChunkedCache();
+      await cache.put(blobBytes(), type: 'image/png');
+      final lengths = <String, int?>{};
+      final bodies = <String, List<int>>{};
+      final client = MockClient.streaming((request, body) async {
+        if (request.method == 'PUT') {
+          lengths['${request.url}'] = request.contentLength;
+          bodies['${request.url}'] = await body.toBytes();
+        }
+        return http.StreamedResponse(const Stream.empty(), 200);
+      });
+      final queue = queueWith(httpClient: client);
+
+      await queue.enqueue(
+        sha256: sha,
+        serverSet: const UrlSet.explicit([_a, _b]),
+      );
+      final report = await queue.sync();
+
+      expect(report.delivered.single.sha256, sha);
+      expect(lengths, {
+        '$_a/upload': blobBytes().length,
+        '$_b/upload': blobBytes().length,
+      });
+      expect(bodies, {'$_a/upload': blobBytes(), '$_b/upload': blobBytes()});
+
+      await queue.dispose();
+    });
+
     test('a record without an account gets a new key each attempt', () async {
       fake.fail(_a);
       final queue = queueWith();
@@ -586,6 +617,26 @@ void main() {
       expect(closed, isFalse);
     });
   });
+}
+
+/// Serves its blobs one byte per chunk, and never whole.
+class _ChunkedCache extends MemoryBlossomCache {
+  @override
+  Future<Uint8List?> get(String sha256) =>
+      throw UnsupportedError('read through getStream');
+
+  @override
+  Future<Stream<List<int>>?> getStream(
+    String sha256, {
+    int start = 0,
+    int? end,
+  }) async {
+    final bytes = await super.get(sha256);
+    if (bytes == null) return null;
+    return Stream.fromIterable([
+      for (final byte in bytes.sublist(start, end)) [byte],
+    ]);
+  }
 }
 
 class _ClosingClient extends http.BaseClient {

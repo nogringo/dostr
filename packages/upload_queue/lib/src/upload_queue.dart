@@ -124,8 +124,11 @@ class UploadQueue {
   /// [sync] always run regardless of it. Without it, the queue assumes it is
   /// online.
   ///
-  /// [maxConcurrentUploads] caps the attempts at once, since each one holds
-  /// its blob in memory. The others wait their turn.
+  /// [maxConcurrentUploads] caps the attempts at once. The others wait their
+  /// turn. An attempt streams its blob to each server with
+  /// [BlossomCache.getStream], so it holds the blob in memory only when the
+  /// cache or the HTTP client does: in a browser, `package:http` reads each
+  /// request body whole.
   ///
   /// Blobs of at least [checkUploadMinSize] bytes are first checked with
   /// BUD-06 (`HEAD /upload`), so a server that refuses one for good never
@@ -751,22 +754,22 @@ class UploadQueue {
           if (!refused.contains(target)) target,
       ];
       if (sending.isNotEmpty) {
-        final bytes = await _cache.get(record.sha256);
-        if (bytes == null) throw const _MissingBlob();
         await Future.wait([
           for (final server in sending)
-            _send(
-              (abort) => blossom.upload(
+            _send((abort) async {
+              final body = await _cache.getStream(record.sha256);
+              if (body == null) throw const _MissingBlob();
+              return blossom.upload(
                 _httpClient,
                 server,
-                bytes: bytes,
+                body: body,
+                size: descriptor.size,
                 sha256: record.sha256,
                 contentType: record.contentType,
                 authorization: authorization,
                 abort: abort,
-              ),
-              cancellation.future,
-            ).then((answer) async {
+              );
+            }, cancellation.future).then((answer) async {
               if (answer != null) await _save(key, server, answer, push);
             }),
         ]);

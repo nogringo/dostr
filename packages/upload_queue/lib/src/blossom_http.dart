@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 import 'package:dostr_nip01/dostr_nip01.dart';
@@ -92,28 +91,46 @@ Future<BlossomAnswer> checkUpload(
     }),
 );
 
-/// Sends the blob to [server] (BUD-02). Completing [abort] aborts the
-/// request.
+/// Sends the [size] bytes of [body] to [server] (BUD-02). Completing [abort]
+/// aborts the request.
 Future<BlossomAnswer> upload(
   http.Client client,
   BlossomServerUrl server, {
-  required Uint8List bytes,
+  required Stream<List<int>> body,
+  required int size,
   required String sha256,
   required String authorization,
   String? contentType,
   Future<void>? abort,
 }) => _answer(
   client,
-  http.AbortableRequest('PUT', _uploadEndpoint(server), abortTrigger: abort)
+  _StreamedPut(_uploadEndpoint(server), body, abortTrigger: abort)
+    ..contentLength = size
     ..headers.addAll({
       'Authorization': authorization,
       'X-SHA-256': sha256,
       'Content-Type': ?contentType,
-    })
-    ..bodyBytes = bytes,
+    }),
 );
 
 Uri _uploadEndpoint(BlossomServerUrl server) => Uri.parse('$server/upload');
+
+/// A PUT that listens to its body only once the client sends it, unlike
+/// `http.StreamedRequest`, whose sink must be fed beforehand.
+class _StreamedPut extends http.BaseRequest with http.Abortable {
+  _StreamedPut(Uri url, this._body, {this.abortTrigger}) : super('PUT', url);
+
+  final Stream<List<int>> _body;
+
+  @override
+  final Future<void>? abortTrigger;
+
+  @override
+  http.ByteStream finalize() {
+    super.finalize();
+    return http.ByteStream(_body);
+  }
+}
 
 Future<BlossomAnswer> _answer(
   http.Client client,

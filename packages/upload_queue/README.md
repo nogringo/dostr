@@ -10,7 +10,7 @@ This queue stores the upload first, in the [store](#storage) you give it, with t
  - **Delivered to every server.** A record is `delivered` only once *every* server it targets has accepted the blob, and a server that accepted it stays counted. A partial success retries the servers still owed, with backoff.
  - **Servers found later.** Target an account's Blossom servers (kind 10063, BUD-03) with a [`dostr_url_set`](https://pub.dev/packages/dostr_url_set) `UrlSet`, offline included. The set is resolved once online, then frozen.
  - **Signed by the right account.** A record queued under an account is signed by it on every attempt, and waits while it cannot sign. One queued under none is signed by a throwaway key.
- - **Bounded.** At most `maxConcurrentUploads` attempts run at once, since each one holds its blob in memory.
+ - **Bounded.** At most `maxConcurrentUploads` attempts run at once. Each one streams its blob from the cache to every server, so a cache that overrides `getStream` keeps a large blob out of memory. In a browser, `package:http` still reads each request body whole.
 
 [Semantics](#semantics) gives the exact rules: refusals, the BUD-06 check, pins, removal and the device clock.
 
