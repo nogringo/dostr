@@ -15,7 +15,7 @@ void main() {
         sha256: _sha,
         size: 42,
         type: 'image/png',
-        uploadedAt: DateTime.utc(2026, 12, 13, 10, 0, 0, 0, 123),
+        storedAt: DateTime.utc(2026, 12, 13, 10, 0, 0, 0, 123),
         pinnedBy: {'chat', 'alice'},
       );
 
@@ -26,7 +26,7 @@ void main() {
       final d = BlobDescriptor(
         sha256: _sha,
         size: 0,
-        uploadedAt: DateTime.utc(2026, 12, 13),
+        storedAt: DateTime.utc(2026, 12, 13),
       );
 
       final back = _roundTrip(d);
@@ -40,7 +40,7 @@ void main() {
       final d = BlobDescriptor.fromMap({
         'sha256': _sha,
         'size': 3,
-        'uploadedAt': DateTime.utc(2026, 12, 13).microsecondsSinceEpoch,
+        'storedAt': DateTime.utc(2026, 12, 13).microsecondsSinceEpoch,
       });
 
       expect(d.pinnedBy, isEmpty);

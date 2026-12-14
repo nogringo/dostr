@@ -10,7 +10,7 @@ class BlobDescriptor {
   final String? type;
 
   /// When the blob was last put in the cache: putting it again refreshes it.
-  final DateTime uploadedAt;
+  final DateTime storedAt;
 
   /// Holders currently pinning this blob. Unmodifiable.
   final Set<String> pinnedBy;
@@ -22,7 +22,7 @@ class BlobDescriptor {
   BlobDescriptor({
     required this.sha256,
     required this.size,
-    required this.uploadedAt,
+    required this.storedAt,
     this.type,
     Set<String> pinnedBy = const {},
   }) : pinnedBy = Set.unmodifiable(pinnedBy);
@@ -34,7 +34,7 @@ class BlobDescriptor {
     'sha256': sha256,
     'size': size,
     'type': type,
-    'uploadedAt': uploadedAt.microsecondsSinceEpoch,
+    'storedAt': storedAt.microsecondsSinceEpoch,
     'pinnedBy': pinnedBy.toList(),
   };
 
@@ -43,7 +43,7 @@ class BlobDescriptor {
     sha256: map['sha256'] as String,
     size: map['size'] as int,
     type: map['type'] as String?,
-    uploadedAt: _utc(map['uploadedAt'] as int),
+    storedAt: _utc(map['storedAt'] as int),
     pinnedBy: {...?(map['pinnedBy'] as List?)?.cast<String>()},
   );
 
@@ -57,7 +57,7 @@ class BlobDescriptor {
           sha256 == other.sha256 &&
           size == other.size &&
           type == other.type &&
-          uploadedAt == other.uploadedAt &&
+          storedAt == other.storedAt &&
           pinnedBy.length == other.pinnedBy.length &&
           pinnedBy.containsAll(other.pinnedBy);
 
@@ -66,7 +66,7 @@ class BlobDescriptor {
     sha256,
     size,
     type,
-    uploadedAt,
+    storedAt,
     Object.hashAllUnordered(pinnedBy),
   );
 

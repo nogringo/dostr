@@ -40,7 +40,7 @@ Map<String, Object?> _fields(BlobDescriptor descriptor) => {
   'sha256': descriptor.sha256,
   'size': descriptor.size,
   'type': descriptor.type,
-  'uploadedAt': descriptor.uploadedAt.toUtc(),
+  'storedAt': descriptor.storedAt.toUtc(),
   'pinnedBy': descriptor.pinnedBy,
 };
 
@@ -155,7 +155,7 @@ void runBlossomCacheTestSuite({
           'sha256': _helloSha,
           'size': 5,
           'type': 'text/plain',
-          'uploadedAt': _time(10),
+          'storedAt': _time(10),
           'pinnedBy': {'chat'},
         };
         expect(_fields(descriptor), expected);
@@ -181,14 +181,14 @@ void runBlossomCacheTestSuite({
       });
 
       test(
-        'keeps the bytes of a blob put again and refreshes uploadedAt',
+        'keeps the bytes of a blob put again and refreshes storedAt',
         () async {
           await _at(10, () => cache.put(_hello));
           await _at(20, () => cache.put(_hello));
 
           final descriptor = (await cache.head(_helloSha))!;
           expect(descriptor.size, 5);
-          expect(descriptor.uploadedAt.toUtc(), _time(20));
+          expect(descriptor.storedAt.toUtc(), _time(20));
           expect(await cache.get(_helloSha), _hello);
           expect(await cache.list().toList(), hasLength(1));
         },
@@ -225,7 +225,7 @@ void runBlossomCacheTestSuite({
           'sha256': _helloSha,
           'size': 5,
           'type': 'text/plain',
-          'uploadedAt': _time(10),
+          'storedAt': _time(10),
           'pinnedBy': <String>{},
         };
         expect(_fields(descriptor), expected);
@@ -489,14 +489,14 @@ void runBlossomCacheTestSuite({
               'sha256': _helloSha,
               'size': 5,
               'type': 'text/plain',
-              'uploadedAt': _time(10),
+              'storedAt': _time(10),
               'pinnedBy': {'chat'},
             },
             {
               'sha256': _worldSha,
               'size': 5,
               'type': null,
-              'uploadedAt': _time(20),
+              'storedAt': _time(20),
               'pinnedBy': <String>{},
             },
           ]),
@@ -579,7 +579,7 @@ void runBlossomCacheTestSuite({
           'sha256': _helloSha,
           'size': 5,
           'type': 'text/plain',
-          'uploadedAt': _time(20),
+          'storedAt': _time(20),
           'pinnedBy': {'chat', 'profile'},
         });
       });

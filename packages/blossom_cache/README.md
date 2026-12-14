@@ -49,6 +49,12 @@ Future<void> logout() async {
 
 `MemoryBlossomCache` keeps everything in memory and loses it with the instance. It suits tests and short-lived caches.
 
+Give it a `maxBytes` and it evicts the least recently used blobs no holder pins as soon as the size of all its blobs goes past it. `put`, `get` and `getStream` count as a use, `head` does not. A `put` never evicts the blob it stored, so a pinned blob or the last one put can keep the cache above `maxBytes`:
+
+```dart
+final cache = MemoryBlossomCache(maxBytes: 50 * 1024 * 1024);
+```
+
 ## Large blobs
 
 `putStream` and `getStream` move bytes as a stream, so a backend that supports them never holds a whole video in memory. `getStream` also reads a byte range, which is what a player seeking through a video needs:
@@ -110,8 +116,8 @@ The interface has no size limit and records no read. A backend that needs a limi
 Every implementation must follow these rules:
 
 - Every method that takes a key throws an `ArgumentError` when it is not 64 lowercase hex characters. `checkSha256Hex` makes that check.
-- `put` and `putStream` store the bytes under the key `sha256Hex(bytes)` gives. When a `sha256` is given and the bytes hash to something else, they throw a `BlossomCacheHashMismatchException` and store nothing. A backend may hash however it likes, such as with `crypto.subtle.digest` on web, as long as it gets the same key.
-- Putting a blob already stored keeps its bytes, refreshes `uploadedAt`, replaces the type only when one is given, and keeps the existing holders, plus `pinBy` if set.
+- `put` and `putStream` store the bytes under the key `sha256Hex(bytes)` gives. When a `sha256` is given and the bytes hash to something else, they throw a `BlossomCacheHashMismatchException` and store nothing. A backend may hash however it likes, such as with `crypto.subtle.digest` on web, as long as it gets the same key. A backend that writes the chunks of `putStream` as they arrive hashes them with `Sha256HexSink`.
+- Putting a blob already stored keeps its bytes, refreshes `storedAt`, replaces the type only when one is given, and keeps the existing holders, plus `pinBy` if set.
 - `putStream` shows the blob only once the stream is done and its hash checked. If the stream fails, the cache is left as it was and the future completes with the stream's error.
 - Changing the bytes given to `put` never changes the stored blob, and neither does changing the bytes `get` returns, which may be read-only.
 - `getStream` takes `start` and `end` like `List.sublist`, and its future throws a `RangeError` for a range outside the blob.

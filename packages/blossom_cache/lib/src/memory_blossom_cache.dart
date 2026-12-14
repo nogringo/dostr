@@ -11,8 +11,23 @@ import 'sha256_hex.dart';
 /// caches. Nothing outlives the instance.
 ///
 /// `put` stores a copy of the bytes, and `get` returns them read-only.
+///
+/// With [maxBytes], the cache evicts the least recently used blobs that no
+/// holder pins as soon as the size of all its blobs goes past it. `put`, `get`
+/// and `getStream` count as a use, `head` does not. A `put` never evicts the
+/// blob it stored, so a pinned blob or the last one put can keep the cache
+/// above [maxBytes].
 class MemoryBlossomCache extends BlossomCache {
+  /// The size in bytes past which the cache evicts, or `null` for no limit.
+  final int? maxBytes;
+
+  // Least recently used first.
   final _entries = <String, _Entry>{};
+  var _size = 0;
+
+  MemoryBlossomCache({this.maxBytes}) {
+    if (maxBytes case final max?) RangeError.checkNotNegative(max, 'maxBytes');
+  }
 
   @override
   Future<BlobDescriptor> put(
@@ -26,7 +41,7 @@ class MemoryBlossomCache extends BlossomCache {
     if (sha256 != null && sha256 != key) {
       throw BlossomCacheHashMismatchException(expected: sha256, actual: key);
     }
-    final existing = _entries[key];
+    final existing = _entries.remove(key);
     final entry = _Entry(
       existing?.bytes ?? Uint8List.fromList(bytes).asUnmodifiableView(),
       type ?? existing?.type,
@@ -34,11 +49,18 @@ class MemoryBlossomCache extends BlossomCache {
       {...?existing?.pinnedBy, ?pinBy},
     );
     _entries[key] = entry;
+    if (existing == null) _size += entry.bytes.length;
+    _evict(keep: key);
     return entry.describe(key);
   }
 
   @override
-  Future<Uint8List?> get(String sha256) async => _find(sha256)?.bytes;
+  Future<Uint8List?> get(String sha256) async {
+    final entry = _find(sha256);
+    if (entry == null) return null;
+    _entries[sha256] = _entries.remove(sha256)!;
+    return entry.bytes;
+  }
 
   @override
   Future<BlobDescriptor?> head(String sha256) async =>
@@ -47,7 +69,10 @@ class MemoryBlossomCache extends BlossomCache {
   @override
   Future<bool> delete(String sha256) async {
     checkSha256Hex(sha256);
-    return _entries.remove(sha256) != null;
+    final removed = _entries.remove(sha256);
+    if (removed == null) return false;
+    _size -= removed.bytes.length;
+    return true;
   }
 
   @override
@@ -64,7 +89,11 @@ class MemoryBlossomCache extends BlossomCache {
   Future<bool> unpin(
     String sha256, {
     String by = BlossomCache.defaultHolder,
-  }) async => _find(sha256)?.pinnedBy.remove(by) ?? false;
+  }) async {
+    final released = _find(sha256)?.pinnedBy.remove(by) ?? false;
+    if (released) _evict();
+    return released;
+  }
 
   @override
   Future<int> unpinAll(String by) async {
@@ -72,6 +101,7 @@ class MemoryBlossomCache extends BlossomCache {
     for (final entry in _entries.values) {
       if (entry.pinnedBy.remove(by)) released++;
     }
+    if (released > 0) _evict();
     return released;
   }
 
@@ -81,27 +111,45 @@ class MemoryBlossomCache extends BlossomCache {
   ]);
 
   @override
-  Future<void> clearAllLocalData() async => _entries.clear();
+  Future<void> clearAllLocalData() async {
+    _entries.clear();
+    _size = 0;
+  }
 
   _Entry? _find(String sha256) {
     checkSha256Hex(sha256);
     return _entries[sha256];
   }
+
+  void _evict({String? keep}) {
+    final max = maxBytes;
+    if (max == null || _size <= max) return;
+    final evictable = [
+      for (final MapEntry(:key, :value) in _entries.entries)
+        if (key != keep && !value.pinned) key,
+    ];
+    for (final key in evictable) {
+      if (_size <= max) return;
+      _size -= _entries.remove(key)!.bytes.length;
+    }
+  }
 }
 
 class _Entry {
-  _Entry(this.bytes, this.type, this.uploadedAt, this.pinnedBy);
+  _Entry(this.bytes, this.type, this.storedAt, this.pinnedBy);
 
   final Uint8List bytes;
   final String? type;
-  final DateTime uploadedAt;
+  final DateTime storedAt;
   final Set<String> pinnedBy;
+
+  bool get pinned => pinnedBy.isNotEmpty;
 
   BlobDescriptor describe(String sha256) => BlobDescriptor(
     sha256: sha256,
     size: bytes.length,
     type: type,
-    uploadedAt: uploadedAt,
+    storedAt: storedAt,
     pinnedBy: pinnedBy,
   );
 }

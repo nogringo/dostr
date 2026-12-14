@@ -31,7 +31,7 @@ abstract class BlossomCache {
   /// a [BlossomCacheHashMismatchException] and stores nothing.
   ///
   /// Putting a blob already stored keeps its bytes and its pins, refreshes its
-  /// [BlobDescriptor.uploadedAt], and replaces its type only when [type] is
+  /// [BlobDescriptor.storedAt], and replaces its type only when [type] is
   /// given.
   ///
   /// When [pinBy] is set, the blob is pinned on behalf of that holder, as if
