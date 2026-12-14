@@ -3,13 +3,14 @@ import 'dart:math';
 
 import 'package:blossom_cache/blossom_cache.dart';
 import 'package:dostr_blossom_url/dostr_blossom_url.dart';
-import 'package:dostr_nip01/dostr_nip01.dart';
 import 'package:dostr_signer/dostr_signer.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
 import 'package:http/http.dart' as http;
 
+import 'attempt.dart';
 import 'backoff.dart';
 import 'blossom_http.dart' as blossom;
+import 'delivery.dart';
 import 'queue_store.dart';
 import 'queued_upload.dart';
 import 'server_set_resolution.dart';
@@ -65,8 +66,7 @@ class UploadQueue {
 
   /// The longest wait the queue sets, see [waitOver].
   final Duration _longestWait;
-  final int _checkUploadMinSize;
-  final Duration _checkUploadTimeout;
+  late final Delivery _delivery;
   final UploadSlots _slots;
   final void Function(Object error, StackTrace stackTrace)? _onError;
   final Random _random;
@@ -88,9 +88,6 @@ class UploadQueue {
   /// that the attempt does not put them off by a backoff.
   final Set<String> _madeDue = {};
   final Set<Future<void>> _scans = {};
-
-  /// The authorization the attempts of each record reuse, by key.
-  final Map<String, _Authorization> _authorizations = {};
   bool _disposed = false;
 
   /// A queue that keeps its records in [store] and reads the blobs from
@@ -179,8 +176,6 @@ class UploadQueue {
        _initialBackoff = initialBackoff,
        _maxBackoff = maxBackoff,
        _longestWait = initialBackoff > maxBackoff ? initialBackoff : maxBackoff,
-       _checkUploadMinSize = checkUploadMinSize,
-       _checkUploadTimeout = checkUploadTimeout,
        _slots = UploadSlots(maxConcurrentUploads),
        _onError = onError,
        _random = random ?? Random(),
@@ -192,6 +187,15 @@ class UploadQueue {
         'must be greater than zero',
       );
     }
+    _delivery = Delivery(
+      cache: cache,
+      client: _httpClient,
+      accounts: accounts,
+      signerFactory: signerFactory,
+      checkMinSize: checkUploadMinSize,
+      checkTimeout: checkUploadTimeout,
+      now: _now,
+    );
   }
 
   /// Same as [enqueue], then fires the first attempt in the background. The
@@ -726,279 +730,51 @@ class UploadQueue {
     if (targets.isEmpty) {
       await _store.update(
         key,
-        (current) => _settled(current, push),
+        (current) => settle(current, push, _now()),
         afterStored: _releasePinIfDone,
       );
       return;
     }
 
     final startedAt = _now();
-    final answered = <BlossomServerUrl>{};
-    String? attemptError;
-    try {
-      final descriptor = await _cache.head(record.sha256);
-      if (descriptor == null) throw const _MissingBlob();
-      final authorization = await _authorize(record, targets, cancellation);
-      if (authorization == null) return;
-      final refused = descriptor.size < _checkUploadMinSize
-          ? const <BlossomServerUrl>{}
-          : await _refusalsBeforeUpload(
-              record,
-              targets,
-              descriptor.size,
-              authorization,
-              push,
-              cancellation.future,
-            );
-      if (cancellation.isCompleted) return;
-      answered.addAll(refused);
-      final sending = [
-        for (final target in targets)
-          if (!refused.contains(target)) target,
-      ];
-      if (sending.isNotEmpty) {
-        await Future.wait([
-          for (final server in sending)
-            _send((abort) async {
-              final body = await _cache.getStream(record.sha256);
-              if (body == null) throw const _MissingBlob();
-              return blossom.upload(
-                _httpClient,
-                server,
-                body: body,
-                size: descriptor.size,
-                sha256: record.sha256,
-                contentType: record.contentType,
-                authorization: authorization,
-                abort: abort,
-              );
-            }, cancellation.future).then((answer) async {
-              if (answer != null) await _save(key, server, answer, push);
-            }),
-        ]);
-      }
-      if (cancellation.isCompleted) return;
-      answered.addAll(sending);
-    } catch (e) {
-      if (cancellation.isCompleted) return;
-      attemptError = e.toString();
+    final saved = <BlossomServerUrl>{};
+    Future<void> save(
+      BlossomServerUrl server,
+      blossom.BlossomAnswer answer,
+    ) async {
+      await _store.update(
+        key,
+        (current) => recordAnswer(current, server, answer, push),
+      );
+      saved.add(server);
     }
 
+    String? error;
+    try {
+      await _delivery.send(record, targets, cancellation, save);
+      if (cancellation.isCompleted) return;
+    } catch (e) {
+      if (cancellation.isCompleted) return;
+      error = e.toString();
+    }
+
+    final attempt = Attempt(
+      sent: targets,
+      saved: saved,
+      error: error,
+      startedAt: startedAt,
+    );
     await _store.update(
       key,
-      (current) => _recordAttempt(
+      (current) => recordAttempt(
         current,
-        targets: targets,
-        answered: answered,
-        attemptError: attemptError,
-        startedAt: startedAt,
+        attempt,
+        now: _now(),
+        madeDue: _madeDue.remove(current.key),
+        backoff: _backoff,
       ),
       afterStored: _releasePinIfDone,
     );
-  }
-
-  /// [current] once an attempt that started at [startedAt] sent the blob to
-  /// [targets], of which [answered] answered. A target still owed an answer
-  /// that did not answer gets [attemptError]. A record that `enqueue` or
-  /// `reupload` made due meanwhile stays due.
-  QueuedUpload _recordAttempt(
-    QueuedUpload current, {
-    required List<BlossomServerUrl> targets,
-    required Set<BlossomServerUrl> answered,
-    required String? attemptError,
-    required int startedAt,
-  }) {
-    final errors = Map.of(current.lastErrors);
-    for (final target in targets) {
-      if (!answered.contains(target) && current.awaitsAnswerFrom(target)) {
-        errors[target] = attemptError ?? 'no answer';
-      }
-    }
-    final attempts = current.attempts + 1;
-    final settled = current.answeredByAll;
-    final now = _now();
-    return current.copyWith(
-      lastErrors: errors,
-      attempts: attempts,
-      firstAttemptAt: current.firstAttemptAt ?? startedAt,
-      lastAttemptAt: startedAt,
-      nextAttemptAt: settled && current.forcedServers == null
-          ? startedAt
-          : _madeDue.remove(current.key)
-          ? current.nextAttemptAt
-          : now + _backoff(attempts).inMilliseconds,
-      deliveredAt: settled ? (current.deliveredAt ?? now) : null,
-    );
-  }
-
-  /// [current] settled if every server answered, its push consumed when it
-  /// is the one [push] counted. Null when nothing changes.
-  QueuedUpload? _settled(QueuedUpload current, int? push) {
-    final consumed = push != null && current.pushes == push;
-    final settles = current.deliveredAt == null && current.answeredByAll;
-    if (!consumed && !settles) return null;
-    return current.copyWith(
-      deliveredAt: settles ? _now() : null,
-      clearForcedServers: consumed,
-    );
-  }
-
-  /// Saves [server]'s answer as soon as it comes back, so a slower server
-  /// never holds back the others. An ack or a refusal ends the push to
-  /// [server] `reupload` queued, when it is the one [push] counted.
-  Future<void> _save(
-    String key,
-    BlossomServerUrl server,
-    blossom.BlossomAnswer answer,
-    int? push,
-  ) => _store.update(key, (current) {
-    if (!answer.isSuccess && !current.awaitsAnswerFrom(server)) return null;
-    final errors = Map.of(current.lastErrors);
-    if (!answer.isSuccess && !answer.isRefusal) {
-      return current.copyWith(lastErrors: errors..[server] = '$answer');
-    }
-    final rejected = Map.of(current.rejectedServers);
-    if (answer.isSuccess) {
-      rejected.remove(server);
-    } else {
-      rejected[server] = '$answer';
-    }
-    final ended =
-        push == current.pushes &&
-        (current.forcedServers?.contains(server) ?? false);
-    final forced = ended ? ([...?current.forcedServers]..remove(server)) : null;
-    return current.copyWith(
-      ackedServers: answer.isSuccess
-          ? {...current.ackedServers, server}.toList()
-          : null,
-      lastErrors: errors..remove(server),
-      rejectedServers: rejected,
-      forcedServers: forced,
-      clearForcedServers: forced != null && forced.isEmpty,
-    );
-  });
-
-  /// Covers a signer waiting on its user and an upload taking hours. The event
-  /// is scoped to the blob and its servers, so a replay can only send it there.
-  static const _authorizationValidity = Duration(days: 1);
-
-  /// Half of [_authorizationValidity], so that a reused authorization still
-  /// has 12 hours to run.
-  static const _authorizationReuse = Duration(hours: 12);
-
-  /// The header of the kind 24242 event every request of this attempt
-  /// carries. A record queued under an account reuses the one an earlier
-  /// attempt signed, while it covers [targets] and is not older than
-  /// [_authorizationReuse], so that a remote signer is not asked on every
-  /// retry. Otherwise signs one as [record]'s account, or as a new throwaway
-  /// key for a record queued under none. Returns null when [cancellation]
-  /// completes before the signer answers.
-  Future<String?> _authorize(
-    QueuedUpload record,
-    List<BlossomServerUrl> targets,
-    Completer<void> cancellation,
-  ) async {
-    final now = _now();
-    final domains = blossom.serverDomains(targets);
-    final account = record.account;
-    if (account != null) {
-      _authorizations.removeWhere((_, a) => !a.reusableAt(now));
-      if (_authorizations[record.key] case final reused?
-          when reused.domains.containsAll(domains)) {
-        return reused.header;
-      }
-    }
-    final signer = account == null
-        ? _signerFactory!.createWithNewKeyPair()
-        : _accounts?.getAccount(account) ??
-              (throw StateError('no account $account to sign with'));
-    final event = blossom.uploadAuthorization(
-      pubkey: account ?? signer.publicKey,
-      sha256: record.sha256,
-      domains: domains,
-      createdAt: now ~/ 1000,
-      validity: _authorizationValidity,
-    );
-    final signed = await Future.any<Nip01Event?>([
-      signer.sign(event),
-      cancellation.future.then((_) => null),
-    ]);
-    if (signed == null) return null;
-    if (signed.pubkey != event.pubkey) {
-      throw StateError('signed as ${signed.pubkey} instead of ${event.pubkey}');
-    }
-    final header = blossom.authorizationHeader(signed);
-    if (account != null) {
-      _authorizations[record.key] = _Authorization(header, domains, now);
-    }
-    return header;
-  }
-
-  /// Asks [targets] about [record]'s blob before it is sent (BUD-06), saves
-  /// the refusals for good, and returns the servers that refused. Any other
-  /// answer, failure or timeout included, lets the upload go ahead.
-  Future<Set<BlossomServerUrl>> _refusalsBeforeUpload(
-    QueuedUpload record,
-    List<BlossomServerUrl> targets,
-    int size,
-    String authorization,
-    int? push,
-    Future<void> cancelled,
-  ) async {
-    final answers = await Future.wait([
-      for (final target in targets)
-        _send(
-          (abort) => blossom.checkUpload(
-            _httpClient,
-            target,
-            sha256: record.sha256,
-            size: size,
-            contentType: record.contentType,
-            authorization: authorization,
-            abort: abort,
-          ),
-          cancelled,
-          timeout: _checkUploadTimeout,
-        ),
-    ]);
-    final refused = <BlossomServerUrl>{};
-    for (final (i, answer) in answers.indexed) {
-      if (answer != null && answer.isRefusal) {
-        await _save(record.key, targets[i], answer, push);
-        refused.add(targets[i]);
-      }
-    }
-    return refused;
-  }
-
-  /// Sends one request, aborted once [cancelled] completes or [timeout]
-  /// elapses. Resolves to null when cancelled. Stops waiting at that point
-  /// even for a client that ignores the abort.
-  Future<blossom.BlossomAnswer?> _send(
-    Future<blossom.BlossomAnswer> Function(Future<void> abort) request,
-    Future<void> cancelled, {
-    Duration? timeout,
-  }) {
-    final stop = Completer<blossom.BlossomAnswer?>();
-    void stopWith(blossom.BlossomAnswer? answer) {
-      if (!stop.isCompleted) stop.complete(answer);
-    }
-
-    final timer = timeout == null
-        ? null
-        : Timer(
-            timeout,
-            () => stopWith(
-              blossom.BlossomAnswer(
-                error: 'no answer within ${timeout.inSeconds}s',
-              ),
-            ),
-          );
-    cancelled.then((_) => stopWith(null));
-    return Future.any([
-      stop.future,
-      request(stop.future),
-    ]).whenComplete(() => timer?.cancel());
   }
 
   /// Resolves [record]'s pending server set and freezes the result. Returns
@@ -1064,26 +840,4 @@ class UploadQueue {
       throw StateError('the UploadQueue was disposed');
     }
   }
-}
-
-/// An authorization header, signed at [signedAt] for the servers of
-/// [domains].
-final class _Authorization {
-  final String header;
-  final Set<String> domains;
-  final int signedAt;
-
-  const _Authorization(this.header, this.domains, this.signedAt);
-
-  /// A clock set back before [signedAt] signs again rather than trust it.
-  bool reusableAt(int now) =>
-      signedAt <= now &&
-      now - signedAt < UploadQueue._authorizationReuse.inMilliseconds;
-}
-
-class _MissingBlob implements Exception {
-  const _MissingBlob();
-
-  @override
-  String toString() => 'blob bytes missing from cache';
 }

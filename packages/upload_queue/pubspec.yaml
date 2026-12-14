@@ -1,5 +1,5 @@
 name: dostr_upload_queue
-description: An offline-first queue for Blossom uploads, kept in a store of your choice, reading the blobs from a blossom_cache and sending them until every server accepts them or refuses them for good.
+description: An offline-first queue for Blossom uploads, kept in a store of your choice, sending blobs from a blossom_cache until every server accepts or refuses them for good.
 version: 0.1.0
 homepage: https://github.com/nogringo/dostr
 repository: https://github.com/nogringo/dostr
