@@ -40,7 +40,7 @@ void main() {
       fake.ackAll(['https://a']);
       final queue = queueWith();
 
-      await queue.upload(sha256: sha, serverSet: _a, account: alice);
+      await queue.upload(sha, serverSet: _a, account: alice);
       final delivered = await waitFor(
         queue,
         sha,
@@ -64,9 +64,9 @@ void main() {
       fake.ackAll(['https://a', 'https://b']);
       final queue = queueWith();
 
-      await queue.upload(sha256: sha, serverSet: _a, account: alice);
+      await queue.upload(sha, serverSet: _a, account: alice);
       await queue.upload(
-        sha256: sha,
+        sha,
         serverSet: const UrlSet.explicit(['https://b']),
         account: bob,
       );
@@ -86,7 +86,7 @@ void main() {
       accounts.signers[alice]!.signable = false;
       final queue = queueWith();
 
-      await queue.upload(sha256: sha, serverSet: _a, account: alice);
+      await queue.upload(sha, serverSet: _a, account: alice);
       await queue.retryNow();
       await Future.delayed(const Duration(milliseconds: 50));
 
@@ -102,7 +102,7 @@ void main() {
     test('a record whose account logged out waits until it is back', () async {
       fake.ackAll(['https://a']);
       final queue = queueWith();
-      await queue.enqueue(sha256: sha, serverSet: _a, account: alice);
+      await queue.enqueue(sha, serverSet: _a, account: alice);
 
       final signer = accounts.signers.remove(alice)!;
       await queue.retryNow();
@@ -134,7 +134,7 @@ void main() {
         accounts.signers[alice]!.error = refusal();
         final queue = queueWith();
 
-        await queue.upload(sha256: sha, serverSet: _a, account: alice);
+        await queue.upload(sha, serverSet: _a, account: alice);
         final refused = await waitFor(
           queue,
           sha,
@@ -164,7 +164,7 @@ void main() {
         ..error = SignerRequestRejectedException();
       final queue = queueWith();
 
-      await queue.upload(sha256: sha, serverSet: _a, account: alice);
+      await queue.upload(sha, serverSet: _a, account: alice);
       await waitFor(
         queue,
         sha,
@@ -173,11 +173,7 @@ void main() {
       );
 
       signer.error = null;
-      final reopened = await queue.upload(
-        sha256: sha,
-        serverSet: _a,
-        account: alice,
-      );
+      final reopened = await queue.upload(sha, serverSet: _a, account: alice);
       expect(reopened.status, QueuedUploadStatus.pending);
       expect(reopened.rejectedServers, isEmpty);
       expect(await pinsOf(cache, sha), {'$holder:$alice'});
@@ -202,8 +198,8 @@ void main() {
         final signer = accounts.signers[alice]!..gate = gate.future;
         final queue = queueWith();
 
-        await queue.upload(sha256: sha, serverSet: _a, account: alice);
-        await queue.enqueue(sha256: sha, serverSet: _a, account: alice);
+        await queue.upload(sha, serverSet: _a, account: alice);
+        await queue.enqueue(sha, serverSet: _a, account: alice);
         signer.error = SignerRequestRejectedException();
         gate.complete();
 
@@ -231,7 +227,7 @@ void main() {
       }
       final queue = queueWith();
 
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       await waitFor(
         queue,
         sha,
@@ -248,9 +244,9 @@ void main() {
       fake.fail('https://a');
       final queue = queueWith(initialBackoff: const Duration(seconds: 30));
 
-      await queue.upload(sha256: sha, serverSet: _a, account: alice);
-      await queue.upload(sha256: sha, serverSet: _a, account: bob);
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a, account: alice);
+      await queue.upload(sha, serverSet: _a, account: bob);
+      await queue.upload(sha, serverSet: _a);
 
       await queue.clearLocalAccountData(account: alice);
 
@@ -270,8 +266,8 @@ void main() {
       fake.fail('https://a');
       final queue = queueWith(initialBackoff: const Duration(seconds: 30));
 
-      await queue.upload(sha256: sha, serverSet: _a, account: alice);
-      await queue.upload(sha256: sha, serverSet: _a, account: bob);
+      await queue.upload(sha, serverSet: _a, account: alice);
+      await queue.upload(sha, serverSet: _a, account: bob);
       expect((await cache.head(sha))!.pinned, isTrue);
 
       await queue.clearLocalAccountData(account: alice);
@@ -290,11 +286,11 @@ void main() {
       final queue = queueWith(initialBackoff: const Duration(seconds: 30));
 
       await queue.upload(
-        sha256: sha,
+        sha,
         serverSet: const UrlSet.explicit(['https://b']),
         account: bob,
       );
-      await queue.upload(sha256: sha, serverSet: _a, account: alice);
+      await queue.upload(sha, serverSet: _a, account: alice);
 
       await waitFor(
         queue,
@@ -312,7 +308,7 @@ void main() {
       fake.fail('https://a');
       final queue = queueWith(initialBackoff: const Duration(seconds: 30));
 
-      await queue.upload(sha256: sha, serverSet: _a, account: alice);
+      await queue.upload(sha, serverSet: _a, account: alice);
 
       await queue.clearLocalAccountData(account: alice);
       await queue.clearLocalAccountData(account: alice);
@@ -330,8 +326,8 @@ void main() {
       fake.fail('https://a');
       final queue = queueWith(initialBackoff: const Duration(seconds: 30));
 
-      await queue.upload(sha256: sha, serverSet: _a, account: alice);
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a, account: alice);
+      await queue.upload(sha, serverSet: _a);
 
       await queue.clearAllLocalData();
 
@@ -352,7 +348,7 @@ void main() {
       fake.fail('https://a');
       final queue = queueWith(initialBackoff: const Duration(seconds: 30));
 
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       await queue.clearAllLocalData();
 
       expect(await pinsOf(cache, sha), {BlossomCache.defaultHolder});
@@ -367,7 +363,7 @@ void main() {
         ..beforeUpload = (_) => gate.future;
       final queue = queueWith();
 
-      await queue.upload(sha256: sha, serverSet: _a, account: alice);
+      await queue.upload(sha, serverSet: _a, account: alice);
       await Future.delayed(const Duration(milliseconds: 20));
       await queue.clearLocalAccountData(account: alice);
       gate.complete();
@@ -384,7 +380,7 @@ void main() {
       fake.fail('https://a');
       final queue = queueWith(initialBackoff: const Duration(seconds: 30));
 
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       final removed = await queue.remove(sha);
 
       expect(removed!.sha256, sha);
@@ -399,9 +395,9 @@ void main() {
       fake.fail('https://a');
       final queue = queueWith(initialBackoff: const Duration(seconds: 30));
 
-      await queue.upload(sha256: sha, serverSet: _a, account: alice);
-      await queue.upload(sha256: sha, serverSet: _a, account: bob);
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a, account: alice);
+      await queue.upload(sha, serverSet: _a, account: bob);
+      await queue.upload(sha, serverSet: _a);
 
       await queue.remove(sha, account: alice);
 
@@ -417,7 +413,7 @@ void main() {
       fake.ackAll(['https://a']);
       final queue = queueWith();
 
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       await waitFor(
         queue,
         sha,
@@ -450,7 +446,7 @@ void main() {
         ..beforeUpload = (_) => gate.future;
       final queue = queueWith();
 
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       await Future.delayed(const Duration(milliseconds: 20));
       await queue.remove(sha);
       gate.complete();
@@ -468,10 +464,10 @@ void main() {
         ..beforeUpload = (_) => gate.future;
       final queue = queueWith();
 
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       await Future.delayed(const Duration(milliseconds: 20));
       await queue.remove(sha);
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       fake.beforeUpload = null;
       gate.complete();
 

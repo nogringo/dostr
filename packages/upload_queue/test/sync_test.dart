@@ -59,7 +59,7 @@ void main() {
       fake.ackAll(['https://a']);
       final queue = queueWith();
 
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       await Future.delayed(const Duration(milliseconds: 20));
 
       expect(fake.calls, isEmpty);
@@ -76,13 +76,13 @@ void main() {
       final [delivered, failed, rejected] = await moreBlobs(3);
       final queue = queueWith();
 
-      await queue.enqueue(sha256: delivered, serverSet: _a);
+      await queue.enqueue(delivered, serverSet: _a);
       await queue.enqueue(
-        sha256: failed,
+        failed,
         serverSet: const UrlSet.explicit(['https://b']),
       );
       await queue.enqueue(
-        sha256: rejected,
+        rejected,
         serverSet: const UrlSet.explicit(['https://c']),
       );
 
@@ -100,7 +100,7 @@ void main() {
       fake.fail('https://a');
       final queue = queueWith(initialBackoff: const Duration(hours: 1));
 
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       await queue.sync();
       await queue.retryNow();
       expect(
@@ -121,8 +121,8 @@ void main() {
       accounts.signers[bob]!.signable = false;
       final queue = queueWith();
 
-      await queue.enqueue(sha256: sha, serverSet: _a, account: alice);
-      await queue.enqueue(sha256: sha, serverSet: _a, account: bob);
+      await queue.enqueue(sha, serverSet: _a, account: alice);
+      await queue.enqueue(sha, serverSet: _a, account: bob);
 
       final report = await queue.sync();
       expect(report.delivered.single.account, alice);
@@ -137,9 +137,9 @@ void main() {
       fake.ackAll(['https://a']);
       final queue = queueWith();
 
-      await queue.enqueue(sha256: sha, serverSet: _a, account: alice);
-      await queue.enqueue(sha256: sha, serverSet: _a, account: bob);
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a, account: alice);
+      await queue.enqueue(sha, serverSet: _a, account: bob);
+      await queue.enqueue(sha, serverSet: _a);
 
       final report = await queue.sync(account: bob);
       expect(report.delivered.map((r) => r.account), [bob]);
@@ -157,7 +157,7 @@ void main() {
       fake.ackAll(['https://a']);
       final queue = queueWith();
 
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       await queue.sync();
       final report = await queue.sync();
 
@@ -171,7 +171,7 @@ void main() {
       fake.ackAll(['https://a']);
       final queue = queueWith();
 
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       await queue.sync();
       final gate = Completer<void>();
       fake.beforeUpload = (_) => gate.future;
@@ -194,7 +194,7 @@ void main() {
         ..beforeUpload = (_) => gate.future;
       final queue = queueWith();
 
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       await Future.delayed(const Duration(milliseconds: 20));
       final syncing = queue.sync();
       gate.complete();
@@ -221,7 +221,7 @@ void main() {
       final queue = queueWith(maxConcurrentUploads: 2);
 
       for (final hash in hashes) {
-        await queue.enqueue(sha256: hash, serverSet: _a);
+        await queue.enqueue(hash, serverSet: _a);
       }
       final report = await queue.sync();
 
@@ -236,9 +236,9 @@ void main() {
       accounts.signers[alice]!.gate = Completer<void>().future;
       final queue = queueWith(maxConcurrentUploads: 1);
 
-      await queue.upload(sha256: sha, serverSet: _a, account: alice);
+      await queue.upload(sha, serverSet: _a, account: alice);
       await Future.delayed(const Duration(milliseconds: 20));
-      await queue.upload(sha256: sha, serverSet: _a, account: bob);
+      await queue.upload(sha, serverSet: _a, account: bob);
 
       await waitFor(
         queue,
@@ -258,7 +258,7 @@ void main() {
       final queue = queueWith(maxConcurrentUploads: 1);
 
       for (final hash in hashes.reversed) {
-        await queue.enqueue(sha256: hash, serverSet: _a);
+        await queue.enqueue(hash, serverSet: _a);
       }
       final report = await queue.sync();
 
@@ -274,7 +274,7 @@ void main() {
       fake.fail('https://a');
       final queue = queueWith(initialBackoff: const Duration(hours: 1));
 
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       await queue.retryNow();
       await waitFor(queue, sha, (r) => r.attempts == 1);
       await queue.retryNow();
@@ -294,7 +294,7 @@ void main() {
         now: () => clock,
       );
 
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       final failed = await waitFor(queue, sha, (r) => r.attempts == 1);
       final wait = failed.nextAttemptAt - clock;
       expect(wait, inInclusiveRange(10000, 12500));
@@ -319,7 +319,7 @@ void main() {
         now: () => clock,
       );
 
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       await waitFor(queue, sha, (r) => r.attempts == 1);
 
       clock -= const Duration(days: 1).inMilliseconds;
@@ -333,7 +333,7 @@ void main() {
       fake.ackAll(['https://a']);
       final queue = queueWith(tickInterval: const Duration(milliseconds: 20));
 
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       queue
         ..start()
         ..start();
@@ -344,7 +344,7 @@ void main() {
       );
 
       final [later] = await moreBlobs(1);
-      await queue.enqueue(sha256: later, serverSet: _a);
+      await queue.enqueue(later, serverSet: _a);
       await waitFor(
         queue,
         later,
@@ -366,7 +366,7 @@ void main() {
       queue.start();
       online.add(false);
       await Future.delayed(const Duration(milliseconds: 10));
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       await Future.delayed(const Duration(milliseconds: 50));
       expect(fake.calls, isEmpty);
 
@@ -394,7 +394,7 @@ void main() {
 
       queue.start();
       online.add(true);
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       while (fake.calls.isEmpty) {
         await Future.delayed(const Duration(milliseconds: 5));
       }
@@ -433,11 +433,11 @@ void main() {
 
       queue.start();
       online.add(true);
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       while (fake.calls.isEmpty) {
         await Future.delayed(const Duration(milliseconds: 5));
       }
-      await queue.upload(sha256: other, serverSet: _a);
+      await queue.upload(other, serverSet: _a);
       fake.beforeUpload = null;
       online.add(false);
 
@@ -466,7 +466,7 @@ void main() {
 
       queue.start();
       await Future.delayed(const Duration(milliseconds: 10));
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       await queue.sync();
       await queue.sync();
 
@@ -485,8 +485,8 @@ void main() {
       queue.start();
       await Future.delayed(const Duration(milliseconds: 10));
       final [other] = await moreBlobs(1);
-      await queue.enqueue(sha256: sha, serverSet: _a);
-      await queue.enqueue(sha256: other, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
+      await queue.enqueue(other, serverSet: _a);
 
       await queue.retryNow();
       await waitFor(
@@ -506,12 +506,9 @@ void main() {
         ..beforeUpload = (_) => gate.future;
       final queue = queueWith(initialBackoff: const Duration(hours: 1));
 
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       await Future.delayed(const Duration(milliseconds: 20));
-      await queue.upload(
-        sha256: sha,
-        serverSet: const UrlSet.explicit(['https://b']),
-      );
+      await queue.upload(sha, serverSet: const UrlSet.explicit(['https://b']));
       fake
         ..beforeUpload = null
         ..ackAll(['https://a', 'https://b']);
@@ -538,7 +535,7 @@ void main() {
         ..beforeUpload = (_) => gate.future;
       final queue = queueWith();
 
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       await Future.delayed(const Duration(milliseconds: 20));
       await queue.reupload(sha);
       expect((await queue.get(sha))!.forcedServers, ['https://a']);
@@ -566,7 +563,7 @@ void main() {
         onError: (error, _) => errors.add(error),
       );
 
-      await queue.upload(sha256: sha, serverSet: _a, account: alice);
+      await queue.upload(sha, serverSet: _a, account: alice);
       await Future.delayed(const Duration(milliseconds: 50));
 
       expect(errors, isNotEmpty);
@@ -596,9 +593,9 @@ void main() {
           final queue = queueWith();
           final [other] = await moreBlobs(1);
 
-          await queue.upload(sha256: sha, serverSet: _ab);
+          await queue.upload(sha, serverSet: _ab);
           await waitFor(queue, sha, (r) => r.attempts == 1);
-          await queue.upload(sha256: other, serverSet: _ab);
+          await queue.upload(other, serverSet: _ab);
           final skipped = await waitFor(queue, other, (r) => r.attempts == 1);
 
           expect(fake.calls.last.servers, ['https://a']);
@@ -622,9 +619,9 @@ void main() {
       final queue = queueWith();
       final [other] = await moreBlobs(1);
 
-      await queue.upload(sha256: sha, serverSet: _a);
+      await queue.upload(sha, serverSet: _a);
       await waitFor(queue, sha, (r) => r.attempts == 1);
-      await queue.upload(sha256: other, serverSet: _a);
+      await queue.upload(other, serverSet: _a);
       await waitFor(queue, other, (r) => r.attempts == 1);
 
       expect(fake.calls, hasLength(2));
@@ -642,13 +639,13 @@ void main() {
 
       queue.start();
       online.add(true);
-      await queue.upload(sha256: sha, serverSet: _ab);
+      await queue.upload(sha, serverSet: _ab);
       await waitFor(queue, sha, (r) => r.attempts == 1);
       online
         ..add(false)
         ..add(true);
       await Future.delayed(const Duration(milliseconds: 10));
-      await queue.upload(sha256: other, serverSet: _ab);
+      await queue.upload(other, serverSet: _ab);
       await waitFor(queue, other, (r) => r.attempts == 1);
 
       expect(
@@ -670,12 +667,12 @@ void main() {
         now: () => clock,
       );
 
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       await queue.sync();
       await queue.sync();
       expect((await queue.get(sha))!.onlineFailures, 2);
 
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       expect((await queue.get(sha))!.onlineFailures, 0);
 
       await queue.sync();
@@ -702,7 +699,7 @@ void main() {
         ..answer('https://b', 402, reason: 'pay first');
       final queue = queueWith(now: () => clock);
 
-      await queue.enqueue(sha256: sha, serverSet: _ab);
+      await queue.enqueue(sha, serverSet: _ab);
       await queue.sync();
       expect((await queue.get(sha))!.failingSince, clock);
 
@@ -729,7 +726,7 @@ void main() {
       fake.ackAll(['https://a']);
       final queue = queueWith(now: () => clock);
 
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       await queue.sync();
       fake.answer('https://a', 402);
       await queue.reupload(sha);
@@ -752,7 +749,7 @@ void main() {
       fake.fail('https://a');
       final queue = queueWith(now: () => clock);
 
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       await queue.sync();
       clock += const Duration(days: 30).inMilliseconds;
       await queue.sync();
@@ -771,13 +768,13 @@ void main() {
         ..answer('https://b', 402);
       final queue = queueWith(now: () => clock);
 
-      await queue.enqueue(sha256: sha, serverSet: _ab);
+      await queue.enqueue(sha, serverSet: _ab);
       await queue.sync();
       clock += week.inMilliseconds;
       expect((await queue.sync()).rejected, hasLength(1));
 
       fake.ackAll(['https://b']);
-      final reopened = await queue.enqueue(sha256: sha, serverSet: _ab);
+      final reopened = await queue.enqueue(sha, serverSet: _ab);
       expect(reopened.status, QueuedUploadStatus.pending);
       expect(reopened.rejectedServers, isEmpty);
       expect(reopened.failingSince, isNull);
@@ -794,7 +791,7 @@ void main() {
       fake.answer('https://a', 402);
       final queue = queueWith(now: () => clock);
 
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       await queue.sync();
       clock -= const Duration(days: 1).inMilliseconds;
       await queue.sync();
@@ -813,7 +810,7 @@ void main() {
       fake.answer('https://a', 402);
       final queue = queueWith(giveUpAfter: null, now: () => clock);
 
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       await queue.sync();
       clock += const Duration(days: 3650).inMilliseconds;
       expect((await queue.sync()).failed, hasLength(1));
@@ -836,9 +833,9 @@ void main() {
         );
         final [pending] = await moreBlobs(1);
 
-        await queue.enqueue(sha256: sha, serverSet: _a);
+        await queue.enqueue(sha, serverSet: _a);
         await queue.enqueue(
-          sha256: pending,
+          pending,
           serverSet: const UrlSet.explicit(['https://b']),
         );
         await queue.sync();
@@ -869,7 +866,7 @@ void main() {
         now: () => clock,
       );
 
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
       await queue.sync();
       clock += const Duration(days: 3650).inMilliseconds;
       queue.start();
@@ -887,10 +884,10 @@ void main() {
       final queue = queueWith();
       final [pending, pushed] = await moreBlobs(2);
 
-      await queue.enqueue(sha256: sha, serverSet: _a);
-      await queue.enqueue(sha256: pushed, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
+      await queue.enqueue(pushed, serverSet: _a);
       await queue.enqueue(
-        sha256: pending,
+        pending,
         serverSet: const UrlSet.explicit(['https://b']),
       );
       await queue.sync();

@@ -55,10 +55,7 @@ void main() {
           ..answer(_b, status, reason: 'no thanks');
         final queue = queueWith();
 
-        await queue.enqueue(
-          sha256: sha,
-          serverSet: const UrlSet.explicit([_a, _b]),
-        );
+        await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a, _b]));
         final report = await queue.sync();
 
         final record = report.rejected.single;
@@ -86,10 +83,7 @@ void main() {
             http.Response('{"sha256":"$other","size":8}', 201);
       final queue = queueWith();
 
-      await queue.enqueue(
-        sha256: sha,
-        serverSet: const UrlSet.explicit([_a, _b]),
-      );
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a, _b]));
       final report = await queue.sync();
 
       final record = report.rejected.single;
@@ -104,7 +98,7 @@ void main() {
           http.Response('{"sha256":"${sha.toUpperCase()}","size":8}', 200);
       final queue = queueWith();
 
-      await queue.enqueue(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
 
       expect((await queue.sync()).delivered.single.ackedServers, [_a]);
 
@@ -115,7 +109,7 @@ void main() {
       fake.answer(_a, 402, reason: 'pay first');
       final queue = queueWith();
 
-      await queue.enqueue(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
       final report = await queue.sync();
 
       final record = report.failed.single;
@@ -130,7 +124,7 @@ void main() {
       fake.answer(_a, 413);
       final queue = queueWith();
 
-      await queue.enqueue(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
       final report = await queue.sync();
 
       expect(report.rejected.single.rejectedServers, {_a: 'HTTP 413'});
@@ -142,10 +136,10 @@ void main() {
       fake.answer(_a, 413);
       final queue = queueWith();
 
-      await queue.enqueue(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
       await queue.sync();
       final again = await queue.enqueue(
-        sha256: sha,
+        sha,
         serverSet: const UrlSet.explicit([_a]),
       );
       await queue.sync();
@@ -163,10 +157,7 @@ void main() {
         ..answer(_b, 413);
       final queue = queueWith();
 
-      await queue.enqueue(
-        sha256: sha,
-        serverSet: const UrlSet.explicit([_a, _b]),
-      );
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a, _b]));
       await queue.sync();
 
       fake.ackAll([_b]);
@@ -193,10 +184,7 @@ void main() {
         ..answer(_b, 415);
       final queue = queueWith();
 
-      await queue.enqueue(
-        sha256: sha,
-        serverSet: const UrlSet.explicit([_a, _b]),
-      );
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a, _b]));
       await queue.sync();
 
       fake.ackAll([_b]);
@@ -218,7 +206,7 @@ void main() {
       fake.ackAll([_a]);
       final queue = queueWith();
 
-      await queue.enqueue(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
       await queue.sync();
       fake.answer(_a, 413);
       await queue.reupload(sha);
@@ -245,7 +233,7 @@ void main() {
       final queue = queueWith();
 
       await queue.enqueue(
-        sha256: sha,
+        sha,
         serverSet: const UrlSet.explicit([_a, _b]),
         account: alice,
       );
@@ -277,7 +265,7 @@ void main() {
         ..answerCheck(_a, 413);
       final queue = queueWith();
 
-      await queue.enqueue(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
       final report = await queue.sync();
 
       expect(fake.calls, isEmpty);
@@ -293,10 +281,7 @@ void main() {
         ..answerCheck(_b, 500);
       final queue = queueWith();
 
-      await queue.enqueue(
-        sha256: sha,
-        serverSet: const UrlSet.explicit([_a, _b]),
-      );
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a, _b]));
       final report = await queue.sync();
 
       expect(fake.calls.single.servers, [_a, _b]);
@@ -312,10 +297,7 @@ void main() {
           ..answerCheck(_b, status, reason: 'not now');
         final queue = queueWith();
 
-        await queue.enqueue(
-          sha256: sha,
-          serverSet: const UrlSet.explicit([_a, _b]),
-        );
+        await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a, _b]));
         final report = await queue.sync();
 
         expect(fake.calls.single.servers, [_a]);
@@ -338,7 +320,7 @@ void main() {
         ..checkError = http.ClientException('offline');
       final queue = queueWith();
 
-      await queue.enqueue(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
       final report = await queue.sync();
 
       expect(fake.checkCalls, hasLength(1));
@@ -356,10 +338,7 @@ void main() {
         checkUploadTimeout: const Duration(milliseconds: 50),
       );
 
-      await queue.enqueue(
-        sha256: sha,
-        serverSet: const UrlSet.explicit([_a, _b]),
-      );
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a, _b]));
       final report = await queue.sync();
 
       expect(fake.aborted.single.method, 'HEAD');
@@ -376,7 +355,7 @@ void main() {
         ..answerCheck(_a, 413);
       final queue = queueWith(checkUploadMinSize: blobBytes().length + 1);
 
-      await queue.enqueue(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
       final report = await queue.sync();
 
       expect(fake.checkCalls, isEmpty);
@@ -396,7 +375,7 @@ void main() {
         final queue = queueWith(now: () => 1700000000000);
 
         await queue.enqueue(
-          sha256: sha,
+          sha,
           serverSet: const UrlSet.explicit([_a, port]),
           account: alice,
         );
@@ -438,10 +417,7 @@ void main() {
       });
       final queue = queueWith(httpClient: client);
 
-      await queue.enqueue(
-        sha256: sha,
-        serverSet: const UrlSet.explicit([_a, _b]),
-      );
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a, _b]));
       final report = await queue.sync();
 
       expect(report.delivered.single.sha256, sha);
@@ -458,7 +434,7 @@ void main() {
       fake.fail(_a);
       final queue = queueWith();
 
-      await queue.enqueue(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
       await queue.sync();
       await queue.sync();
 
@@ -483,7 +459,7 @@ void main() {
         final queue = queueWith();
 
         await queue.enqueue(
-          sha256: sha,
+          sha,
           serverSet: const UrlSet.explicit([_a]),
           account: alice,
         );
@@ -505,7 +481,7 @@ void main() {
       final queue = queueWith();
 
       await queue.enqueue(
-        sha256: sha,
+        sha,
         serverSet: const UrlSet.explicit([_a]),
         account: alice,
       );
@@ -532,7 +508,7 @@ void main() {
       final queue = queueWith(now: () => now);
 
       await queue.enqueue(
-        sha256: sha,
+        sha,
         serverSet: const UrlSet.explicit([_a]),
         account: alice,
       );
@@ -555,7 +531,7 @@ void main() {
       final queue = queueWith(now: () => now);
 
       await queue.enqueue(
-        sha256: sha,
+        sha,
         serverSet: const UrlSet.explicit([_a]),
         account: alice,
       );
@@ -574,7 +550,7 @@ void main() {
       final queue = queueWith();
 
       await queue.enqueue(
-        sha256: sha,
+        sha,
         serverSet: const UrlSet.explicit([_a]),
         account: alice,
       );
@@ -594,10 +570,7 @@ void main() {
             server == _b ? gate.future : Future.value();
       final queue = queueWith();
 
-      await queue.upload(
-        sha256: sha,
-        serverSet: const UrlSet.explicit([_a, _b]),
-      );
+      await queue.upload(sha, serverSet: const UrlSet.explicit([_a, _b]));
       final partial = await waitFor(
         queue,
         sha,
@@ -628,7 +601,7 @@ void main() {
         stallTimeout: const Duration(milliseconds: 50),
       );
 
-      await queue.enqueue(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
       final report = await queue.sync().timeout(const Duration(seconds: 1));
 
       expect(report.failed.single.lastErrors[_a], startsWith('no progress'));
@@ -652,7 +625,7 @@ void main() {
         stallTimeout: const Duration(milliseconds: 100),
       );
 
-      await queue.enqueue(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
       final report = await queue.sync();
 
       expect(report.delivered.single.ackedServers, [_a]);
@@ -667,10 +640,7 @@ void main() {
             server == _b ? Completer<void>().future : Future.value();
       final queue = queueWith();
 
-      await queue.upload(
-        sha256: sha,
-        serverSet: const UrlSet.explicit([_a, _b]),
-      );
+      await queue.upload(sha, serverSet: const UrlSet.explicit([_a, _b]));
       await waitFor(queue, sha, (r) => r.ackedServers.isNotEmpty);
       await queue.dispose().timeout(const Duration(seconds: 1));
 
@@ -687,7 +657,7 @@ void main() {
         httpClient: MockClient((_) => Completer<http.Response>().future),
       );
 
-      await queue.upload(sha256: sha, serverSet: const UrlSet.explicit([_a]));
+      await queue.upload(sha, serverSet: const UrlSet.explicit([_a]));
       await Future.delayed(const Duration(milliseconds: 20));
       await queue.dispose().timeout(const Duration(seconds: 1));
 
@@ -700,7 +670,7 @@ void main() {
       final queue = queueWith();
 
       await queue.upload(
-        sha256: sha,
+        sha,
         serverSet: const UrlSet.explicit([_a]),
         account: alice,
       );

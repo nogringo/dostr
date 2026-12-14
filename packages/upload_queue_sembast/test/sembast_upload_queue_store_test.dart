@@ -162,7 +162,7 @@ void main() {
     final servers = _Servers();
     final first = newQueue(servers);
     await first.upload(
-      sha256: _sha,
+      _sha,
       serverSet: const UrlSet.explicit(['https://a']),
     );
     await first.dispose();

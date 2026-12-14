@@ -33,10 +33,7 @@ void main() {
     fake.ackAll(['https://a']);
     final queue = queueWith(lists);
 
-    final record = await queue.enqueue(
-      sha256: sha,
-      serverSet: UrlSet.blossom(alice),
-    );
+    final record = await queue.enqueue(sha, serverSet: UrlSet.blossom(alice));
     expect(record.status, QueuedUploadStatus.pending);
     expect(record.servers, isEmpty);
     expect(record.pendingServerSet, isA<BlossomUrls>());
@@ -61,7 +58,7 @@ void main() {
     fake.ackAll(['https://a']);
     final queue = queueWith(lists);
 
-    await queue.enqueue(sha256: sha, serverSet: UrlSet.blossom(alice));
+    await queue.enqueue(sha, serverSet: UrlSet.blossom(alice));
     final first = await queue.sync();
     final waiting = first.failed.single;
     expect(waiting.resolutionAttempts, 1);
@@ -94,7 +91,7 @@ void main() {
       },
     );
 
-    await queue.enqueue(sha256: sha, serverSet: UrlSet.blossom(alice));
+    await queue.enqueue(sha, serverSet: UrlSet.blossom(alice));
     final first = await queue.sync();
     expect(first.failed.single.resolutionError, contains('relay pool closed'));
 
@@ -111,7 +108,7 @@ void main() {
     final queue = queueWith(lists);
 
     await queue.enqueue(
-      sha256: sha,
+      sha,
       serverSet: UrlSet.fallback([
         UrlSet.blossom(alice),
         const UrlSet.explicit(['https://default']),
@@ -129,7 +126,7 @@ void main() {
     fake.ackAll(['https://a']);
     final queue = queueWith(lists);
 
-    await queue.enqueue(sha256: sha, serverSet: UrlSet.blossom(alice));
+    await queue.enqueue(sha, serverSet: UrlSet.blossom(alice));
     final first = await queue.sync();
     expect(
       first.failed.single.resolutionError,
@@ -149,7 +146,7 @@ void main() {
     final lists = FakeServerLists()..servers(alice, ['wss://relay', '']);
     final queue = queueWith(lists);
 
-    await queue.enqueue(sha256: sha, serverSet: UrlSet.blossom(alice));
+    await queue.enqueue(sha, serverSet: UrlSet.blossom(alice));
     final report = await queue.sync();
     expect(
       report.failed.single.resolutionError,
@@ -164,7 +161,7 @@ void main() {
     fake.fail('https://a');
     final queue = queueWith(lists);
 
-    await queue.enqueue(sha256: sha, serverSet: UrlSet.blossom(alice));
+    await queue.enqueue(sha, serverSet: UrlSet.blossom(alice));
     await queue.sync();
     lists.servers(alice, ['https://b']);
     final report = await queue.sync();
@@ -185,7 +182,7 @@ void main() {
     final queue = queueWith(lists);
 
     final record = await queue.enqueue(
-      sha256: sha,
+      sha,
       serverSet: UrlSet.union([
         const UrlSet.explicit(['https://a']),
         UrlSet.blossom(alice),
@@ -203,7 +200,7 @@ void main() {
     final queue = queueWith(null);
 
     final record = await queue.enqueue(
-      sha256: sha,
+      sha,
       serverSet: const UrlSet.fallback([
         UrlSet.explicit([]),
         UrlSet.explicit(['https://b']),
@@ -222,12 +219,9 @@ void main() {
     fake.ackAll(['https://a', 'https://b']);
     final queue = queueWith(lists);
 
-    await queue.enqueue(sha256: sha, serverSet: UrlSet.blossom(alice));
-    final joined = await queue.enqueue(
-      sha256: sha,
-      serverSet: UrlSet.blossom(bob),
-    );
-    await queue.enqueue(sha256: sha, serverSet: UrlSet.blossom(bob));
+    await queue.enqueue(sha, serverSet: UrlSet.blossom(alice));
+    final joined = await queue.enqueue(sha, serverSet: UrlSet.blossom(bob));
+    await queue.enqueue(sha, serverSet: UrlSet.blossom(bob));
     expect(
       joined.pendingServerSet,
       UrlSet.union([UrlSet.blossom(alice), UrlSet.blossom(bob)]),
@@ -255,11 +249,11 @@ void main() {
     fake.ackAll(['https://a', 'https://b']);
     final queue = queueWith(lists);
 
-    await queue.upload(sha256: sha, serverSet: UrlSet.blossom(alice));
+    await queue.upload(sha, serverSet: UrlSet.blossom(alice));
     while (lists.calls.isEmpty) {
       await Future.delayed(const Duration(milliseconds: 5));
     }
-    await queue.upload(sha256: sha, serverSet: UrlSet.blossom(bob));
+    await queue.upload(sha, serverSet: UrlSet.blossom(bob));
     lists.gate!.complete();
 
     final delivered = await waitFor(
@@ -278,16 +272,10 @@ void main() {
     fake.ackAll(['https://a', 'https://b']);
     final queue = queueWith(lists);
 
-    await queue.enqueue(
-      sha256: sha,
-      serverSet: const UrlSet.explicit(['https://a']),
-    );
+    await queue.enqueue(sha, serverSet: const UrlSet.explicit(['https://a']));
     await queue.sync();
 
-    final reopened = await queue.enqueue(
-      sha256: sha,
-      serverSet: UrlSet.blossom(alice),
-    );
+    final reopened = await queue.enqueue(sha, serverSet: UrlSet.blossom(alice));
     expect(reopened.status, QueuedUploadStatus.pending);
     expect(await pinsOf(cache, sha), {holder});
 
@@ -305,12 +293,9 @@ void main() {
     fake.ackAll(['https://a']);
     final queue = queueWith(lists);
 
-    await queue.enqueue(
-      sha256: sha,
-      serverSet: const UrlSet.explicit(['https://a']),
-    );
+    await queue.enqueue(sha, serverSet: const UrlSet.explicit(['https://a']));
     await queue.sync();
-    await queue.enqueue(sha256: sha, serverSet: UrlSet.blossom(alice));
+    await queue.enqueue(sha, serverSet: UrlSet.blossom(alice));
     final report = await queue.sync();
 
     expect(report.delivered.single.status, QueuedUploadStatus.delivered);
@@ -323,7 +308,7 @@ void main() {
   test('a set to look up survives a restart', () async {
     fake.ackAll(['https://a']);
     final first = queueWith(FakeServerLists());
-    await first.enqueue(sha256: sha, serverSet: UrlSet.blossom(alice));
+    await first.enqueue(sha, serverSet: UrlSet.blossom(alice));
     await first.sync();
     await first.dispose();
 
@@ -338,7 +323,7 @@ void main() {
     final lists = FakeServerLists()..gate = Completer<void>();
     final queue = queueWith(lists);
 
-    await queue.upload(sha256: sha, serverSet: UrlSet.blossom(alice));
+    await queue.upload(sha, serverSet: UrlSet.blossom(alice));
     while (lists.calls.isEmpty) {
       await Future.delayed(const Duration(milliseconds: 5));
     }
@@ -354,7 +339,7 @@ void main() {
     final queue = queueWith(null);
 
     await expectLater(
-      queue.enqueue(sha256: sha, serverSet: UrlSet.blossom(alice)),
+      queue.enqueue(sha, serverSet: UrlSet.blossom(alice)),
       throwsStateError,
     );
     expect(await queue.listAll(), isEmpty);
@@ -373,7 +358,7 @@ void main() {
       UrlSet.fallback([UrlSet.blossom(alice), UrlSet.outbox(alice)]),
     ]) {
       await expectLater(
-        queue.enqueue(sha256: sha, serverSet: serverSet),
+        queue.enqueue(sha, serverSet: serverSet),
         throwsArgumentError,
         reason: '$serverSet',
       );

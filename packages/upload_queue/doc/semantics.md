@@ -10,13 +10,13 @@ Each write is one `put` or `delete` that completes once the change is durable, a
 
 A stored record the queue cannot read, such as one a newer version of this package wrote, is reported to [`onError`](#background-errors) as a `FormatException` and skipped. It stays in the store, and `remove`, `clearLocalAccountData` and `clearAllLocalData` still delete it.
 
-## `upload(sha256:, serverSet:, contentType:, account:)`
+## `upload(sha256, serverSet:, contentType:, account:)`
 
 Persists a record for the blob `sha256` and schedules an immediate attempt to every server `serverSet` resolves to (see [Server sets](#server-sets)). The blob must already be in the `BlossomCache` under `sha256`, or `upload` throws a `StateError`. `sha256` is lowercase hex, as the queue sends it: the queue never hashes, and throws an `ArgumentError` on anything else. Without `contentType`, the record takes the type the cache holds for the blob. Server urls are normalized as `BlossomServerUrl.tryParse` does, and those that are not http or https urls are dropped. `upload` never waits on the network.
 
 Records are keyed by the pair `(sha256, account)`. If a record with the same pair already exists, the server lists are merged: `deliveredAt` is kept if every server in the merged list has already accepted or refused the blob, otherwise the record goes back to pending so the missing servers get it. A server set still to look up always sends it back to pending, until the set resolves. Either way the record is due at once. A server that refused the blob for good stays refused: [`reupload`](#reuploadsha256-string-account-string-server) tries it again. A server the queue [cut off itself](#giving-up) is tried again, and the count toward `giveUpAfter` starts over. The same blob queued under a different `account` is a separate record.
 
-## `enqueue(sha256:, serverSet:, contentType:, account:)`
+## `enqueue(sha256, serverSet:, contentType:, account:)`
 
 Same as `upload`, without the immediate attempt. The record is due at once, so the next periodic tick, `retryNow()` or `sync()` sends it. Without `start()`, only `retryNow()` and `sync()` do: see [Sending on demand](../README.md#sending-on-demand).
 

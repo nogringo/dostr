@@ -46,7 +46,7 @@ Future<void> main() async {
   // later, offline included, and a new account without any falls back to the
   // explicit server.
   await queue.upload(
-    sha256: blob.sha256,
+    blob.sha256,
     serverSet: UrlSet.fallback([
       UrlSet.blossom(pubkey),
       const UrlSet.explicit(['https://blossom.primal.net']),

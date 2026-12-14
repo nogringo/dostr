@@ -37,7 +37,7 @@ final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 /// An offline-first queue of Blossom uploads.
 ///
 /// Contract:
-///  - `upload(sha256: ..., serverSet: ...)` and `enqueue(...)` persist the
+///  - `upload(sha256, serverSet: ...)` and `enqueue(...)` persist the
 ///    record in the [UploadQueueStore] before returning, without touching
 ///    the network; only `upload` attempts it right away. The blob must
 ///    already be in the [BlossomCache], where the queue pins it while the
@@ -263,14 +263,14 @@ class UploadQueue {
   /// Same as [enqueue], then fires the first attempt in the background. The
   /// returned [QueuedUpload] reflects the persisted state, not the attempt
   /// outcome.
-  Future<QueuedUpload> upload({
-    required String sha256,
+  Future<QueuedUpload> upload(
+    String sha256, {
     required UrlSet serverSet,
     String? contentType,
     String? account,
   }) async {
     final record = await enqueue(
-      sha256: sha256,
+      sha256,
       serverSet: serverSet,
       contentType: contentType,
       account: account,
@@ -315,8 +315,8 @@ class UploadQueue {
   /// backoff reset. A server that refused the blob for good stays refused:
   /// [reupload] tries it again. A server the queue cut off itself, after a
   /// signer refusal or `giveUpAfter`, is tried again.
-  Future<QueuedUpload> enqueue({
-    required String sha256,
+  Future<QueuedUpload> enqueue(
+    String sha256, {
     required UrlSet serverSet,
     String? contentType,
     String? account,

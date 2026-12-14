@@ -63,14 +63,14 @@ void main() {
 
     store.refuseWrites = true;
     await expectLater(
-      queue.upload(sha256: sha, serverSet: _a),
+      queue.upload(sha, serverSet: _a),
       throwsA(isA<StateError>()),
     );
     expect(await queue.get(sha), isNull);
     expect((await cache.head(sha))!.pinned, isFalse);
 
     store.refuseWrites = false;
-    await queue.upload(sha256: sha, serverSet: _a);
+    await queue.upload(sha, serverSet: _a);
     await waitFor(queue, sha, (r) => r.status == QueuedUploadStatus.delivered);
 
     await queue.dispose();
@@ -82,7 +82,7 @@ void main() {
     fake.beforeUpload = (_) => gate.future;
     final queue = queueWith(onError: (error, _) => errors.add(error));
 
-    await queue.upload(sha256: sha, serverSet: _a);
+    await queue.upload(sha, serverSet: _a);
     while (fake.calls.isEmpty) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
@@ -104,7 +104,7 @@ void main() {
 
   test('a read the store refuses is tried again on the next call', () async {
     final writer = queueWith();
-    await writer.enqueue(sha256: sha, serverSet: _a);
+    await writer.enqueue(sha, serverSet: _a);
     await writer.dispose();
 
     final queue = queueWith();
@@ -118,8 +118,8 @@ void main() {
 
   test('a read that fails midway starts over on the next call', () async {
     final writer = queueWith();
-    await writer.enqueue(sha256: sha, serverSet: _a, account: alice);
-    await writer.enqueue(sha256: sha, serverSet: _a, account: bob);
+    await writer.enqueue(sha, serverSet: _a, account: alice);
+    await writer.enqueue(sha, serverSet: _a, account: bob);
     await writer.dispose();
 
     final queue = queueWith();
@@ -139,7 +139,7 @@ void main() {
       });
       final errors = <Object>[];
       final queue = queueWith(onError: (error, _) => errors.add(error));
-      await queue.enqueue(sha256: sha, serverSet: _a);
+      await queue.enqueue(sha, serverSet: _a);
 
       expect([for (final r in await queue.listAll()) r.key], [sha]);
       expect(
@@ -208,7 +208,7 @@ void main() {
       ]),
     );
     await Future<void>.delayed(Duration.zero);
-    await queue.upload(sha256: sha, serverSet: _a);
+    await queue.upload(sha, serverSet: _a);
     await statuses;
 
     await queue.dispose();
@@ -226,7 +226,7 @@ void main() {
       ]),
     );
     await Future<void>.delayed(Duration.zero);
-    await queue.upload(sha256: sha, serverSet: _a);
+    await queue.upload(sha, serverSet: _a);
     await pending;
 
     await queue.dispose();
@@ -236,9 +236,9 @@ void main() {
     fake.fail('https://a');
     final queue = queueWith();
 
-    await queue.enqueue(sha256: sha, serverSet: _a, account: bob);
-    await queue.enqueue(sha256: sha, serverSet: _a);
-    await queue.enqueue(sha256: sha, serverSet: _a, account: alice);
+    await queue.enqueue(sha, serverSet: _a, account: bob);
+    await queue.enqueue(sha, serverSet: _a);
+    await queue.enqueue(sha, serverSet: _a, account: alice);
 
     expect((await queue.watchPending().first).map((r) => r.account), [
       bob,
@@ -251,7 +251,7 @@ void main() {
 
   test('dispose waits for the writes the caller did not await', () async {
     final queue = queueWith();
-    await queue.enqueue(sha256: sha, serverSet: _a);
+    await queue.enqueue(sha, serverSet: _a);
 
     store.writeDelay = const Duration(milliseconds: 20);
     unawaited(queue.reupload(sha, server: 'https://b'));
@@ -265,11 +265,8 @@ void main() {
   test('records survive a restart, settled ones included', () async {
     fake.fail('https://b');
     final first = queueWith();
-    await first.enqueue(sha256: sha, serverSet: _a, account: alice);
-    await first.enqueue(
-      sha256: sha,
-      serverSet: const UrlSet.explicit(['https://b']),
-    );
+    await first.enqueue(sha, serverSet: _a, account: alice);
+    await first.enqueue(sha, serverSet: const UrlSet.explicit(['https://b']));
     await first.sync();
     await first.dispose();
 

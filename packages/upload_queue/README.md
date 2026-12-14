@@ -48,14 +48,14 @@ final blob = await cache.put(bytes, type: 'image/png');
 
 // Returns as soon as the record is stored. Delivery is now the queue's job.
 await queue.upload(
-  sha256: blob.sha256,
+  blob.sha256,
   serverSet: const UrlSet.explicit(['https://blossom.primal.net']),
   account: myPubkey,
 );
 
 // Or let the queue find the account's servers later, offline included.
 await queue.upload(
-  sha256: blob.sha256,
+  blob.sha256,
   serverSet: UrlSet.blossom(myPubkey),
   account: myPubkey,
 );
@@ -81,7 +81,7 @@ A store serves one queue at a time. Two queues on the same database, such as the
 
 ### Upload or enqueue
 
-`upload(sha256:, serverSet:, contentType:, account:)` stores a record for a blob already in the cache, then attempts it at once in the background. `enqueue` stores the record without the attempt: the next periodic tick, `retryNow()` or `sync()` sends it. Neither waits on the network.
+`upload(sha256, serverSet:, contentType:, account:)` stores a record for a blob already in the cache, then attempts it at once in the background. `enqueue` stores the record without the attempt: the next periodic tick, `retryNow()` or `sync()` sends it. Neither waits on the network.
 
 Records are keyed by `(sha256, account)`. Queuing a blob again under the same account merges the servers into its record, and under another account makes another record. `get`, `watch` and `watchPending` show where the records stand, and `reupload` pushes a blob again, to its servers or to a new one.
 
@@ -125,7 +125,7 @@ An app that only sends when asked, such as a CLI with `add` and `sync` commands,
 // mycli add photo.png
 final blob = await cache.put(bytes, type: 'image/png');
 await queue.enqueue(
-  sha256: blob.sha256,
+  blob.sha256,
   serverSet: UrlSet.blossom(pubkey),
   account: pubkey,
 );
@@ -213,6 +213,7 @@ The package's own test suite uses this approach, see [test/support/fake_blossom.
 The other renames and API changes:
 
  - `QueuedBlobUpload` is `QueuedUpload`, and `BlobUploadStatus` is `QueuedUploadStatus`.
+ - `upload` and `enqueue` take the sha256 as their first argument, as `get`, `watch`, `reupload` and `remove` do.
  - `pubkey` is `account`, on `upload`, `enqueue`, `get`, `watch`, `reupload`, `remove`, `sync`, `clearLocalAccountData`, `QueuedUpload` and `QueuedUpload.keyFor`. Stored records keep their `pubkey` field.
  - `UploadQueueStore` keeps maps of JSON-compatible values, and the queue does the rest: it has no `name`, `update`, `watch` or `watchPending`. `SembastUploadQueueStore(db, storeName: storeName)` of [`dostr_upload_queue_sembast`](https://pub.dev/packages/dostr_upload_queue_sembast) reads the queue the shim stored, and `InMemoryUploadQueueStore` is `MemoryUploadQueueStore`.
  - The shim pinned under `blossom_upload_queue_shim:<name>`, the name of its store. Pass `pinHolder: 'blossom_upload_queue_shim:blob_uploads'`, or your `storeName` in place of `blob_uploads`, so the queue releases the pins of the records the shim queued.

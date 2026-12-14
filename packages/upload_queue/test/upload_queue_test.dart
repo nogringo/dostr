@@ -34,7 +34,7 @@ void main() {
     final queue = queueWith();
 
     final record = await queue.upload(
-      sha256: sha,
+      sha,
       serverSet: const UrlSet.explicit(['https://a', 'https://b']),
     );
     expect(record.status, QueuedUploadStatus.pending);
@@ -59,7 +59,7 @@ void main() {
     final queue = queueWith();
 
     await queue.upload(
-      sha256: sha,
+      sha,
       serverSet: const UrlSet.explicit(['https://a', 'https://b']),
     );
 
@@ -79,7 +79,7 @@ void main() {
     final queue = queueWith();
 
     await queue.upload(
-      sha256: sha,
+      sha,
       serverSet: const UrlSet.explicit(['https://a', 'https://b']),
     );
     await waitFor(queue, sha, (r) => r.attempts >= 1);
@@ -104,7 +104,7 @@ void main() {
     final queue = queueWith();
 
     await queue.upload(
-      sha256: sha,
+      sha,
       serverSet: const UrlSet.explicit(['https://a', 'https://b']),
     );
     final delivered = await waitFor(
@@ -156,10 +156,7 @@ void main() {
     fake.ackAll(['https://a']);
     final queue = queueWith();
 
-    await queue.upload(
-      sha256: sha,
-      serverSet: const UrlSet.explicit(['https://a']),
-    );
+    await queue.upload(sha, serverSet: const UrlSet.explicit(['https://a']));
     await waitFor(queue, sha, (r) => r.status == QueuedUploadStatus.delivered);
 
     fake.fail('https://c');
@@ -188,10 +185,7 @@ void main() {
     fake.ackAll(['https://a']);
     final queue = queueWith();
 
-    await queue.upload(
-      sha256: sha,
-      serverSet: const UrlSet.explicit(['https://a']),
-    );
+    await queue.upload(sha, serverSet: const UrlSet.explicit(['https://a']));
     final delivered = await waitFor(
       queue,
       sha,
@@ -224,7 +218,7 @@ void main() {
     final queue = queueWith(initialBackoff: const Duration(minutes: 5));
 
     await queue.enqueue(
-      sha256: sha,
+      sha,
       serverSet: const UrlSet.explicit(['https://a', 'https://b']),
     );
     await queue.sync();
@@ -254,7 +248,7 @@ void main() {
     final queue = queueWith(initialBackoff: const Duration(minutes: 5));
 
     await queue.upload(
-      sha256: sha,
+      sha,
       serverSet: const UrlSet.explicit(['https://a', 'https://b']),
     );
     await waitFor(queue, sha, (r) => r.attempts == 1);
@@ -290,10 +284,7 @@ void main() {
 
   test('reupload rejects a server that is not a Blossom server url', () async {
     final queue = queueWith();
-    await queue.enqueue(
-      sha256: sha,
-      serverSet: const UrlSet.explicit(['https://a']),
-    );
+    await queue.enqueue(sha, serverSet: const UrlSet.explicit(['https://a']));
 
     expect(() => queue.reupload(sha, server: 'wss://a'), throwsArgumentError);
 
@@ -310,7 +301,7 @@ void main() {
       (sha, const UrlSet.explicit(['wss://a', 'not a url'])),
     ]) {
       await expectLater(
-        queue.enqueue(sha256: hash, serverSet: servers),
+        queue.enqueue(hash, serverSet: servers),
         throwsArgumentError,
       );
     }
@@ -324,10 +315,7 @@ void main() {
     final queue = queueWith();
 
     await expectLater(
-      queue.enqueue(
-        sha256: 'b' * 64,
-        serverSet: const UrlSet.explicit(['https://a']),
-      ),
+      queue.enqueue('b' * 64, serverSet: const UrlSet.explicit(['https://a'])),
       throwsStateError,
     );
 
@@ -340,15 +328,12 @@ void main() {
       ..fail('https://b');
     final queue = queueWith();
 
-    await queue.upload(
-      sha256: sha,
-      serverSet: const UrlSet.explicit(['https://a']),
-    );
+    await queue.upload(sha, serverSet: const UrlSet.explicit(['https://a']));
     await waitFor(queue, sha, (r) => r.status == QueuedUploadStatus.delivered);
     expect(await pinsOf(cache, sha), isEmpty);
 
     final merged = await queue.upload(
-      sha256: sha,
+      sha,
       serverSet: const UrlSet.explicit(['https://b']),
     );
     expect(merged.servers, ['https://a', 'https://b']);
@@ -362,12 +347,12 @@ void main() {
     final queue = queueWith();
 
     await queue.enqueue(
-      sha256: sha,
+      sha,
       serverSet: const UrlSet.explicit(['https://a']),
       contentType: 'image/webp',
     );
     final merged = await queue.enqueue(
-      sha256: sha,
+      sha,
       serverSet: const UrlSet.explicit(['https://b']),
       contentType: 'text/plain',
     );
@@ -381,7 +366,7 @@ void main() {
     final queue = queueWith();
 
     final record = await queue.upload(
-      sha256: sha,
+      sha,
       serverSet: const UrlSet.explicit([
         'HTTPS://Blob.Example/',
         'https://blob.example',
@@ -401,7 +386,7 @@ void main() {
     final queue = queueWith(accounts: accounts);
 
     await queue.upload(
-      sha256: sha,
+      sha,
       serverSet: const UrlSet.explicit(['https://a']),
       account: alice,
     );
@@ -418,10 +403,7 @@ void main() {
     await queue.dispose();
 
     expect(
-      () => queue.upload(
-        sha256: sha,
-        serverSet: const UrlSet.explicit(['https://a']),
-      ),
+      () => queue.upload(sha, serverSet: const UrlSet.explicit(['https://a'])),
       throwsStateError,
     );
     expect(() => queue.reupload(sha), throwsStateError);
@@ -439,10 +421,7 @@ void main() {
       fake.ackAll(['https://a']);
       final queue = queueWith();
 
-      await queue.enqueue(
-        sha256: sha,
-        serverSet: const UrlSet.explicit(['https://a']),
-      );
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit(['https://a']));
       await cache.delete(sha);
       final report = await queue.sync();
 
@@ -459,10 +438,7 @@ void main() {
     fake.ackAll(['https://a']);
     final queue = queueWith();
 
-    await queue.enqueue(
-      sha256: sha,
-      serverSet: const UrlSet.explicit(['https://a']),
-    );
+    await queue.enqueue(sha, serverSet: const UrlSet.explicit(['https://a']));
     await queue.sync();
     await cache.delete(sha);
 
@@ -481,10 +457,7 @@ void main() {
       cache = evicting;
       final queue = queueWith();
 
-      await queue.enqueue(
-        sha256: sha,
-        serverSet: const UrlSet.explicit(['https://a']),
-      );
+      await queue.enqueue(sha, serverSet: const UrlSet.explicit(['https://a']));
       await queue.sync();
       evicting.evict = true;
 
@@ -501,10 +474,7 @@ void main() {
       final queue = queueWith();
       expect(await pinsOf(cache, sha), isEmpty);
 
-      await queue.upload(
-        sha256: sha,
-        serverSet: const UrlSet.explicit(['https://a']),
-      );
+      await queue.upload(sha, serverSet: const UrlSet.explicit(['https://a']));
       expect(await pinsOf(cache, sha), {holder});
 
       await waitFor(
@@ -522,10 +492,7 @@ void main() {
       fake.ackAll(['https://a']);
       final queue = queueWith();
 
-      await queue.upload(
-        sha256: sha,
-        serverSet: const UrlSet.explicit(['https://a']),
-      );
+      await queue.upload(sha, serverSet: const UrlSet.explicit(['https://a']));
       await waitFor(
         queue,
         sha,
@@ -540,10 +507,7 @@ void main() {
       fake.fail('https://a');
       final queue = queueWith();
 
-      await queue.upload(
-        sha256: sha,
-        serverSet: const UrlSet.explicit(['https://a']),
-      );
+      await queue.upload(sha, serverSet: const UrlSet.explicit(['https://a']));
       await waitFor(queue, sha, (r) => r.attempts == 1);
       await cache.pin(sha);
       fake.ackAll(['https://a']);
@@ -563,7 +527,7 @@ void main() {
       );
 
       await queue.enqueue(
-        sha256: sha,
+        sha,
         serverSet: const UrlSet.explicit(['https://a']),
         account: alice,
       );
@@ -584,7 +548,7 @@ void main() {
 
       await expectLater(
         queue.enqueue(
-          sha256: sha,
+          sha,
           serverSet: const UrlSet.explicit(['https://a']),
           account: alice,
         ),
@@ -606,7 +570,7 @@ void main() {
 
       await expectLater(
         queue.enqueue(
-          sha256: sha,
+          sha,
           serverSet: const UrlSet.explicit(['https://a']),
           account: alice,
         ),
@@ -626,10 +590,7 @@ void main() {
       );
 
       await expectLater(
-        queue.enqueue(
-          sha256: sha,
-          serverSet: const UrlSet.explicit(['https://a']),
-        ),
+        queue.enqueue(sha, serverSet: const UrlSet.explicit(['https://a'])),
         throwsStateError,
       );
       expect(await queue.listAll(), isEmpty);
