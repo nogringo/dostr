@@ -1,7 +1,6 @@
 import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
 
-import 'attempt.dart';
 import 'queued_upload.dart';
 import 'server_set_resolution.dart';
 
@@ -33,7 +32,7 @@ QueuedUpload enqueued(
     servers: serverUrls([...existing.servers, ...servers]),
     rejectedServers: {
       for (final MapEntry(:key, :value) in existing.rejectedServers.entries)
-        if (!isCutOff(value)) key: value,
+        if (rejectionCauseOf(value) == RejectionCause.server) key: value,
     },
     contentType: existing.contentType == null ? contentType : null,
     pendingServerSet: pending == null || pendingSet == null

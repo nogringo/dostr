@@ -102,7 +102,7 @@ A set that needs a lookup, such as `UrlSet.blossom`, goes through the `serverLis
 
 ### Accounts
 
-A record queued under an `account` is signed by `accounts.getAccount(account)` on every attempt, whoever is logged in, and waits while that account cannot sign. If its signer turns the signature down, or the app cancels the request, the record settles as `rejected` rather than asking again: `upload` it again to ask again. One queued under none is signed by a throwaway key `signerFactory` makes. Call `clearLocalAccountData(account: ...)` on logout to remove the records of that account.
+A record queued under an `account` is signed by `accounts.getAccount(account)` on every attempt, whoever is logged in, and waits while that account cannot sign. If its signer turns the signature down, or the app cancels the request, the record settles as `rejected` rather than asking again: `upload` it again to ask again. `QueuedUpload.rejectionCauses` tells a server the signer or `giveUpAfter` cut off from one that refused the blob. One queued under none is signed by a throwaway key `signerFactory` makes. Call `clearLocalAccountData(account: ...)` on logout to remove the records of that account.
 
 ### Connectivity
 

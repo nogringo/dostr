@@ -758,6 +758,7 @@ void main() {
       expect(cut.rejectedServers, {
         'https://b': 'gave-up: HTTP 402: pay first',
       });
+      expect(cut.rejectionCauses, {'https://b': RejectionCause.gaveUp});
       expect(cut.lastErrors, isEmpty);
       expect(cut.deliveredAt, clock);
       expect((await cache.head(sha))!.pinned, isFalse);

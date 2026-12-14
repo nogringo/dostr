@@ -144,6 +144,7 @@ void main() {
         expect(refused.rejectedServers, {
           'https://a': 'signer-refused: ${refusal()}',
         });
+        expect(refused.rejectionCauses, {'https://a': RejectionCause.signer});
         expect(refused.lastErrors, isEmpty);
         expect(fake.calls, isEmpty);
         expect((await cache.head(sha))!.pinned, isFalse);

@@ -61,6 +61,25 @@ void main() {
     );
   });
 
+  test('rejectionCauses tells a refusal from a cut-off of the queue', () {
+    final record =
+        _record(
+          servers: const ['https://a', 'https://b', 'https://c'],
+        ).copyWith(
+          rejectedServers: {
+            _server('https://a'): 'HTTP 413: too large',
+            _server('https://b'): 'signer-refused: denied',
+            _server('https://c'): 'gave-up: HTTP 402',
+          },
+        );
+    expect(record.rejectionCauses, {
+      'https://a': RejectionCause.server,
+      'https://b': RejectionCause.signer,
+      'https://c': RejectionCause.gaveUp,
+    });
+    expect(_record().rejectionCauses, isEmpty);
+  });
+
   test('a server set to resolve keeps the record unanswered', () {
     final record = _record(
       servers: const [],

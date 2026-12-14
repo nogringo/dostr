@@ -21,6 +21,34 @@ enum QueuedUploadStatus {
   rejected,
 }
 
+/// Why a server is in [QueuedUpload.rejectedServers].
+enum RejectionCause {
+  /// The server refused the blob for good.
+  server,
+
+  /// The signer of the record's account turned the signature down, or the
+  /// app cancelled the request.
+  signer,
+
+  /// The queue gave up on the server once `giveUpAfter` passed.
+  gaveUp,
+}
+
+/// What starts the reason of a server cut off because the signer of the
+/// record's account turned the signature down.
+const signerRefusedPrefix = 'signer-refused:';
+
+/// What starts the reason of a server cut off once `giveUpAfter` passed.
+const gaveUpPrefix = 'gave-up:';
+
+/// The cause of [reason], a value of [QueuedUpload.rejectedServers].
+RejectionCause rejectionCauseOf(String reason) =>
+    reason.startsWith(signerRefusedPrefix)
+    ? RejectionCause.signer
+    : reason.startsWith(gaveUpPrefix)
+    ? RejectionCause.gaveUp
+    : RejectionCause.server;
+
 /// A single blob upload tracked by `UploadQueue`.
 ///
 /// Immutable: its lists and maps cannot be changed, and only the queue makes
@@ -77,7 +105,7 @@ class QueuedUpload {
   /// The servers the queue cut off itself are listed here too, after a
   /// prefix: `signer-refused:` once the signer of [account] turned the
   /// signature down, `gave-up:` once `giveUpAfter` passed. `upload` and
-  /// `enqueue` try those again.
+  /// `enqueue` try those again. [rejectionCauses] tells them apart.
   final Map<BlossomServerUrl, String> rejectedServers;
 
   /// Number of delivery attempts that have completed (success or failure)
@@ -173,6 +201,12 @@ class QueuedUpload {
       : rejectedServers.isEmpty
       ? QueuedUploadStatus.delivered
       : QueuedUploadStatus.rejected;
+
+  /// Why each server of [rejectedServers] is there.
+  Map<BlossomServerUrl, RejectionCause> get rejectionCauses => {
+    for (final MapEntry(:key, :value) in rejectedServers.entries)
+      key: rejectionCauseOf(value),
+  };
 
   /// Servers still owed an answer, i.e. [servers] minus [ackedServers] and
   /// [rejectedServers].

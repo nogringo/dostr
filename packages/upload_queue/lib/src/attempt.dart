@@ -56,18 +56,6 @@ final class Attempt {
   });
 }
 
-/// What starts the reason of a server cut off because the signer of the
-/// record's account turned the signature down.
-const signerRefusedPrefix = 'signer-refused:';
-
-/// What starts the reason of a server cut off once `giveUpAfter` passed.
-const gaveUpPrefix = 'gave-up:';
-
-/// Whether [reason], from `rejectedServers`, is a cut-off of the queue
-/// rather than a refusal of the server.
-bool isCutOff(String reason) =>
-    reason.startsWith(signerRefusedPrefix) || reason.startsWith(gaveUpPrefix);
-
 /// [current] once [attempt] is recorded: the error of each server still owed
 /// an answer, the status, and when to try again. A record that `enqueue` or
 /// `reupload` [madeDue] during the attempt stays due.

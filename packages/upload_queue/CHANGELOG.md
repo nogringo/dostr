@@ -41,3 +41,4 @@
  - `mirrorMinSize` lets a blob of at least that many bytes leave the device once: the other servers mirror it from one that holds it (BUD-13 `POST /<sha256>`, else BUD-04 `PUT /mirror`), and get the upload when they cannot. Null, the default, uploads it to each.
  - `sync(timeout:)` returns once `timeout` passes, the records whose attempt has not finished in `SyncReport.unfinished`.
  - `QueuedUpload` has `==`, `hashCode` and `toString`.
+ - `QueuedUpload.rejectionCauses` tells a server that refused the blob from one the queue cut off, as a `RejectionCause`.
