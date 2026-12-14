@@ -85,6 +85,36 @@ void main() {
     expect(() => record.forcedServers!.clear(), throwsUnsupportedError);
   });
 
+  test('equals a record holding the same', () {
+    final record = _record().copyWith(
+      lastErrors: {_server('https://a'): 'offline'},
+    );
+    final same = queuedUploadFromMap(record.toMap());
+
+    expect(same, record);
+    expect(same.hashCode, record.hashCode);
+    expect(record.copyWith(attempts: 1), isNot(record));
+    expect(record.copyWith(lastErrors: const {}), isNot(record));
+    expect(
+      record.copyWith(forcedServers: [_server('https://a')]),
+      isNot(record),
+    );
+  });
+
+  test('toString shows where the record stands', () {
+    final record = _record(account: 'pk').copyWith(
+      ackedServers: [_server('https://a')],
+      lastErrors: {_server('https://b'): 'HTTP 503'},
+    );
+
+    expect(
+      '$record',
+      'QueuedUpload($_sha, account: pk, pending, '
+          'servers: [https://a, https://b], acked: [https://a], '
+          'lastErrors: {https://b: HTTP 503})',
+    );
+  });
+
   test('toMap then fromMap gives the record back', () {
     final original =
         _record(

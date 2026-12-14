@@ -182,7 +182,60 @@ class QueuedUpload {
         .where((s) => !acked.contains(s) && !rejectedServers.containsKey(s))
         .toList(growable: false);
   }
+
+  /// Compares what the record holds, as its store keeps it.
+  @override
+  bool operator ==(Object other) =>
+      other is QueuedUpload &&
+      other.sha256 == sha256 &&
+      other.account == account &&
+      other.contentType == contentType &&
+      _sameList(other.servers, servers) &&
+      other.pendingServerSet == pendingServerSet &&
+      other.resolutionAttempts == resolutionAttempts &&
+      other.resolutionError == resolutionError &&
+      _sameList(other.ackedServers, ackedServers) &&
+      _sameMap(other.lastErrors, lastErrors) &&
+      _sameMap(other.rejectedServers, rejectedServers) &&
+      other.attempts == attempts &&
+      other.onlineFailures == onlineFailures &&
+      other.failingSince == failingSince &&
+      other.firstAttemptAt == firstAttemptAt &&
+      other.lastAttemptAt == lastAttemptAt &&
+      other.nextAttemptAt == nextAttemptAt &&
+      other.deliveredAt == deliveredAt &&
+      other.createdAt == createdAt &&
+      _sameList(other.forcedServers, forcedServers);
+
+  @override
+  int get hashCode => Object.hash(
+    sha256,
+    account,
+    createdAt,
+    nextAttemptAt,
+    deliveredAt,
+    attempts,
+    Object.hashAll(ackedServers),
+  );
+
+  @override
+  String toString() =>
+      'QueuedUpload(${[sha256, if (account != null) 'account: $account', status.name, 'servers: $servers', if (pendingServerSet != null) 'pendingServerSet: $pendingServerSet', if (ackedServers.isNotEmpty) 'acked: $ackedServers', if (forcedServers != null) 'forced: $forcedServers', if (rejectedServers.isNotEmpty) 'rejected: $rejectedServers', if (lastErrors.isNotEmpty) 'lastErrors: $lastErrors', if (resolutionError != null) 'resolutionError: $resolutionError'].join(', ')})';
 }
+
+bool _sameList<E>(List<E>? a, List<E>? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null || a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+bool _sameMap<K, V>(Map<K, V> a, Map<K, V> b) =>
+    identical(a, b) ||
+    a.length == b.length &&
+        a.entries.every((e) => b.containsKey(e.key) && b[e.key] == e.value);
 
 /// A record of the blob [sha256] queued at [now] under [account], never
 /// attempted.

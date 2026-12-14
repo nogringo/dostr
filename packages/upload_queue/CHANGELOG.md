@@ -38,3 +38,4 @@
  - `dispose` waits for the scans of due records and the writes to the store, so the database can be closed after it, and ends the streams of `watch` and `watchPending`.
  - Records stored by the shim 0.8.0 or older, which carry `pinnedByShim`, no longer have their pin moved to the queue's holder.
  - `sync(timeout:)` returns once `timeout` passes, the records whose attempt has not finished in `SyncReport.unfinished`.
+ - `QueuedUpload` has `==`, `hashCode` and `toString`.
