@@ -614,6 +614,32 @@ void main() {
       );
     }
 
+    test('the records waiting for a slot skip it too', () async {
+      fake
+        ..ackAll(['https://a'])
+        ..answer('https://b', 503);
+      final queue = queueWith(maxConcurrentUploads: 1);
+      final hashes = await moreBlobs(3);
+
+      for (final hash in hashes) {
+        await queue.enqueue(hash, serverSet: _ab);
+      }
+      await queue.retryNow();
+      for (final hash in hashes) {
+        await waitFor(queue, hash, (r) => r.attempts == 1);
+      }
+
+      expect(
+        fake.calls.where((c) => c.servers.contains('https://b')),
+        hasLength(1),
+      );
+      final last = (await queue.get(hashes.last))!;
+      expect(last.ackedServers, ['https://a']);
+      expect(last.lastErrors, {'https://b': 'HTTP 503'});
+
+      await queue.dispose();
+    });
+
     test('without a sign of being online, each record tries it', () async {
       fake.fail('https://a');
       final queue = queueWith();

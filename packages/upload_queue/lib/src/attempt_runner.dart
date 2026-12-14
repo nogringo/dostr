@@ -14,6 +14,9 @@ import 'server_set_resolution.dart';
 import 'unreachable_servers.dart';
 import 'upload_slots.dart';
 
+/// How the network went during an attempt, see [Connectivity.during].
+typedef Network = ({bool online, bool offline});
+
 /// What one attempt at a record does: resolves its server set when it still
 /// has one, then sends its blob to the servers it owes and records what they
 /// answered.
@@ -115,6 +118,15 @@ class AttemptRunner {
       answers[server] = answer;
     }
 
+    Network observe() => _observe(
+      answers,
+      stops,
+      answersBefore: answersBefore,
+      startedOnline: startedOnline,
+    );
+
+    var sent = targets;
+    Network? network;
     String? error;
     var signerRefused = false;
     if (targets.isNotEmpty) {
@@ -125,10 +137,18 @@ class AttemptRunner {
           stops.cancelled,
         );
         if (authorized != null) {
-          await _withSlot(stops.cancelled, () {
+          await _withSlot(stops.cancelled, () async {
             startedOnline = _connectivity.signal;
             answersBefore = _connectivity.answers;
-            return _delivery.send(record, targets, authorized, stops, save);
+            sent = _stillReachable(targets, forced, waiting);
+            try {
+              if (sent.isEmpty) return;
+              await _delivery.send(record, sent, authorized, stops, save);
+            } finally {
+              // Before the slot goes to the next record, so that it skips
+              // the servers this one found unreachable.
+              network = observe();
+            }
           });
         }
         if (stops.cancelled.isCompleted) return;
@@ -140,7 +160,65 @@ class AttemptRunner {
             e is SignerRequestCancelledException;
       }
     }
+    final (:online, :offline) = network ?? observe();
 
+    final attempt = Attempt(
+      owed: owed,
+      waiting: waiting,
+      sent: sent,
+      saved: answers.keys.toSet(),
+      error: error,
+      signerRefused: signerRefused,
+      offline: offline,
+      online: online,
+      startedAt: startedAt,
+    );
+    await _store.update(
+      key,
+      (current) => recordAttempt(
+        current,
+        attempt,
+        now: _now(),
+        madeDue: _takeMadeDue(current.key),
+        initialBackoff: _initialBackoff,
+        giveUpAfter: _giveUpAfter,
+        backoff: _backoff,
+      ),
+      afterStored: _releasePinIfDone,
+    );
+  }
+
+  /// [targets] but the servers found unreachable since the attempt started,
+  /// which join [waiting]. A server `reupload` [forced] is sent the blob all
+  /// the same.
+  List<BlossomServerUrl> _stillReachable(
+    List<BlossomServerUrl> targets,
+    List<BlossomServerUrl>? forced,
+    Map<BlossomServerUrl, UnreachableServer> waiting,
+  ) {
+    final now = _now();
+    final reachable = <BlossomServerUrl>[];
+    for (final server in targets) {
+      final unreachable = forced != null && forced.contains(server)
+          ? null
+          : _unreachable.waiting(server, now);
+      if (unreachable == null) {
+        reachable.add(server);
+      } else {
+        waiting[server] = unreachable;
+      }
+    }
+    return reachable;
+  }
+
+  /// How the network went during an attempt that got [answers], and which
+  /// servers it found unreachable while online.
+  Network _observe(
+    Map<BlossomServerUrl, blossom.BlossomAnswer> answers,
+    Stops stops, {
+    required int answersBefore,
+    required bool? startedOnline,
+  }) {
     final wentOffline = stops.wentOffline;
     if (answers.values.any((answer) => answer.statusCode != null)) {
       _connectivity.answered();
@@ -158,31 +236,7 @@ class AttemptRunner {
         _unreachable.failed(server, '$answer', answeredAt, _backoff);
       }
     }
-
-    final attempt = Attempt(
-      owed: owed,
-      waiting: waiting,
-      sent: targets,
-      saved: answers.keys.toSet(),
-      error: error,
-      signerRefused: signerRefused,
-      offline: during.offline || wentOffline,
-      online: online,
-      startedAt: startedAt,
-    );
-    await _store.update(
-      key,
-      (current) => recordAttempt(
-        current,
-        attempt,
-        now: _now(),
-        madeDue: _takeMadeDue(current.key),
-        initialBackoff: _initialBackoff,
-        giveUpAfter: _giveUpAfter,
-        backoff: _backoff,
-      ),
-      afterStored: _releasePinIfDone,
-    );
+    return (online: online, offline: during.offline || wentOffline);
   }
 
   /// Runs [work] once an upload slot is free, unless [cancellation] completes

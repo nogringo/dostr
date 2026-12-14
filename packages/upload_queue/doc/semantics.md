@@ -133,6 +133,8 @@ An attempt counts as offline when no server answered while it ran and `onlineSig
 
 A server found unreachable while online, without an answer or with a 502, 503 or 504, waits out a backoff of its own, whatever the record: the other records owed to it skip it meanwhile, with its error in `lastErrors`. So a dead server is tried once a round, not once per record. Without `onlineSignal`, a server counts as unreachable only while other servers answer, so an outage of the device is not blamed on the servers. Any other answer, a 500 included, ends the server's wait.
 
+A record waiting for an upload slot checks again once it gets one, so it skips a server another record found unreachable meanwhile.
+
 The `false -> true` edge of `onlineSignal` and `sync()` end every wait. A server `reupload` pushes to is sent the blob even while it waits.
 
 ## Device clock
