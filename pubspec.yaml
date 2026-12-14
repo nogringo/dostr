@@ -47,4 +47,5 @@ workspace:
   - packages/blossom_url
   - packages/blossom_cache
   - packages/blossom_cache_test_suite
+  - packages/blossom_cache_sembast
   - packages/string_color

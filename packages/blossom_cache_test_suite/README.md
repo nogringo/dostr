@@ -2,7 +2,7 @@
 
 A shared test suite for implementations of the `BlossomCache` of [`blossom_cache`](https://pub.dev/packages/blossom_cache). Every backend runs the same cases, so they all keep the rules that `BlossomCache` documents, and keep their blobs once reopened.
 
-`MemoryBlossomCache` runs it, and so can a backend on the storage of your app, such as SQLite, IndexedDB or plain files.
+`MemoryBlossomCache` and the `SembastBlossomCache` of [`blossom_cache_sembast`](https://pub.dev/packages/blossom_cache_sembast) run it, and so can a backend on the storage of your app, such as SQLite or IndexedDB.
 
 ## Usage
 

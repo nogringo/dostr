@@ -4,6 +4,8 @@ The cache interface for [Blossom](https://github.com/hzrd149/blossom) blobs in D
 
 This package stores nothing on disk. Persistent storage depends on the platform and on the app (SQLite, IndexedDB, plain files, ...), so you extend `BlossomCache` on top of the storage your app already uses (see [Custom backends](#custom-backends)). A library can then accept a `BlossomCache` without pulling a database into its users' apps.
 
+On native and server, [`blossom_cache_sembast`](https://pub.dev/packages/blossom_cache_sembast) is a persistent backend ready to use: each blob in a file, its descriptor in a sembast database, and an optional size limit.
+
 A blob's key is the lowercase hex sha256 of its bytes, which the cache computes, so it only ever holds bytes under their own hash. A caller that expects a hash, such as the one it asked a server for, passes it as `sha256:`: the cache checks the bytes against it and throws a `BlossomCacheHashMismatchException` when they do not match. Every method that takes a key throws an `ArgumentError` when it is not 64 lowercase hex characters.
 
 ## Usage
@@ -71,7 +73,7 @@ The blob appears once the stream is done and its hash checked. If the stream fai
 
 `start` and `end` work like in `List.sublist`: `end` is exclusive and defaults to the blob's size, and a range outside the blob throws a `RangeError`.
 
-`MemoryBlossomCache` uses the default implementations, which go through `put` and `get` and hold the whole blob in memory. A persistent backend overrides them to stream from its storage.
+`MemoryBlossomCache` uses the default implementations, which go through `put` and `get` and hold the whole blob in memory. A persistent backend overrides them to stream from its storage, as `blossom_cache_sembast` does.
 
 ## Pinning
 
@@ -130,4 +132,4 @@ Every implementation must follow these rules:
 
 To persist descriptors, `BlobDescriptor.toMap` and `BlobDescriptor.fromMap` round-trip them through JSON, holders and microseconds included.
 
-`MemoryBlossomCache` is a short reference implementation. [`blossom_cache_test_suite`](https://pub.dev/packages/blossom_cache_test_suite) checks every rule above, and what your backend keeps once reopened: add it as a dev dependency and run `runBlossomCacheTestSuite` against your backend.
+`MemoryBlossomCache` is a short reference implementation, and `blossom_cache_sembast` a persistent one that streams. [`blossom_cache_test_suite`](https://pub.dev/packages/blossom_cache_test_suite) checks every rule above, and what your backend keeps once reopened: add it as a dev dependency and run `runBlossomCacheTestSuite` against your backend.

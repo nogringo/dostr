@@ -147,6 +147,10 @@ Pure Dart, no Flutter needed.
 
 `blossom_cache`: the cache interface for Blossom blobs, with pins per holder, streamed reads and an in-memory cache, so an app keeps the blobs in the storage it already uses, in pure Dart.
 
+#### [🔗 Blossom cache for sembast](./packages/blossom_cache_sembast/)
+
+`blossom_cache_sembast`: a persistent `blossom_cache` for native and server, with the bytes of each blob in a file, its descriptor in a sembast database, and an optional size limit.
+
 #### [🔗 Upload queue](./packages/upload_queue/)
 
 `dostr_upload_queue`: an offline-first queue of Blossom uploads, reading the blobs from a `blossom_cache`, kept in a store of your choice and sent until every server of a `UrlSet` accepts the blob or refuses it for good.

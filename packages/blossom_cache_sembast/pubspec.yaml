@@ -1,0 +1,27 @@
+name: blossom_cache_sembast
+description: A persistent BlossomCache for native and server, with the bytes of each blob in a file and its descriptor in a sembast database.
+version: 0.1.0
+homepage: https://github.com/nogringo/dostr
+repository: https://github.com/nogringo/dostr
+
+topics:
+  - blossom
+  - nostr
+  - cache
+  - sembast
+
+environment:
+  sdk: ^3.8.0
+
+resolution: workspace
+
+dependencies:
+  blossom_cache: ^0.6.0
+  clock: ^1.1.2
+  path: ^1.9.0
+  sembast: ^3.8.7
+
+dev_dependencies:
+  blossom_cache_test_suite: ^0.1.0
+  lints: ^6.0.0
+  test: ^1.25.6
