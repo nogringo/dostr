@@ -38,6 +38,12 @@ class BlossomAnswer {
   bool get isRefusal =>
       statusCode == 413 || statusCode == 415 || storedAs != null;
 
+  /// Unauthorized (401), payment required (402) or forbidden (403): an upload
+  /// would get the same answer while the account or the server's terms stay
+  /// the same.
+  bool get isDenial =>
+      statusCode == 401 || statusCode == 402 || statusCode == 403;
+
   @override
   String toString() => switch (statusCode) {
     null => error ?? 'no answer',

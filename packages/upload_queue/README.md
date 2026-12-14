@@ -242,6 +242,7 @@ With at least one refusal its status is `rejected` rather than `delivered`: `del
 
 Blobs of at least `checkUploadMinSize` bytes (1 MiB by default) are first checked with BUD-06 (`HEAD /upload`), so a server that would refuse one never receives its bytes.
 A server may also cut the connection on an oversized upload rather than answer it, and only the check catches that.
+A check answered with 401, 402 or 403 holds back the upload to that server for this attempt, since the upload would get the same answer: the server stays owed, with that answer in `lastErrors`, and is checked again at the next attempt.
 It is a hint: a server without BUD-06, a check that fails, or one without an answer within `checkUploadTimeout` (30 s by default, then aborted) lets the upload go ahead.
 The check carries the same authorization as the upload, so it costs no extra signature.
 
@@ -252,7 +253,7 @@ Each attempt:
 
 1. Signs one kind 24242 event (BUD-11): `t` set to `upload`, `x` set to the blob's sha256, an `expiration` 24 hours ahead, and one `server` tag per target domain, so the token is only valid for this blob on these servers. It travels in `Authorization: Nostr <token>`, base64url without padding. The later attempts of a record queued under an account reuse it for 12 hours, as long as it covers their servers, which leaves it 12 hours to run. A record queued under none gets a new throwaway key each attempt.
 2. For a blob of at least `checkUploadMinSize` bytes, sends `HEAD /upload` to every target with `X-SHA-256`, `X-Content-Length` and `X-Content-Type` (BUD-06).
-3. Sends `PUT /upload` to the targets that did not refuse, with `X-SHA-256` and `Content-Type` (BUD-02). A 2xx is an ack, unless its blob descriptor names another sha256.
+3. Sends `PUT /upload` to the targets that did not refuse or deny it, with `X-SHA-256` and `Content-Type` (BUD-02). A 2xx is an ack, unless its blob descriptor names another sha256.
 
 With a remote signer, that is one prompt per record every 12 hours at most, however many servers it reaches and however many retries it takes, plus one when `enqueue` or `reupload` adds a server it does not cover.
 Each attempt sends the blob to every target at once, and each answer is saved as soon as it comes back, so a slow server does not hold back the acks of the others.

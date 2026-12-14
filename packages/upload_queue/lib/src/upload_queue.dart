@@ -129,10 +129,10 @@ class UploadQueue {
   /// request body whole.
   ///
   /// Blobs of at least [checkUploadMinSize] bytes are first checked with
-  /// BUD-06 (`HEAD /upload`), so a server that refuses one for good never
-  /// receives its bytes. The check is only a hint: when it fails, gets no
-  /// answer within [checkUploadTimeout], or a server does not support it, the
-  /// upload goes ahead.
+  /// BUD-06 (`HEAD /upload`), so a server that refuses one for good, or
+  /// denies it with a 401, 402 or 403, never receives its bytes. The check is
+  /// only a hint: when it fails, gets no answer within [checkUploadTimeout],
+  /// or a server does not support it, the upload goes ahead.
   ///
   /// The queue schedules with the wall clock of [now]. A wait that ends
   /// further ahead than the longer of [initialBackoff] and [maxBackoff] means

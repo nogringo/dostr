@@ -288,7 +288,7 @@ void main() {
       fake
         ..ackAll([_a, _b])
         ..answerCheck(_a, 404)
-        ..answerCheck(_b, 401);
+        ..answerCheck(_b, 500);
       final queue = queueWith();
 
       await queue.enqueue(
@@ -302,6 +302,32 @@ void main() {
 
       await queue.dispose();
     });
+
+    for (final status in [401, 402, 403]) {
+      test('a $status to the check holds the upload back', () async {
+        fake
+          ..ackAll([_a, _b])
+          ..answerCheck(_b, status, reason: 'not now');
+        final queue = queueWith();
+
+        await queue.enqueue(
+          sha256: sha,
+          serverSet: const UrlSet.explicit([_a, _b]),
+        );
+        final report = await queue.sync();
+
+        expect(fake.calls.single.servers, [_a]);
+        final record = report.failed.single;
+        expect(record.ackedServers, [_a]);
+        expect(record.lastErrors, {_b: 'HTTP $status: not now'});
+        expect(record.rejectedServers, isEmpty);
+
+        fake.checkResponders.remove(_b);
+        expect((await queue.sync()).delivered.single.ackedServers, [_a, _b]);
+
+        await queue.dispose();
+      });
+    }
 
     test('a failing check lets the upload go ahead', () async {
       fake

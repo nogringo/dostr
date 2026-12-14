@@ -135,8 +135,9 @@ class Delivery {
   }
 
   /// Asks [targets] about [record]'s blob before it is sent (BUD-06), and
-  /// gives the refusals for good, which stop its upload. Any other answer,
-  /// failure or timeout included, lets the upload go ahead.
+  /// gives the answers that stop its upload: a refusal for good, or a denial
+  /// the upload would get too. Any other answer, failure or timeout
+  /// included, lets the upload go ahead.
   Future<Map<BlossomServerUrl, blossom.BlossomAnswer>> _check(
     QueuedUpload record,
     List<BlossomServerUrl> targets,
@@ -162,7 +163,8 @@ class Delivery {
     ]);
     return {
       for (final (i, answer) in answers.indexed)
-        if (answer != null && answer.isRefusal) targets[i]: answer,
+        if (answer != null && (answer.isRefusal || answer.isDenial))
+          targets[i]: answer,
     };
   }
 
