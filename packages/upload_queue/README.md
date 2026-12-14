@@ -2,9 +2,7 @@
 
 An offline-first queue for Blossom uploads, reading the blobs from a [`blossom_cache`](https://pub.dev/packages/blossom_cache).
 
-A Blossom upload sends a blob to the servers you pick once.
-If the network is down, the app is backgrounded or the process is killed, the upload is lost.
-This queue stores the upload first, in the [store](#storage) you give it, with the blob pinned in your cache, then keeps sending it until every server has accepted it or refused it for good:
+A Blossom upload sends a blob to the servers you pick once. If the network is down, the app is backgrounded or the process is killed, the upload is lost. This queue stores the upload first, in the [store](#storage) you give it, with the blob pinned in your cache, then keeps sending it until every server has accepted it or refused it for good:
 
  - **Stored before sent.** `upload()` returns once the record is stored and the blob pinned, before any network attempt. Delivery goes on asynchronously, and resumes when a queue next opens the [store](#storage).
  - **Delivered to every server.** A record is `delivered` only once *every* server it targets has accepted the blob, and a server that accepted it stays counted. A partial success retries the servers still owed, with backoff.
@@ -68,9 +66,7 @@ The full example is in [example/dostr_upload_queue_example.dart](example/dostr_u
 
 `UploadQueue` takes an `UploadQueueStore`, where it keeps its records between runs, and a `BlossomCache`, where the blobs stay.
 
-`blossom_cache` ships only `MemoryBlossomCache`, which loses the blobs with the process.
-For uploads that survive a restart, extend `BlossomCache` on the app's storage, as its [custom backends](https://pub.dev/packages/blossom_cache#custom-backends) explain.
-The queue pins each blob in the cache while it sends it, under a holder of its own, and never touches the other pins: see [Pin ownership](doc/semantics.md#pin-ownership).
+`blossom_cache` ships only `MemoryBlossomCache`, which loses the blobs with the process. For uploads that survive a restart, extend `BlossomCache` on the app's storage, as its [custom backends](https://pub.dev/packages/blossom_cache#custom-backends) explain. The queue pins each blob in the cache while it sends it, under a holder of its own, and never touches the other pins: see [Pin ownership](doc/semantics.md#pin-ownership).
 
 For the records:
 
@@ -78,22 +74,15 @@ For the records:
  - `MemoryUploadQueueStore` keeps them as long as the process lives, for tests and for queues that need not survive a restart.
  - For another database, implement `UploadQueueStore`: `readAll`, `read`, `put` and `delete` keep maps of JSON-compatible values under string keys, as the queue gives them. `readAll` gives them one at a time, as a stream.
 
-A store serves one queue at a time.
-Two queues on the same database, such as the app's and one in a background isolate (workmanager, BGTaskScheduler), undo each other's writes and never see the records the other adds.
-`dispose` waits for the writes in progress, so the database can be closed after it.
-[Storage](doc/semantics.md#storage) explains how the queue reads and writes its store.
+A store serves one queue at a time. Two queues on the same database, such as the app's and one in a background isolate (workmanager, BGTaskScheduler), undo each other's writes and never see the records the other adds. `dispose` waits for the writes in progress, so the database can be closed after it. [Storage](doc/semantics.md#storage) explains how the queue reads and writes its store.
 
 ## Usage
 
 ### Upload or enqueue
 
-`upload(sha256:, serverSet:, contentType:, account:)` stores a record for a blob already in the cache, then attempts it at once in the background.
-`enqueue` stores the record without the attempt: the next periodic tick, `retryNow()` or `sync()` sends it.
-Neither waits on the network.
+`upload(sha256:, serverSet:, contentType:, account:)` stores a record for a blob already in the cache, then attempts it at once in the background. `enqueue` stores the record without the attempt: the next periodic tick, `retryNow()` or `sync()` sends it. Neither waits on the network.
 
-Records are keyed by `(sha256, account)`.
-Queuing a blob again under the same account merges the servers into its record, and under another account makes another record.
-`get`, `watch` and `watchPending` show where the records stand, and `reupload` pushes a blob again, to its servers or to a new one.
+Records are keyed by `(sha256, account)`. Queuing a blob again under the same account merges the servers into its record, and under another account makes another record. `get`, `watch` and `watchPending` show where the records stand, and `reupload` pushes a blob again, to its servers or to a new one.
 
 ### Server sets
 
@@ -107,14 +96,11 @@ UrlSet.fallback([a, b])                     // first set with at least one serve
 UrlSet.first(count, set)                    // the first count servers of set
 ```
 
-A set that needs a lookup, such as `UrlSet.blossom`, goes through the `serverListFn` you pass, usually `fetcherUrlListFn` of [`dostr_fetchers`](https://pub.dev/packages/dostr_fetchers).
-The queue resolves it once online, then freezes the servers it found into the record.
+A set that needs a lookup, such as `UrlSet.blossom`, goes through the `serverListFn` you pass, usually `fetcherUrlListFn` of [`dostr_fetchers`](https://pub.dev/packages/dostr_fetchers). The queue resolves it once online, then freezes the servers it found into the record.
 
 ### Accounts
 
-A record queued under an `account` is signed by `accounts.getAccount(account)` on every attempt, whoever is logged in, and waits while that account cannot sign.
-One queued under none is signed by a throwaway key `signerFactory` makes.
-Call `clearLocalAccountData(account: ...)` on logout to remove the records of that account.
+A record queued under an `account` is signed by `accounts.getAccount(account)` on every attempt, whoever is logged in, and waits while that account cannot sign. One queued under none is signed by a throwaway key `signerFactory` makes. Call `clearLocalAccountData(account: ...)` on logout to remove the records of that account.
 
 ### Connectivity
 
@@ -128,13 +114,11 @@ UploadQueue(
 );
 ```
 
-While it says offline, the periodic retries pause, and coming back online sends everything due at once.
-Without it, the queue assumes it is online.
+While it says offline, the periodic retries pause, and coming back online sends everything due at once. Without it, the queue assumes it is online.
 
 ### Sending on demand
 
-An app that only sends when asked, such as a CLI with `add` and `sync` commands, never calls `start()`.
-Each command is a short-lived process:
+An app that only sends when asked, such as a CLI with `add` and `sync` commands, never calls `start()`. Each command is a short-lived process:
 
 ```dart
 // mycli add photo.png
@@ -158,14 +142,11 @@ await queue.dispose();
 
 ### Removing records
 
-The periodic ticks of `start()` remove a settled record 30 days after it settled.
-Pass `removeSettledAfter: null` to keep the records, for a `reupload` months later for instance.
-`remove`, `removeSettled`, `clearLocalAccountData` and `clearAllLocalData` delete records on demand, and the blobs stay in the cache.
+The periodic ticks of `start()` remove a settled record 30 days after it settled. Pass `removeSettledAfter: null` to keep the records, for a `reupload` months later for instance. `remove`, `removeSettled`, `clearLocalAccountData` and `clearAllLocalData` delete records on demand, and the blobs stay in the cache.
 
 ### Errors
 
-The calls throw what the store throws.
-The work the queue does in the background, such as writing what an attempt did, reports its errors to `onError`:
+The calls throw what the store throws. The work the queue does in the background, such as writing what an attempt did, reports its errors to `onError`:
 
 ```dart
 UploadQueue(
@@ -205,8 +186,7 @@ UploadQueue(
 
 ## Testing your integration
 
-`UploadQueue` is unit-testable without a network or a database.
-Pass a `MockClient` of `package:http/testing.dart`:
+`UploadQueue` is unit-testable without a network or a database. Pass a `MockClient` of `package:http/testing.dart`:
 
 ```dart
 final queue = UploadQueue(
@@ -242,5 +222,4 @@ The other renames and API changes:
  - `QueuedUpload` has no public constructor, `copyWith`, `toMap` or `fromMap`: the queue alone makes records, and a store keeps the maps it gives.
  - `upload` and `enqueue` throw an `ArgumentError` on a `sha256` that is not lowercase hex.
 
-The [changelog](CHANGELOG.md) lists the changes in behavior.
-Records stored by the shim 0.8.0 or older still carry `pinnedByShim`, and their pin under `BlossomCache.defaultHolder`, which the shim moved to its own holder on first use: open them once with the shim 0.9.0 or later before switching, or release those pins yourself.
+The [changelog](CHANGELOG.md) lists the changes in behavior. Records stored by the shim 0.8.0 or older still carry `pinnedByShim`, and their pin under `BlossomCache.defaultHolder`, which the shim moved to its own holder on first use: open them once with the shim 0.9.0 or later before switching, or release those pins yourself.
