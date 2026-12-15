@@ -31,6 +31,6 @@ Future<void> main() async {
   final opened = await giftWrap.fromGiftWrap(giftWrap: wrap);
   // NIP-17: the rumor must have the pubkey that signed the seal
   if (opened.isPubkeyMatch) {
-    print(opened.rumor.content);
+    print('${opened.sender}: ${opened.rumor.content}');
   }
 }

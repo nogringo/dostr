@@ -1,8 +1,8 @@
 import 'package:dostr_nip01/dostr_nip01.dart';
 
 /// A gift wrap opened by `GiftWrap.fromGiftWrap`,
-/// `GiftWrap.fromGiftWrapWithInfo` or `GiftWrap.fromCachedGiftWrap`, with its
-/// seal, whose pubkey is the sender, and whether its layers are valid.
+/// `GiftWrap.fromGiftWrapUnverified` or `GiftWrap.fromCachedGiftWrap`, with
+/// its seal, its [sender], and whether its layers are valid.
 final class GiftWrapUnwrapResult {
   /// Whether the seal (kind 13) has a valid signature.
   final bool isSealSignatureValid;
@@ -23,8 +23,12 @@ final class GiftWrapUnwrapResult {
     required this.rumor,
   });
 
-  /// Whether the rumor has the seal's pubkey, which NIP-17 requires.
-  bool get isPubkeyMatch => seal.pubkey == rumor.pubkey;
+  /// The pubkey that signed the seal. The rumor's pubkey is whatever the
+  /// sender wrote in it, so tell the author by this one.
+  String get sender => seal.pubkey;
+
+  /// Whether the rumor has the [sender]'s pubkey, which NIP-17 requires.
+  bool get isPubkeyMatch => sender == rumor.pubkey;
 
   /// Whether the rumor's id matches its content.
   bool get isRumorIdValid => rumor.hasValidId;

@@ -53,12 +53,13 @@ class GiftWrap {
       recipientPubkey: recipientPubkey,
       seal: seal,
       additionalTags: additionalTags,
-      randomizeCreatedAtBefore: rumor.createdAt,
+      createdAt: _randomCreatedAtBefore(rumor.createdAt),
       beforeSign: beforeSign,
     );
   }
 
-  /// [giftWrap] opened, with its seal, whose pubkey is the sender.
+  /// [giftWrap] opened, with its seal and its
+  /// [GiftWrapUnwrapResult.sender].
   ///
   /// It checks the seal's signature, and that the rumor matches its id. It
   /// checks neither the wrap's signature, which only binds the wrap to its
@@ -85,7 +86,7 @@ class GiftWrap {
     );
   }
 
-  /// What [fromGiftWrapWithInfo] gives, read from the cache of a
+  /// What [fromGiftWrapUnverified] gives, read from the cache of a
   /// [CachedNostrSigner] alone, without asking it to decrypt.
   ///
   /// Returns null when there is no signer, when it is not a
@@ -125,7 +126,7 @@ class GiftWrap {
   /// rumor's id is wrong: check [GiftWrapUnwrapResult.isCryptographicallyValid],
   /// and [GiftWrapUnwrapResult.isPubkeyMatch] where the rumor must have the
   /// seal's pubkey. It throws the rest as [fromGiftWrap] does.
-  Future<GiftWrapUnwrapResult> fromGiftWrapWithInfo({
+  Future<GiftWrapUnwrapResult> fromGiftWrapUnverified({
     required Nip01Event giftWrap,
     NostrSigner? customSigner,
   }) async {
@@ -227,8 +228,7 @@ class GiftWrap {
   /// one-time key, with a `p` tag for the recipient and then [additionalTags],
   /// such as a NIP-40 `expiration`.
   ///
-  /// The wrap gets [createdAt], or else a random one up to two days before
-  /// [randomizeCreatedAtBefore], or else the seal's.
+  /// The wrap gets [createdAt], or else the seal's.
   ///
   /// [beforeSign] gets the unsigned wrap and returns the one to sign, such as
   /// one mined by `Nip13.mineEvent` of `dostr_nip13`: the one-time key is gone
@@ -238,7 +238,6 @@ class GiftWrap {
     required Nip01Event seal,
     List<List<String>>? additionalTags,
     int? createdAt,
-    int? randomizeCreatedAtBefore,
     Future<Nip01Event> Function(Nip01Event wrap)? beforeSign,
   }) async {
     final ephemeralSigner = signerFactory.createWithNewKeyPair();
@@ -254,11 +253,7 @@ class GiftWrap {
         seal.toJsonString(),
         recipientPubkey,
       ),
-      createdAt:
-          createdAt ??
-          (randomizeCreatedAtBefore != null
-              ? _randomCreatedAtBefore(randomizeCreatedAtBefore)
-              : seal.createdAt),
+      createdAt: createdAt ?? seal.createdAt,
     );
     return ephemeralSigner.sign(
       beforeSign == null ? unsigned : await beforeSign(unsigned),

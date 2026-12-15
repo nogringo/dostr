@@ -102,7 +102,7 @@ void main() {
       ]);
 
       final opened = await giftWrap.fromGiftWrap(giftWrap: wrap);
-      expect(opened.seal.pubkey, alice.publicKey);
+      expect(opened.sender, alice.publicKey);
       expect(opened.isPubkeyMatch, isTrue);
       final received = opened.rumor;
       expect(received.id, rumor.id);
@@ -203,7 +203,6 @@ void main() {
         recipientPubkey: bob.publicKey,
         seal: seal,
         createdAt: 1700000500,
-        randomizeCreatedAtBefore: 1800000000,
       );
       expect(wrap.createdAt, 1700000500);
     });
@@ -273,7 +272,7 @@ void main() {
 
       final opened = await giftWrap.fromGiftWrap(giftWrap: wrap);
       expect(opened.rumor.pubkey, anyone.publicKey);
-      expect(opened.seal.pubkey, alice.publicKey);
+      expect(opened.sender, alice.publicKey);
       expect(opened.isPubkeyMatch, isFalse);
       expect(opened.isCryptographicallyValid, isTrue);
     });
@@ -286,7 +285,7 @@ void main() {
         'hello',
       );
       expect(
-        (await giftWrap.fromGiftWrapWithInfo(
+        (await giftWrap.fromGiftWrapUnverified(
           giftWrap: wrap,
         )).isCryptographicallyValid,
         isTrue,
@@ -319,7 +318,7 @@ void main() {
         throwsArgumentError,
       );
       await expectLater(
-        giftWrap.fromGiftWrapWithInfo(giftWrap: note),
+        giftWrap.fromGiftWrapUnverified(giftWrap: note),
         throwsArgumentError,
       );
       await expectLater(
@@ -366,7 +365,7 @@ void main() {
           giftWrap.fromGiftWrap(giftWrap: wrap),
           throwsA(isA<InvalidGiftWrapException>()),
         );
-        final result = await giftWrap.fromGiftWrapWithInfo(giftWrap: wrap);
+        final result = await giftWrap.fromGiftWrapUnverified(giftWrap: wrap);
         expect(result.isSealSignatureValid, isFalse);
         expect(result.isCryptographicallyValid, isFalse);
         expect(result.rumor.content, 'forged seal');
@@ -396,7 +395,7 @@ void main() {
         giftWrap.fromGiftWrap(giftWrap: wrap),
         throwsA(isA<InvalidGiftWrapException>()),
       );
-      final result = await giftWrap.fromGiftWrapWithInfo(giftWrap: wrap);
+      final result = await giftWrap.fromGiftWrapUnverified(giftWrap: wrap);
       expect(result.isRumorIdValid, isFalse);
       expect(result.isCryptographicallyValid, isFalse);
     });
@@ -424,7 +423,7 @@ void main() {
 
       for (final open in [
         () => giftWrap.fromGiftWrap(giftWrap: wrap),
-        () => giftWrap.fromGiftWrapWithInfo(giftWrap: wrap),
+        () => giftWrap.fromGiftWrapUnverified(giftWrap: wrap),
         () => giftWrap.fromCachedGiftWrap(giftWrap: wrap),
         () => giftWrap.unsealRumor(seal: note),
         () => giftWrap.unsealRumor(seal: note, verify: false),
@@ -498,7 +497,7 @@ void main() {
       );
       loggedSigner = signerOf(bob);
       expect(
-        (await switching.fromGiftWrapWithInfo(giftWrap: wrap)).rumor.content,
+        (await switching.fromGiftWrapUnverified(giftWrap: wrap)).rumor.content,
         'hello',
       );
     });
@@ -539,7 +538,7 @@ void main() {
       expect(bobSigner.decryptions, 2);
       final cached = await giftWrap.fromCachedGiftWrap(giftWrap: wrap);
       expect(cached?.rumor.id, rumor.id);
-      expect(cached?.seal.pubkey, alice.publicKey);
+      expect(cached?.sender, alice.publicKey);
       expect(cached?.isCryptographicallyValid, isTrue);
 
       await giftWrap.fromGiftWrap(giftWrap: wrap);
