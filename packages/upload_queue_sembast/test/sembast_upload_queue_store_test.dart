@@ -161,10 +161,7 @@ void main() {
   test('a queue survives a restart', () async {
     final servers = _Servers();
     final first = newQueue(servers);
-    await first.upload(
-      _sha,
-      serverSet: const UrlSet.explicit(['https://a']),
-    );
+    await first.upload(_sha, serverSet: const UrlSet.explicit(['https://a']));
     await first.dispose();
     await db.close();
 
