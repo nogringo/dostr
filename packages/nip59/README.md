@@ -48,14 +48,14 @@ More in [example/](example/).
 - `toGiftWrap`: seals the rumor and wraps the seal for `recipientPubkey`. The seal and the wrap get a `created_at` up to two days before the rumor's. `additionalTags` go on the wrap after its `p` tag, such as a NIP-40 `expiration`, and `beforeSign` can mine it (see [Proof of work](#proof-of-work)).
 - `fromGiftWrap`: unwraps a kind `1059` and returns the seal, its `sender`, the rumor and whether the rumor has the sender's pubkey (`isPubkeyMatch`). It throws when the seal's signature is wrong or the rumor does not match its id.
 - `fromGiftWrapUnverified`: the same, without throwing on a bad seal signature or rumor id: `isCryptographicallyValid` tells whether both are valid.
-- `fromCachedGiftWrap`: what `fromGiftWrapUnverified` gives, read from the plaintexts a `CachedNostrSigner` kept, without asking the signer (see [Caching the plaintext](#caching-the-plaintext)).
+- `fromCachedGiftWrap`: what `fromGiftWrap` gives, with the same checks, read from the plaintexts a `CachedNostrSigner` kept, without asking the signer (see [Caching the plaintext](#caching-the-plaintext)).
 
 ## Errors
 
 What cannot be wrapped or opened throws a `GiftWrapException`:
 
 - `GiftWrapDecryptionException`: the signer cannot decrypt the wrap or the seal, because it is for someone else or because the signer failed. `cause` holds what the signer threw.
-- `InvalidGiftWrapException`: the wrap decrypts but holds no valid seal and rumor. A payload is not an event, the seal is not a kind `13`, the seal's signature is wrong, or the rumor does not match its id. `fromGiftWrapUnverified` and `fromCachedGiftWrap` report the last two instead of throwing.
+- `InvalidGiftWrapException`: the wrap decrypts but holds no valid seal and rumor. A payload is not an event, the seal is not a kind `13`, the seal's signature is wrong, or the rumor does not match its id. `fromGiftWrapUnverified` reports the last two instead of throwing.
 - `GiftWrapEncryptionException`: the signer cannot encrypt for the recipient.
 - `GiftWrapNoSignerException`: the call has no `customSigner`, and `signer` returns null.
 
@@ -121,7 +121,8 @@ final giftWrap = GiftWrap(
 );
 ```
 
-`fromCachedGiftWrap` gives what `fromGiftWrapUnverified` gives, the seal and its `sender` included, from that cache alone, or null when a payload is missing, or when there is no signer or it is not a `CachedNostrSigner`.
+`fromCachedGiftWrap` gives what `fromGiftWrap` gives, the seal and its `sender` included, from that cache alone, or null when a payload is missing, or when there is no signer or it is not a `CachedNostrSigner`.
+It checks what `fromGiftWrap` checks and throws the same `InvalidGiftWrapException`, so a cache hit holds the same guarantees as a call to the signer.
 `MemoryDecryptionCache` forgets everything on restart: implement `DecryptionCache` on your storage to keep the plaintexts.
 
 ## Deleting a gift wrap
@@ -159,4 +160,4 @@ What changed:
 | `createRumor` required `tags` | they default to none |
 | `fromGiftWrap` checked that the rumor has the seal's pubkey | it does not: read `isPubkeyMatch` of its result |
 | `isGiftWrapSignatureValid` | gone: the wrap's signature is not checked |
-| `tryFromGiftWrapFromCache` returned the rumor, and took `verifySignature` | `fromCachedGiftWrap` returns a `GiftWrapUnwrapResult`, as `fromGiftWrapUnverified` does |
+| `tryFromGiftWrapFromCache` returned the rumor, and took `verifySignature` | `fromCachedGiftWrap` returns a `GiftWrapUnwrapResult`, and always checks, as `fromGiftWrap` does |

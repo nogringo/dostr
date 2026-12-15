@@ -78,17 +78,14 @@ class GiftWrap {
     NostrSigner? customSigner,
   }) async {
     final (seal, rumor) = await _open(giftWrap, customSigner, verify: true);
-    return GiftWrapUnwrapResult(
-      isSealSignatureValid: true,
-      giftWrap: giftWrap,
-      seal: seal,
-      rumor: rumor,
-    );
+    return _verified(giftWrap, seal, rumor);
   }
 
-  /// What [fromGiftWrapUnverified] gives, read from the cache of a
-  /// [CachedNostrSigner] alone, without asking it to decrypt.
+  /// What [fromGiftWrap] gives, read from the cache of a [CachedNostrSigner]
+  /// alone, without asking it to decrypt.
   ///
+  /// It checks what [fromGiftWrap] checks, and throws an
+  /// [InvalidGiftWrapException] when the cache holds no valid seal and rumor.
   /// Returns null when there is no signer, when it is not a
   /// [CachedNostrSigner], or when the wrap or the seal is not in its cache.
   Future<GiftWrapUnwrapResult?> fromCachedGiftWrap({
@@ -109,6 +106,7 @@ class GiftWrap {
       return null;
     }
     final seal = _checkSealKind(_parseEvent(cachedSealJson, 'seal'));
+    await _checkSealSignature(seal);
 
     final cachedRumorJson = await signer.decryptNip44FromCache(
       ciphertext: seal.content,
@@ -117,7 +115,9 @@ class GiftWrap {
     if (cachedRumorJson == null) {
       return null;
     }
-    return _withInfo(giftWrap, seal, _parseEvent(cachedRumorJson, 'rumor'));
+    final rumor = _parseEvent(cachedRumorJson, 'rumor');
+    _checkRumorId(rumor);
+    return _verified(giftWrap, seal, rumor);
   }
 
   /// [giftWrap] opened, with its seal and whether its layers are valid.
@@ -150,6 +150,17 @@ class GiftWrap {
     );
     return (seal, rumor);
   }
+
+  static GiftWrapUnwrapResult _verified(
+    Nip01Event giftWrap,
+    Nip01Event seal,
+    Nip01Event rumor,
+  ) => GiftWrapUnwrapResult(
+    isSealSignatureValid: true,
+    giftWrap: giftWrap,
+    seal: seal,
+    rumor: rumor,
+  );
 
   Future<GiftWrapUnwrapResult> _withInfo(
     Nip01Event giftWrap,

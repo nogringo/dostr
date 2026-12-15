@@ -369,8 +369,10 @@ void main() {
         expect(result.isSealSignatureValid, isFalse);
         expect(result.isCryptographicallyValid, isFalse);
         expect(result.rumor.content, 'forged seal');
-        final cached = await giftWrap.fromCachedGiftWrap(giftWrap: wrap);
-        expect(cached?.isSealSignatureValid, isFalse);
+        await expectLater(
+          giftWrap.fromCachedGiftWrap(giftWrap: wrap),
+          throwsA(isA<InvalidGiftWrapException>()),
+        );
         expect(
           (await giftWrap.unsealRumor(
             seal: result.seal,
@@ -390,9 +392,17 @@ void main() {
           content: 'forged id',
         ),
       );
+      loggedSigner = CachedNostrSigner(
+        signerOf(bob),
+        cache: MemoryDecryptionCache(),
+      );
 
       await expectLater(
         giftWrap.fromGiftWrap(giftWrap: wrap),
+        throwsA(isA<InvalidGiftWrapException>()),
+      );
+      await expectLater(
+        giftWrap.fromCachedGiftWrap(giftWrap: wrap),
         throwsA(isA<InvalidGiftWrapException>()),
       );
       final result = await giftWrap.fromGiftWrapUnverified(giftWrap: wrap);
