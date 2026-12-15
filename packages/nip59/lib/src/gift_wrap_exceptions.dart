@@ -47,8 +47,8 @@ final class GiftWrapDecryptionException extends GiftWrapException {
 }
 
 /// Thrown when a decrypted gift wrap does not hold a valid seal and rumor: a
-/// payload is not an event, or the seal's signature, the rumor's pubkey or the
-/// rumor's id is wrong.
+/// payload is not an event, the seal is not a kind 13, or the seal's
+/// signature or the rumor's id is wrong.
 final class InvalidGiftWrapException extends GiftWrapException {
   /// What is wrong, such as "the seal's signature is invalid".
   final String reason;

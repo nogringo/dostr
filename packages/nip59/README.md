@@ -20,7 +20,7 @@ final giftWrap = GiftWrap(
   signerFactory: const Bip340SignerFactory(),
 );
 
-final rumor = giftWrap.createRumor(content: 'hello', kind: 14, tags: []);
+final rumor = giftWrap.createRumor(content: 'hello', kind: 14);
 final wrap = await giftWrap.toGiftWrap(rumor: rumor, recipientPubkey: pubkey);
 final received = await giftWrap.fromGiftWrap(giftWrap: wrap);
 ```
@@ -34,24 +34,39 @@ More in [example/](example/).
 
 ## API
 
-- `createRumor`: an unsigned event, as the signer's pubkey unless `customPubkey` is given.
+- `createRumor`: an unsigned event, as the signer's pubkey unless `customPubkey` is given, with no tags unless `tags` are given.
 - `sealRumor` and `unsealRumor`: the kind `13` seal, signed by the sender.
 - `wrapEvent` and `unwrapEvent`: the kind `1059` wrap of a seal, signed by a one-time key.
 - `toGiftWrap`: seals the rumor and wraps the seal for `recipientPubkey`. The seal and the wrap get a `created_at` up to two days before the rumor's. `additionalTags` go on the wrap after its `p` tag, such as a NIP-40 `expiration`.
-- `fromGiftWrap`: unwraps a kind `1059` and returns the rumor. Unless `verifySignature` is false, it checks the seal's signature, and that the rumor is from the seal's signer and matches its id.
-- `fromGiftWrapWithInfo`: unwraps without throwing on a bad signature, and returns the seal, the rumor and whether each signature is valid.
+- `fromGiftWrap`: unwraps a kind `1059` and returns the rumor. Unless `verifySignature` is false, it checks the seal's signature, and that the rumor matches its id.
+- `fromGiftWrapWithInfo`: unwraps without throwing on a bad seal signature or rumor id, and returns the seal, the rumor, whether both are valid (`isCryptographicallyValid`) and whether the rumor has the seal's pubkey (`isPubkeyMatch`).
 
 ## Errors
 
 What cannot be wrapped or opened throws a `GiftWrapException`:
 
 - `GiftWrapDecryptionException`: the signer cannot decrypt the wrap or the seal, because it is for someone else or because the signer failed. `cause` holds what the signer threw.
-- `InvalidGiftWrapException`: the wrap decrypts but holds no valid seal and rumor. A payload is not an event, the seal's signature is wrong, or the rumor is not the seal signer's or does not match its id. `fromGiftWrapWithInfo` reports the last three instead of throwing.
+- `InvalidGiftWrapException`: the wrap decrypts but holds no valid seal and rumor. A payload is not an event, the seal is not a kind `13`, the seal's signature is wrong, or the rumor does not match its id. `fromGiftWrapWithInfo` and `tryFromGiftWrapFromCache` report the last two instead of throwing.
 - `GiftWrapEncryptionException`: the signer cannot encrypt for the recipient.
 - `GiftWrapNoSignerException`: the call has no `customSigner` (or `customPubkey` for `createRumor`), and `signer` returns null.
 
 A `SignerRequestException` of the signer, rejected or cancelled, passes through unchanged.
 An event that is not a kind `1059` throws an `ArgumentError`.
+
+## Checking the sender
+
+The sender is the seal's pubkey: the seal is the layer they sign.
+A rumor can have any pubkey, such as a random one, so `fromGiftWrap` does not compare it with the seal's.
+NIP-17 requires them to match: use `fromGiftWrapWithInfo` and drop a message whose `isPubkeyMatch` is false.
+
+```dart
+final opened = await giftWrap.fromGiftWrapWithInfo(giftWrap: wrap);
+if (opened.isCryptographicallyValid && opened.isPubkeyMatch) {
+  show(opened.rumor);
+}
+```
+
+The wrap's signature is not checked: it only binds the wrap to its one-time key, and relays check it, as does `dostr_core` on receipt.
 
 ## Fetching the wraps
 
@@ -82,7 +97,7 @@ final giftWrap = GiftWrap(
 );
 ```
 
-`tryFromGiftWrapFromCache` answers from that cache alone, or null when a payload is missing or the signer is not a `CachedNostrSigner`.
+`tryFromGiftWrapFromCache` gives what `fromGiftWrapWithInfo` gives, the seal and so the sender included, from that cache alone, or null when a payload is missing or the signer is not a `CachedNostrSigner`.
 `MemoryDecryptionCache` forgets everything on restart: implement `DecryptionCache` on your storage to keep the plaintexts.
 
 ## Deleting a gift wrap
@@ -109,3 +124,8 @@ What changed:
 | `toGiftWrap` put no other tag than `p` on the wrap | takes `additionalTags` |
 | a bare `Exception` | a `GiftWrapException`, or an `ArgumentError` for an event that is not a kind `1059` |
 | the `sig` of a signed rumor went into its seal | is left out |
+| a seal of any kind was opened | a seal that is not a kind `13` throws an `InvalidGiftWrapException` |
+| `createRumor` required `tags` | they default to none |
+| `fromGiftWrap` checked that the rumor has the seal's pubkey | it does not: read `isPubkeyMatch` of `fromGiftWrapWithInfo` |
+| `isGiftWrapSignatureValid` | gone: the wrap's signature is not checked |
+| `tryFromGiftWrapFromCache` returned the rumor, and took `verifySignature` | returns a `GiftWrapUnwrapResult`, as `fromGiftWrapWithInfo` does |

@@ -1,41 +1,35 @@
 import 'package:dostr_nip01/dostr_nip01.dart';
 
-/// Result of unwrapping a gift wrap with signature verification
-class GiftWrapUnwrapResult {
-  /// Whether the outer gift-wrap event has a valid signature.
-  final bool isGiftWrapSignatureValid;
-
-  /// Whether the seal event has a valid signature
+/// A gift wrap opened by `GiftWrap.fromGiftWrapWithInfo` or
+/// `GiftWrap.tryFromGiftWrapFromCache`, with its seal and whether its layers
+/// are valid.
+final class GiftWrapUnwrapResult {
+  /// Whether the seal (kind 13) has a valid signature.
   final bool isSealSignatureValid;
 
-  /// The outer gift-wrap event (kind:1059).
+  /// The wrap (kind 1059).
   final Nip01Event giftWrap;
 
-  /// The seal event (kind:13) extracted from the gift wrap
+  /// The seal (kind 13) that the wrap holds.
   final Nip01Event seal;
 
-  /// The rumor event extracted from the seal
+  /// The rumor that the seal holds.
   final Nip01Event rumor;
 
-  GiftWrapUnwrapResult({
-    required this.isGiftWrapSignatureValid,
+  const GiftWrapUnwrapResult({
     required this.isSealSignatureValid,
     required this.giftWrap,
     required this.seal,
     required this.rumor,
   });
 
-  /// Whether the seal's pubkey matches the rumor's pubkey
+  /// Whether the rumor has the seal's pubkey, which NIP-17 requires.
   bool get isPubkeyMatch => seal.pubkey == rumor.pubkey;
 
-  /// Whether the rumor's id matches its content
+  /// Whether the rumor's id matches its content.
   bool get isRumorIdValid => rumor.hasValidId;
 
-  /// Whether both signed layers are valid and bind the rumor, untouched, to
-  /// its author.
-  bool get isCryptographicallyValid =>
-      isGiftWrapSignatureValid &&
-      isSealSignatureValid &&
-      isPubkeyMatch &&
-      isRumorIdValid;
+  /// Whether the seal's signature is valid and the rumor matches its id, what
+  /// `GiftWrap.fromGiftWrap` checks. It leaves out [isPubkeyMatch].
+  bool get isCryptographicallyValid => isSealSignatureValid && isRumorIdValid;
 }

@@ -199,6 +199,32 @@ void main() {
       expect(received.content, 'from carol');
     });
 
+    test('a rumor of any pubkey opens, isPubkeyMatch tells it', () async {
+      final anyone = Bip340.generateKeyPair();
+      final wrap = await wrapForBob(rumorOf(anyone, content: 'from anyone'));
+
+      expect(
+        (await giftWrap.fromGiftWrap(giftWrap: wrap)).pubkey,
+        anyone.publicKey,
+      );
+      final result = await giftWrap.fromGiftWrapWithInfo(giftWrap: wrap);
+      expect(result.seal.pubkey, alice.publicKey);
+      expect(result.isPubkeyMatch, isFalse);
+      expect(result.isCryptographicallyValid, isTrue);
+    });
+
+    test('the wrap signature is left to the relay layer', () async {
+      final wrap = (await wrapForBob(rumorOf(alice))).copyWith(sig: '0' * 128);
+
+      expect((await giftWrap.fromGiftWrap(giftWrap: wrap)).content, 'hello');
+      expect(
+        (await giftWrap.fromGiftWrapWithInfo(
+          giftWrap: wrap,
+        )).isCryptographicallyValid,
+        isTrue,
+      );
+    });
+
     test('leaves the sig of a signed rumor out of its seal', () async {
       final wrap = await wrapForBob(
         Nip01Event(
@@ -259,16 +285,20 @@ void main() {
           recipientPubkey: bob.publicKey,
           sealEvent: seal.copyWith(sig: '0' * 128),
         );
-        loggedSigner = signerOf(bob);
+        loggedSigner = CachedNostrSigner(
+          signerOf(bob),
+          cache: MemoryDecryptionCache(),
+        );
 
         await expectLater(
           giftWrap.fromGiftWrap(giftWrap: wrap),
           throwsA(isA<InvalidGiftWrapException>()),
         );
         final result = await giftWrap.fromGiftWrapWithInfo(giftWrap: wrap);
-        expect(result.isGiftWrapSignatureValid, isTrue);
         expect(result.isSealSignatureValid, isFalse);
         expect(result.isCryptographicallyValid, isFalse);
+        final cached = await giftWrap.tryFromGiftWrapFromCache(giftWrap: wrap);
+        expect(cached?.isSealSignatureValid, isFalse);
         expect(
           (await giftWrap.fromGiftWrap(
             giftWrap: wrap,
@@ -278,30 +308,6 @@ void main() {
         );
       },
     );
-
-    test('a wrap whose signature is wrong, in fromGiftWrapWithInfo', () async {
-      final wrap = await wrapForBob(rumorOf(alice));
-
-      final result = await giftWrap.fromGiftWrapWithInfo(
-        giftWrap: wrap.copyWith(sig: '0' * 128),
-      );
-
-      expect(result.isGiftWrapSignatureValid, isFalse);
-      expect(result.isSealSignatureValid, isTrue);
-      expect(result.isCryptographicallyValid, isFalse);
-    });
-
-    test('a rumor of another pubkey than the seal', () async {
-      final wrap = await wrapForBob(rumorOf(carol, content: 'not from carol'));
-
-      await expectLater(
-        giftWrap.fromGiftWrap(giftWrap: wrap),
-        throwsA(isA<InvalidGiftWrapException>()),
-      );
-      final result = await giftWrap.fromGiftWrapWithInfo(giftWrap: wrap);
-      expect(result.isPubkeyMatch, isFalse);
-      expect(result.isCryptographicallyValid, isFalse);
-    });
 
     test('a rumor whose id does not match its content', () async {
       final wrap = await wrapForBob(
@@ -320,6 +326,38 @@ void main() {
       final result = await giftWrap.fromGiftWrapWithInfo(giftWrap: wrap);
       expect(result.isRumorIdValid, isFalse);
       expect(result.isCryptographicallyValid, isFalse);
+    });
+
+    test('a seal that is not a kind 13', () async {
+      final aliceSigner = signerOf(alice);
+      final note = await aliceSigner.sign(
+        Nip01Event(
+          pubkey: alice.publicKey,
+          kind: 1,
+          content: await aliceSigner.encryptNip44(
+            plaintext: rumorOf(alice).toJsonString(),
+            recipientPubkey: bob.publicKey,
+          ),
+        ),
+      );
+      final wrap = await giftWrap.wrapEvent(
+        recipientPubkey: bob.publicKey,
+        sealEvent: note,
+      );
+      loggedSigner = CachedNostrSigner(
+        signerOf(bob),
+        cache: MemoryDecryptionCache(),
+      );
+
+      for (final open in [
+        () => giftWrap.fromGiftWrap(giftWrap: wrap),
+        () => giftWrap.fromGiftWrap(giftWrap: wrap, verifySignature: false),
+        () => giftWrap.fromGiftWrapWithInfo(giftWrap: wrap),
+        () => giftWrap.tryFromGiftWrapFromCache(giftWrap: wrap),
+        () => giftWrap.unsealRumor(sealedEvent: note),
+      ]) {
+        await expectLater(open(), throwsA(isA<InvalidGiftWrapException>()));
+      }
     });
 
     test('a payload that is not an event', () async {
@@ -403,10 +441,10 @@ void main() {
 
       final rumor = await giftWrap.fromGiftWrap(giftWrap: wrap);
       expect(bobSigner.decryptions, 2);
-      expect(
-        (await giftWrap.tryFromGiftWrapFromCache(giftWrap: wrap))?.id,
-        rumor.id,
-      );
+      final cached = await giftWrap.tryFromGiftWrapFromCache(giftWrap: wrap);
+      expect(cached?.rumor.id, rumor.id);
+      expect(cached?.seal.pubkey, alice.publicKey);
+      expect(cached?.isCryptographicallyValid, isTrue);
 
       await giftWrap.fromGiftWrap(giftWrap: wrap);
       expect(bobSigner.decryptions, 2);
