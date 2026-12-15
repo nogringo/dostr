@@ -49,9 +49,9 @@ class GiftWrap {
       recipientPubkey: recipientPubkey,
       customSigner: customSigner,
     );
-    return wrapEvent(
+    return wrapSeal(
       recipientPubkey: recipientPubkey,
-      sealEvent: seal,
+      seal: seal,
       additionalTags: additionalTags,
       randomizeCreatedAtBefore: rumor.createdAt,
     );
@@ -59,8 +59,8 @@ class GiftWrap {
 
   /// The rumor that [giftWrap] holds.
   ///
-  /// Unless [verifySignature] is false, it checks the seal's signature, and
-  /// that the rumor matches its id.
+  /// Unless [verify] is false, it checks the seal's signature, and that the
+  /// rumor matches its id.
   ///
   /// It checks neither the wrap's signature, which only binds the wrap to its
   /// one-time key, nor that the rumor has the seal's pubkey, since a rumor can
@@ -73,31 +73,26 @@ class GiftWrap {
   Future<Nip01Event> fromGiftWrap({
     required Nip01Event giftWrap,
     NostrSigner? customSigner,
-    bool verifySignature = true,
+    bool verify = true,
   }) async {
-    _checkKind(giftWrap);
-    final seal = await unwrapEvent(
-      wrappedEvent: giftWrap,
+    final seal = await unwrapSeal(
+      giftWrap: giftWrap,
       customSigner: customSigner,
     );
-    return unsealRumor(
-      sealedEvent: seal,
-      customSigner: customSigner,
-      verifySignature: verifySignature,
-    );
+    return unsealRumor(seal: seal, customSigner: customSigner, verify: verify);
   }
 
   /// What [fromGiftWrapWithInfo] gives, read from the cache of a
   /// [CachedNostrSigner] alone, without asking it to decrypt.
   ///
-  /// Returns null when the signer is not a [CachedNostrSigner], or when the
-  /// wrap or the seal is not in its cache.
+  /// Returns null when there is no signer, when it is not a
+  /// [CachedNostrSigner], or when the wrap or the seal is not in its cache.
   Future<GiftWrapUnwrapResult?> tryFromGiftWrapFromCache({
     required Nip01Event giftWrap,
     NostrSigner? customSigner,
   }) async {
     _checkKind(giftWrap);
-    final signer = _getSigner(customSigner: customSigner);
+    final signer = customSigner ?? this.signer();
     if (signer is! CachedNostrSigner) {
       return null;
     }
@@ -132,15 +127,14 @@ class GiftWrap {
     required Nip01Event giftWrap,
     NostrSigner? customSigner,
   }) async {
-    _checkKind(giftWrap);
-    final seal = await unwrapEvent(
-      wrappedEvent: giftWrap,
+    final seal = await unwrapSeal(
+      giftWrap: giftWrap,
       customSigner: customSigner,
     );
     final rumor = await unsealRumor(
-      sealedEvent: seal,
+      seal: seal,
       customSigner: customSigner,
-      verifySignature: false,
+      verify: false,
     );
     return _withInfo(giftWrap, seal, rumor);
   }
@@ -156,14 +150,15 @@ class GiftWrap {
     rumor: rumor,
   );
 
-  /// An unsigned event of [customPubkey], or else of the signer.
+  /// An unsigned event of the signer, the pubkey [sealRumor] signs the seal
+  /// with. A rumor of another pubkey is a [Nip01Event] without `sig`.
   Nip01Event createRumor({
-    String? customPubkey,
+    NostrSigner? customSigner,
     required String content,
     required int kind,
     List<List<String>> tags = const [],
   }) => Nip01Event(
-    pubkey: customPubkey ?? _getSigner().publicKey,
+    pubkey: _getSigner(customSigner: customSigner).publicKey,
     kind: kind,
     tags: tags,
     content: content,
@@ -195,36 +190,35 @@ class GiftWrap {
     return signer.sign(seal);
   }
 
-  /// The rumor that [sealedEvent], a kind 13 seal, holds.
+  /// The rumor that [seal], a kind 13, holds.
   ///
-  /// [verifySignature] works as in [fromGiftWrap]. Throws an
-  /// [InvalidGiftWrapException] when [sealedEvent] is not a kind 13.
+  /// [verify] works as in [fromGiftWrap]. Throws an [InvalidGiftWrapException]
+  /// when [seal] is not a kind 13.
   Future<Nip01Event> unsealRumor({
-    required Nip01Event sealedEvent,
+    required Nip01Event seal,
     NostrSigner? customSigner,
-    bool verifySignature = true,
+    bool verify = true,
   }) async {
-    _checkSealKind(sealedEvent);
-    if (verifySignature) {
-      await _checkSealSignature(sealedEvent);
+    _checkSealKind(seal);
+    if (verify) {
+      await _checkSealSignature(seal);
     }
     final signer = _getSigner(customSigner: customSigner);
-    final rumor = _parseEvent(await _decrypt(sealedEvent, signer), 'rumor');
-    if (verifySignature) {
+    final rumor = _parseEvent(await _decrypt(seal, signer), 'rumor');
+    if (verify) {
       _checkRumorId(rumor);
     }
     return rumor;
   }
 
-  /// [sealEvent] encrypted for [recipientPubkey] in a kind 1059 wrap, signed
-  /// by a one-time key, with a `p` tag for the recipient and then
-  /// [additionalTags].
+  /// [seal] encrypted for [recipientPubkey] in a kind 1059 wrap, signed by a
+  /// one-time key, with a `p` tag for the recipient and then [additionalTags].
   ///
   /// The wrap gets [createdAt], or else a random one up to two days before
   /// [randomizeCreatedAtBefore], or else the seal's.
-  Future<Nip01Event> wrapEvent({
+  Future<Nip01Event> wrapSeal({
     required String recipientPubkey,
-    required Nip01Event sealEvent,
+    required Nip01Event seal,
     List<List<String>>? additionalTags,
     int? createdAt,
     int? randomizeCreatedAtBefore,
@@ -239,28 +233,30 @@ class GiftWrap {
       ],
       content: await _encrypt(
         ephemeralSigner,
-        sealEvent.toJsonString(),
+        seal.toJsonString(),
         recipientPubkey,
       ),
       createdAt:
           createdAt ??
           (randomizeCreatedAtBefore != null
               ? _randomCreatedAtBefore(randomizeCreatedAtBefore)
-              : sealEvent.createdAt),
+              : seal.createdAt),
     );
     return ephemeralSigner.sign(giftWrap);
   }
 
-  /// The seal that [wrappedEvent], a kind 1059 wrap, holds.
+  /// The seal that [giftWrap] holds.
   ///
-  /// Throws an [InvalidGiftWrapException] when it holds no kind 13 event.
-  Future<Nip01Event> unwrapEvent({
-    required Nip01Event wrappedEvent,
+  /// Throws an [ArgumentError] when [giftWrap] is not a kind 1059, and an
+  /// [InvalidGiftWrapException] when it holds no kind 13 event.
+  Future<Nip01Event> unwrapSeal({
+    required Nip01Event giftWrap,
     NostrSigner? customSigner,
   }) async {
+    _checkKind(giftWrap);
     final signer = _getSigner(customSigner: customSigner);
     return _checkSealKind(
-      _parseEvent(await _decrypt(wrappedEvent, signer), 'seal'),
+      _parseEvent(await _decrypt(giftWrap, signer), 'seal'),
     );
   }
 

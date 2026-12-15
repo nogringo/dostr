@@ -28,6 +28,9 @@ Future<void> main() async {
   print('kind ${wrap.kind} signed by ${wrap.pubkey}');
 
   current = signerOf(bob);
-  final received = await giftWrap.fromGiftWrap(giftWrap: wrap);
-  print(received.content);
+  final opened = await giftWrap.fromGiftWrapWithInfo(giftWrap: wrap);
+  // NIP-17: the rumor must have the pubkey that signed the seal
+  if (opened.isCryptographicallyValid && opened.isPubkeyMatch) {
+    print(opened.rumor.content);
+  }
 }

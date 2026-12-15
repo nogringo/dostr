@@ -126,15 +126,15 @@ void main() {
       },
     );
 
-    test('wrapEvent puts additionalTags on the wrap after its p tag', () async {
+    test('wrapSeal puts additionalTags on the wrap after its p tag', () async {
       final seal = await giftWrap.sealRumor(
         rumor: rumorOf(alice),
         recipientPubkey: bob.publicKey,
       );
 
-      final wrap = await giftWrap.wrapEvent(
+      final wrap = await giftWrap.wrapSeal(
         recipientPubkey: bob.publicKey,
-        sealEvent: seal,
+        seal: seal,
         additionalTags: [
           ['pow', '25'],
           ['client', 'test_client'],
@@ -155,7 +155,7 @@ void main() {
         final rumor = rumorOf(alice);
 
         final wrap = await wrapForBob(rumor);
-        final seal = await giftWrap.unwrapEvent(wrappedEvent: wrap);
+        final seal = await giftWrap.unwrapSeal(giftWrap: wrap);
 
         for (final createdAt in [wrap.createdAt, seal.createdAt]) {
           expect(createdAt, greaterThanOrEqualTo(rumor.createdAt - twoDays));
@@ -168,10 +168,56 @@ void main() {
       },
     );
 
+    test('the seal and the wrap take a given createdAt', () async {
+      final seal = await giftWrap.sealRumor(
+        rumor: rumorOf(alice),
+        recipientPubkey: bob.publicKey,
+        createdAt: 1700000000,
+      );
+      expect(seal.createdAt, 1700000000);
+
+      final wrap = await giftWrap.wrapSeal(
+        recipientPubkey: bob.publicKey,
+        seal: seal,
+        createdAt: 1700000500,
+        randomizeCreatedAtBefore: 1800000000,
+      );
+      expect(wrap.createdAt, 1700000500);
+    });
+
+    test("without a date, the wrap takes the seal's", () async {
+      final seal = await giftWrap.sealRumor(
+        rumor: rumorOf(alice),
+        recipientPubkey: bob.publicKey,
+      );
+
+      final wrap = await giftWrap.wrapSeal(
+        recipientPubkey: bob.publicKey,
+        seal: seal,
+      );
+
+      expect(wrap.createdAt, seal.createdAt);
+    });
+
+    test('a seal opens back to its rumor', () async {
+      final rumor = rumorOf(alice, content: 'sealed only');
+      final seal = await giftWrap.sealRumor(
+        rumor: rumor,
+        recipientPubkey: bob.publicKey,
+      );
+      loggedSigner = signerOf(bob);
+
+      final opened = await giftWrap.unsealRumor(seal: seal);
+
+      expect(opened.id, rumor.id);
+      expect(opened.content, 'sealed only');
+      expect(opened.sig, isNull);
+    });
+
     test('the seal is signed by the sender', () async {
       final wrap = await wrapForBob(rumorOf(alice));
 
-      final seal = await giftWrap.unwrapEvent(wrappedEvent: wrap);
+      final seal = await giftWrap.unwrapSeal(giftWrap: wrap);
 
       expect(seal.pubkey, alice.publicKey);
       expect(await Bip340EventVerifier().verify(seal), isTrue);
@@ -179,10 +225,9 @@ void main() {
 
     test('a custom signer seals and opens instead of the logged one', () async {
       final rumor = giftWrap.createRumor(
-        customPubkey: carol.publicKey,
+        customSigner: signerOf(carol),
         content: 'from carol',
         kind: 14,
-        tags: const [],
       );
 
       final wrap = await giftWrap.toGiftWrap(
@@ -258,6 +303,10 @@ void main() {
         giftWrap.tryFromGiftWrapFromCache(giftWrap: note),
         throwsArgumentError,
       );
+      await expectLater(
+        giftWrap.unwrapSeal(giftWrap: note),
+        throwsArgumentError,
+      );
     });
 
     test('a wrap for someone else', () async {
@@ -281,9 +330,9 @@ void main() {
           rumor: rumorOf(alice, content: 'forged seal'),
           recipientPubkey: bob.publicKey,
         );
-        final wrap = await giftWrap.wrapEvent(
+        final wrap = await giftWrap.wrapSeal(
           recipientPubkey: bob.publicKey,
-          sealEvent: seal.copyWith(sig: '0' * 128),
+          seal: seal.copyWith(sig: '0' * 128),
         );
         loggedSigner = CachedNostrSigner(
           signerOf(bob),
@@ -300,10 +349,7 @@ void main() {
         final cached = await giftWrap.tryFromGiftWrapFromCache(giftWrap: wrap);
         expect(cached?.isSealSignatureValid, isFalse);
         expect(
-          (await giftWrap.fromGiftWrap(
-            giftWrap: wrap,
-            verifySignature: false,
-          )).content,
+          (await giftWrap.fromGiftWrap(giftWrap: wrap, verify: false)).content,
           'forged seal',
         );
       },
@@ -340,9 +386,9 @@ void main() {
           ),
         ),
       );
-      final wrap = await giftWrap.wrapEvent(
+      final wrap = await giftWrap.wrapSeal(
         recipientPubkey: bob.publicKey,
-        sealEvent: note,
+        seal: note,
       );
       loggedSigner = CachedNostrSigner(
         signerOf(bob),
@@ -351,10 +397,10 @@ void main() {
 
       for (final open in [
         () => giftWrap.fromGiftWrap(giftWrap: wrap),
-        () => giftWrap.fromGiftWrap(giftWrap: wrap, verifySignature: false),
+        () => giftWrap.fromGiftWrap(giftWrap: wrap, verify: false),
         () => giftWrap.fromGiftWrapWithInfo(giftWrap: wrap),
         () => giftWrap.tryFromGiftWrapFromCache(giftWrap: wrap),
-        () => giftWrap.unsealRumor(sealedEvent: note),
+        () => giftWrap.unsealRumor(seal: note),
       ]) {
         await expectLater(open(), throwsA(isA<InvalidGiftWrapException>()));
       }
@@ -420,14 +466,13 @@ void main() {
   });
 
   group('cache', () {
-    test(
-      'the cache-only unwrap returns null unless the signer caches',
-      () async {
-        final wrap = await wrapForBob(rumorOf(alice));
+    test('the cache-only unwrap returns null unless a signer caches', () async {
+      final wrap = await wrapForBob(rumorOf(alice));
 
-        expect(await giftWrap.tryFromGiftWrapFromCache(giftWrap: wrap), isNull);
-      },
-    );
+      expect(await giftWrap.tryFromGiftWrapFromCache(giftWrap: wrap), isNull);
+      loggedSigner = null;
+      expect(await giftWrap.tryFromGiftWrapFromCache(giftWrap: wrap), isNull);
+    });
 
     test('an unwrap fills the signer cache, later unwraps reuse it', () async {
       final wrap = await wrapForBob(rumorOf(alice));

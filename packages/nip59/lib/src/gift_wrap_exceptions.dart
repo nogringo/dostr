@@ -3,8 +3,8 @@ sealed class GiftWrapException implements Exception {
   const GiftWrapException();
 }
 
-/// Thrown when a call has no custom signer or pubkey, and the `signer` of
-/// `GiftWrap` returns null, such as when nobody is logged in.
+/// Thrown when a call has no custom signer, and the `signer` of `GiftWrap`
+/// returns null, such as when nobody is logged in.
 final class GiftWrapNoSignerException extends GiftWrapException {
   const GiftWrapNoSignerException();
 
