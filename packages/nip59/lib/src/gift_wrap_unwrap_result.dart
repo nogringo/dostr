@@ -1,8 +1,8 @@
 import 'package:dostr_nip01/dostr_nip01.dart';
 
-/// A gift wrap opened by `GiftWrap.fromGiftWrapWithInfo` or
-/// `GiftWrap.tryFromGiftWrapFromCache`, with its seal and whether its layers
-/// are valid.
+/// A gift wrap opened by `GiftWrap.fromGiftWrap`,
+/// `GiftWrap.fromGiftWrapWithInfo` or `GiftWrap.fromCachedGiftWrap`, with its
+/// seal, whose pubkey is the sender, and whether its layers are valid.
 final class GiftWrapUnwrapResult {
   /// Whether the seal (kind 13) has a valid signature.
   final bool isSealSignatureValid;
