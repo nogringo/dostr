@@ -47,17 +47,6 @@ class Nip13 {
     return null;
   }
 
-  /// True when [event] meets the target of its `nonce` tag, or has none. To
-  /// require work from others, use [meetsMinimum].
-  static bool validateEvent(Nip01Event event) {
-    final targetDifficulty = getTargetDifficultyFromEvent(event);
-    if (targetDifficulty == null) {
-      return true;
-    }
-
-    return checkDifficulty(event.id, targetDifficulty);
-  }
-
   /// Whether [event] has the work a client asking for [minimum] bits
   /// requires: an id of [minimum] bits or more, and no commitment to a lower
   /// target.

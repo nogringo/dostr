@@ -37,7 +37,7 @@ await RelayPublishes(relayManager: relays)
 Sign it after mining with a `NostrSigner` (`signer`, for example a `Bip340Signer` of `dostr_bip340`), then publish it with `RelayPublishes` of `dostr_core`, where `relays` is the app's `RelayManager`.
 The id covers the pubkey and `created_at`, so set both before mining, to the signer's pubkey, and change neither after.
 
-Each try picks a random nonce, so a difficulty `d` takes 2^d tries on average, about a million at 20.
+Each try takes the next nonce, counting up from 0, so a difficulty `d` takes 2^d tries on average, about a million at 20.
 `mineEvent` goes on until a nonce meets the target.
 Once `cancel` completes, such as `screenClosed` when the user leaves the screen, it stops the isolate and throws a `MiningCancelledException`.
 `maxIterations` caps the tries instead, and throws a `MiningLimitReachedException` past it.
@@ -47,7 +47,6 @@ Both are a `MiningException`.
 
 - `Nip13.meetsMinimum(event, minimum)` is what a client requiring `minimum` bits from others checks: the id has `minimum` bits or more, and the `nonce` tag does not commit to a lower target. NIP-13 lets a client reject a lower commitment even when the id has the bits, since a spammer aiming lower got lucky. An event with no committed target passes on its id, unless `requireCommitment` is true.
 - `Nip13.getDifficulty(id)` counts the leading zero bits of an id, and `Nip13.checkDifficulty(id, target)` compares them with a target.
-- `Nip13.validateEvent(event)` checks the event against the target of its `nonce` tag (`getTargetDifficultyFromEvent`), and returns true when it has none.
 - They read the id as it is and do not recompute it. For an event you did not build, check `event.hasValidId` first, or verify the event.
 
 ## Coming from `ndk`
@@ -62,6 +61,7 @@ Use the static methods of `Nip13`:
 | `ndk.proofOfWork.checkPoWDifficulty(event: e, targetDifficulty: d)` | `Nip13.checkDifficulty(e.id, d)`, or `Nip13.meetsMinimum(e, d)` to honor the commitment |
 | `ndk.proofOfWork.getTargetDifficultyFromEvent(e)` | `Nip13.getTargetDifficultyFromEvent(e)` |
 | `ndk.proofOfWork.powCommitment(e)` | `BigInt.one << Nip13.getDifficulty(e.id)` |
+| `Nip13.validateEvent(e)` | `Nip13.meetsMinimum(e, d)`, with `d` the minimum you require |
 | `Nip13.countLeadingZeroBits(id)` | `Nip13.getDifficulty(id)` |
 | `Nip13.calculateCommitment(id)` | `BigInt.one << Nip13.getDifficulty(id)` |
 

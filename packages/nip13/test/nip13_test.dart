@@ -112,7 +112,6 @@ void main() {
     test('gives an event with a valid id', () async {
       final mined = await Nip13.mineEvent(_event(), 10);
 
-      expect(Nip13.validateEvent(mined), isTrue);
       expect(mined.hasValidId, isTrue);
     });
 
@@ -189,37 +188,6 @@ void main() {
     });
   });
 
-  group('validateEvent', () {
-    test('checks the id against the nonce target', () {
-      expect(
-        Nip13.validateEvent(
-          _event(
-            id: _id10,
-            tags: [
-              ['nonce', '3613431634', '10'],
-            ],
-          ),
-        ),
-        isTrue,
-      );
-      expect(
-        Nip13.validateEvent(
-          _event(
-            id: _id10,
-            tags: [
-              ['nonce', '123', '14'],
-            ],
-          ),
-        ),
-        isFalse,
-      );
-    });
-
-    test('accepts an event without a nonce tag', () {
-      expect(Nip13.validateEvent(_event()), isTrue);
-    });
-  });
-
   group('meetsMinimum', () {
     test('accepts an id with the bits and a target of the minimum', () {
       final event = _event(
@@ -252,7 +220,7 @@ void main() {
         ],
       );
 
-      expect(Nip13.validateEvent(event), isTrue);
+      expect(Nip13.meetsMinimum(event, 5), isTrue);
       expect(Nip13.meetsMinimum(event, 8), isFalse);
     });
 

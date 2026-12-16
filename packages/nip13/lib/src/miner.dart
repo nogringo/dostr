@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:dostr_nip01/dostr_nip01.dart';
 
 import 'mining_exception.dart';
@@ -17,16 +15,15 @@ int leadingZeroBits(String hex) {
   return bits;
 }
 
-/// Tries random nonces on [event] until its id has [targetDifficulty] leading
-/// zero bits.
+/// Tries nonces on [event], counting up from 0, until its id has
+/// [targetDifficulty] leading zero bits.
 final class Miner {
   final Nip01Event event;
   final int targetDifficulty;
   final int? maxIterations;
 
   final List<List<String>> _tags;
-  late final Random _random = Random();
-  int _tries = 0;
+  int _nonce = 0;
 
   Miner(this.event, this.targetDifficulty, this.maxIterations)
     : _tags = [
@@ -39,17 +36,16 @@ final class Miner {
   /// failed.
   Nip01Event? tryNext() {
     final limit = maxIterations;
-    if (limit != null && _tries >= limit) {
+    if (limit != null && _nonce >= limit) {
       throw MiningLimitReachedException(targetDifficulty, limit);
     }
-    _tries++;
 
     final mined = Nip01Event(
       pubkey: event.pubkey,
       kind: event.kind,
       tags: [
         ..._tags,
-        ['nonce', '${_random.nextInt(0x100000000)}', '$targetDifficulty'],
+        ['nonce', '${_nonce++}', '$targetDifficulty'],
       ],
       content: event.content,
       createdAt: event.createdAt,
