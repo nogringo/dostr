@@ -4,6 +4,8 @@ import 'mine_web.dart' if (dart.library.isolate) 'mine_io.dart';
 import 'miner.dart';
 import 'mining_exception.dart';
 
+/// NIP-13 proof of work: mines an event to a target difficulty, measures the
+/// difficulty of an id, and checks an event against a minimum.
 abstract final class Nip13 {
   static final _decimal = RegExp(r'^[0-9]+$');
 
@@ -11,6 +13,7 @@ abstract final class Nip13 {
   /// that is not a hex digit.
   static int getDifficulty(String eventId) => leadingZeroBits(eventId);
 
+  /// Whether [eventId] has [targetDifficulty] leading zero bits or more.
   static bool checkDifficulty(String eventId, int targetDifficulty) =>
       getDifficulty(eventId) >= targetDifficulty;
 
@@ -50,14 +53,14 @@ abstract final class Nip13 {
   }
 
   /// The target the first `nonce` tag of [event] commits to, or null when
-  /// none does. A target that is not a decimal number, such as `0x20` or
-  /// ` 20`, counts as none.
+  /// it commits to none, even if a later `nonce` tag does. A target that is
+  /// not a decimal number, such as `0x20` or ` 20`, counts as none.
   static int? getTargetDifficultyFromEvent(Nip01Event event) {
     for (final tag in event.tags) {
-      if (tag.length >= 3 && tag[0] == 'nonce') {
-        final target = tag[2];
-        return _decimal.hasMatch(target) ? int.tryParse(target) : null;
-      }
+      if (tag.firstOrNull != 'nonce') continue;
+      final target = tag.elementAtOrNull(2);
+      if (target == null || !_decimal.hasMatch(target)) return null;
+      return int.tryParse(target);
     }
     return null;
   }

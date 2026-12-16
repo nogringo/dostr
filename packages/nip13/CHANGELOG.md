@@ -7,7 +7,7 @@
  - On the web, `mineEvent` mines in slices of 8 ms and lets the event loop run between them, so the page keeps rendering and handling input. It used to block the main thread until done.
  - `mineEvent` counts the nonce up from 0 instead of drawing it from 2^32 values. From a difficulty of 32, no 32-bit nonce met the target at least a third of the time, and mining then never ended.
  - `meetsMinimum` checks an event against the minimum a client requires, and rejects one that commits to a lower target even when its id has the bits, as NIP-13 allows. `requireCommitment` also rejects an event that commits to no target.
- - `getTargetDifficultyFromEvent` reads only a decimal target: `0x20`, ` 20` or `+20` count as no target, where they read as 32 or 20.
+ - `getTargetDifficultyFromEvent` reads only a decimal target: `0x20`, ` 20` or `+20` count as no target, where they read as 32 or 20. It reads only the first `nonce` tag: when that one has no target, a later `nonce` tag no longer gives one.
  - `Nip13` is an `abstract final class`, since it only has static methods.
  - `calculateCommitment` is gone: use `BigInt.one << getDifficulty(id)`.
  - `validateEvent` is gone, since it accepted an event with no `nonce` tag: use `meetsMinimum` with the minimum you require.

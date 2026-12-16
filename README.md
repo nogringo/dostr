@@ -124,7 +124,7 @@ Pure Dart, no Flutter needed.
 
 #### [🔗 NIP-13](./packages/nip13/)
 
-`dostr_nip13`: NIP-13 proof of work, to mine, measure and validate the difficulty of event ids off the main isolate.
+`dostr_nip13`: NIP-13 proof of work, to mine, measure and validate the difficulty of event ids without blocking the app.
 
 #### [🔗 Zaps](./packages/zaps/)
 

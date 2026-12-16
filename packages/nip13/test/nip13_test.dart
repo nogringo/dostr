@@ -284,6 +284,20 @@ void main() {
         isNull,
       );
     });
+
+    test('reads only the first nonce tag', () {
+      expect(
+        Nip13.getTargetDifficultyFromEvent(
+          _event(
+            tags: [
+              ['nonce', '1'],
+              ['nonce', '2', '30'],
+            ],
+          ),
+        ),
+        isNull,
+      );
+    });
   });
 
   group('meetsMinimum', () {
