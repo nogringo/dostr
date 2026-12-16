@@ -23,6 +23,7 @@ platforms:
   windows:
 
 dependencies:
+  crypto: ^3.0.7
   dostr_nip01: ^0.1.0
 
 dev_dependencies:

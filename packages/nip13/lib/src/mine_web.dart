@@ -4,12 +4,12 @@ import 'miner.dart';
 import 'mining_exception.dart';
 
 /// How long [mine] holds the main thread before it lets the page render and
-/// handle input.
-const _slice = Duration(milliseconds: 16);
+/// handle input: half a frame at 60 Hz, which leaves the rest to the page.
+const _slice = Duration(milliseconds: 8);
 
 /// The web has no isolates: [miner] runs on the main thread, in slices with
-/// the event loop free between them.
-Future<Nip01Event> mine(Miner miner, Future<void>? cancel) async {
+/// the event loop free between them, whatever [isolates] asks for.
+Future<Nip01Event> mine(Miner miner, int isolates, Future<void>? cancel) async {
   var cancelled = false;
   cancel?.whenComplete(() => cancelled = true).ignore();
 

@@ -4,7 +4,9 @@ import 'mine_web.dart' if (dart.library.isolate) 'mine_io.dart';
 import 'miner.dart';
 import 'mining_exception.dart';
 
-class Nip13 {
+abstract final class Nip13 {
+  static final _decimal = RegExp(r'^[0-9]+$');
+
   /// The number of leading zero bits of [eventId], up to its first character
   /// that is not a hex digit.
   static int getDifficulty(String eventId) => leadingZeroBits(eventId);
@@ -15,16 +17,19 @@ class Nip13 {
   /// Returns an unsigned copy of [event] with a `nonce` tag, replacing any
   /// existing one, whose id meets [targetDifficulty].
   ///
-  /// Mining runs in its own isolate, and on the web on the main thread, in
-  /// slices that leave the page responsive. It goes on until a nonce meets the
-  /// target, unless [cancel] completes first, which throws a
-  /// [MiningCancelledException], or [maxIterations] nonces fail, which throws
-  /// a [MiningLimitReachedException]. A [targetDifficulty] outside 0 to 256,
-  /// the bits of an id, throws a [RangeError].
+  /// Mining runs in [isolates] isolates that share out the nonces, and on the
+  /// web on the main thread, in slices that leave the page responsive. It
+  /// goes on until a nonce meets the target, unless [cancel] completes first,
+  /// which throws a [MiningCancelledException], or [maxIterations] nonces
+  /// fail, which throws a [MiningLimitReachedException].
+  ///
+  /// A [targetDifficulty] outside 0 to 256, the bits of an id, throws a
+  /// [RangeError], and so do a [maxIterations] or [isolates] below 1.
   static Future<Nip01Event> mineEvent(
     Nip01Event event,
     int targetDifficulty, {
     int? maxIterations,
+    int isolates = 1,
     Future<void>? cancel,
   }) async {
     RangeError.checkValueInInterval(
@@ -33,15 +38,25 @@ class Nip13 {
       256,
       'targetDifficulty',
     );
-    return mine(Miner(event, targetDifficulty, maxIterations), cancel);
+    if (maxIterations != null && maxIterations < 1) {
+      throw RangeError.range(maxIterations, 1, null, 'maxIterations');
+    }
+    if (isolates < 1) throw RangeError.range(isolates, 1, null, 'isolates');
+    return mine(
+      Miner(event, targetDifficulty, maxIterations),
+      isolates,
+      cancel,
+    );
   }
 
   /// The target the first `nonce` tag of [event] commits to, or null when
-  /// none does.
+  /// none does. A target that is not a decimal number, such as `0x20` or
+  /// ` 20`, counts as none.
   static int? getTargetDifficultyFromEvent(Nip01Event event) {
     for (final tag in event.tags) {
       if (tag.length >= 3 && tag[0] == 'nonce') {
-        return int.tryParse(tag[2]);
+        final target = tag[2];
+        return _decimal.hasMatch(target) ? int.tryParse(target) : null;
       }
     }
     return null;

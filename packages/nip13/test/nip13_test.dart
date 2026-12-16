@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dostr_nip01/dostr_nip01.dart';
 import 'package:dostr_nip13/dostr_nip13.dart';
+import 'package:dostr_nip13/src/miner.dart';
 import 'package:test/test.dart';
 
 const _pubkey =
@@ -11,15 +12,21 @@ const _pubkey =
 const _id10 =
     '00302f635d4e2059c5cdddca2c00b5f455ec6706cfd960a410acc3e9abe36100';
 
-Nip01Event _event({String? id, List<List<String>> tags = const []}) =>
-    Nip01Event(
-      id: id,
-      pubkey: _pubkey,
-      kind: 1,
-      tags: tags,
-      content: 'Hello, Nostr!',
-      createdAt: 1234567890,
-    );
+Nip01Event _event({
+  String? id,
+  List<List<String>> tags = const [],
+  String content = 'Hello, Nostr!',
+}) => Nip01Event(
+  id: id,
+  pubkey: _pubkey,
+  kind: 1,
+  tags: tags,
+  content: content,
+  createdAt: 1234567890,
+);
+
+int _nonce(Nip01Event event) =>
+    int.parse(event.tags.firstWhere((tag) => tag[0] == 'nonce')[1]);
 
 void main() {
   group('getDifficulty', () {
@@ -115,6 +122,28 @@ void main() {
       expect(mined.hasValidId, isTrue);
     });
 
+    test('hashes the event as Nip01Event computes its id', () async {
+      final mined = await Nip13.mineEvent(
+        _event(
+          tags: [
+            ['t', 'pow'],
+            ['e', 'quote " and \\ backslash'],
+          ],
+          content: 'h\u00e9llo "nostr"\n\u{1F389} </script>',
+        ),
+        12,
+      );
+
+      expect(_nonce(mined), greaterThanOrEqualTo(10));
+      expect(Nip13.getDifficulty(mined.id), greaterThanOrEqualTo(12));
+    });
+
+    test('shares the nonces out across isolates', () async {
+      final mined = await Nip13.mineEvent(_event(), 12, isolates: 4);
+
+      expect(Nip13.meetsMinimum(mined, 12, requireCommitment: true), isTrue);
+    });
+
     test('throws once maxIterations nonces failed', () {
       expect(
         Nip13.mineEvent(_event(), 200, maxIterations: 10),
@@ -123,6 +152,29 @@ void main() {
               .having((e) => e.targetDifficulty, 'targetDifficulty', 200)
               .having((e) => e.maxIterations, 'maxIterations', 10),
         ),
+      );
+    });
+
+    test('throws once maxIterations nonces failed across isolates', () {
+      expect(
+        Nip13.mineEvent(_event(), 200, maxIterations: 10, isolates: 3),
+        throwsA(
+          isA<MiningLimitReachedException>()
+              .having((e) => e.targetDifficulty, 'targetDifficulty', 200)
+              .having((e) => e.maxIterations, 'maxIterations', 10),
+        ),
+      );
+    });
+
+    test('stops every isolate once cancel completes', () {
+      expect(
+        Nip13.mineEvent(
+          _event(),
+          256,
+          isolates: 4,
+          cancel: Future.delayed(const Duration(milliseconds: 100)),
+        ),
+        throwsA(isA<MiningCancelledException>()),
       );
     });
 
@@ -167,11 +219,57 @@ void main() {
       expect(Nip13.mineEvent(_event(), 257), throwsRangeError);
       expect(Nip13.mineEvent(_event(), -1), throwsRangeError);
     });
+
+    test('throws a RangeError for maxIterations or isolates below 1', () {
+      expect(Nip13.mineEvent(_event(), 0, maxIterations: 0), throwsRangeError);
+      expect(Nip13.mineEvent(_event(), 0, isolates: 0), throwsRangeError);
+    });
+  });
+
+  group('Miner.split', () {
+    test('gives each nonce to one miner', () {
+      final nonces = [
+        for (final miner in Miner(_event(), 0, null).split(3))
+          for (var i = 0; i < 2; i++) _nonce(miner.tryNext()!),
+      ];
+
+      expect(nonces, unorderedEquals([0, 1, 2, 3, 4, 5]));
+    });
+
+    test('tries maxIterations nonces in all', () {
+      var tries = 0;
+      for (final miner in Miner(_event(), 256, 10).split(3)) {
+        expect(() {
+          while (true) {
+            miner.tryNext();
+            tries++;
+          }
+        }, throwsA(isA<MiningLimitReachedException>()));
+      }
+
+      expect(tries, 10);
+    });
   });
 
   group('getTargetDifficultyFromEvent', () {
     test('is null without a nonce tag', () {
       expect(Nip13.getTargetDifficultyFromEvent(_event()), isNull);
+    });
+
+    test('reads only a decimal target', () {
+      int? target(String value) => Nip13.getTargetDifficultyFromEvent(
+        _event(
+          tags: [
+            ['nonce', '1', value],
+          ],
+        ),
+      );
+
+      expect(target('20'), 20);
+      expect(target('020'), 20);
+      for (final value in ['0x20', ' 20', '20 ', '+20', '-1', 'abc', '']) {
+        expect(target(value), isNull, reason: value);
+      }
     });
 
     test('is null for a nonce tag without target', () {

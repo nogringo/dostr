@@ -2,7 +2,7 @@
 
 [NIP-13](https://github.com/nostr-protocol/nips/blob/master/13.md) proof of work for Nostr events: mine an event until its id has enough leading zero bits, read the difficulty of an id, and check an event against the minimum you require.
 
-Mining runs in its own isolate. On the web, it runs on the main thread in slices of 16 ms, so the page keeps rendering and handling input.
+Mining runs in its own isolates. On the web, it runs on the main thread in slices of 8 ms, so the page keeps rendering and handling input.
 
 ## Install
 
@@ -43,9 +43,12 @@ Once `cancel` completes, such as `screenClosed` when the user leaves the screen,
 `maxIterations` caps the tries instead, and throws a `MiningLimitReachedException` past it.
 Both are a `MiningException`.
 
+`isolates` shares the nonces out across that many isolates, so mining goes about that many times faster on as many free cores, and drains the battery as much faster.
+It defaults to 1, and the web ignores it.
+
 ## Checking
 
-- `Nip13.meetsMinimum(event, minimum)` is what a client requiring `minimum` bits from others checks: the id has `minimum` bits or more, and the `nonce` tag does not commit to a lower target. NIP-13 lets a client reject a lower commitment even when the id has the bits, since a spammer aiming lower got lucky. An event with no committed target passes on its id, unless `requireCommitment` is true.
+- `Nip13.meetsMinimum(event, minimum)` is what a client requiring `minimum` bits from others checks: the id has `minimum` bits or more, and the `nonce` tag does not commit to a lower target. NIP-13 lets a client reject a lower commitment even when the id has the bits, since a spammer aiming lower got lucky. An event with no committed target passes on its id, unless `requireCommitment` is true. A target that is not a decimal number, such as `0x20`, counts as none.
 - `Nip13.getDifficulty(id)` counts the leading zero bits of an id, and `Nip13.checkDifficulty(id, target)` compares them with a target.
 - They read the id as it is and do not recompute it. For an event you did not build, check `event.hasValidId` first, or verify the event.
 
