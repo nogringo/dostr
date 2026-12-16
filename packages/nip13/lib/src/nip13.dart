@@ -1,103 +1,43 @@
-import 'dart:math';
-
 import 'package:dostr_nip01/dostr_nip01.dart';
 
-import 'run_in_isolate_stub.dart'
-    if (dart.library.isolate) 'run_in_isolate_io.dart';
-
-class _MiningParams {
-  final Nip01Event event;
-  final int targetDifficulty;
-  final int maxIterations;
-
-  _MiningParams({
-    required this.event,
-    required this.targetDifficulty,
-    required this.maxIterations,
-  });
-}
+import 'mine_web.dart' if (dart.library.isolate) 'mine_io.dart';
+import 'miner.dart';
+import 'mining_exception.dart';
 
 class Nip13 {
-  static int countLeadingZeroBits(String hex) {
-    int count = 0;
-    for (int i = 0; i < hex.length; i++) {
-      int nibble = int.parse(hex[i], radix: 16);
-      if (nibble == 0) {
-        count += 4;
-      } else {
-        count += (nibble & 8) == 0 ? 1 : 0;
-        count += (nibble & 12) == 0 ? 1 : 0;
-        count += (nibble & 14) == 0 ? 1 : 0;
-        break;
-      }
-    }
-    return count;
-  }
+  /// The number of leading zero bits of [eventId], up to its first character
+  /// that is not a hex digit.
+  static int getDifficulty(String eventId) => leadingZeroBits(eventId);
 
-  static int getDifficulty(String eventId) {
-    return countLeadingZeroBits(eventId);
-  }
-
-  static bool checkDifficulty(String eventId, int targetDifficulty) {
-    return getDifficulty(eventId) >= targetDifficulty;
-  }
+  static bool checkDifficulty(String eventId, int targetDifficulty) =>
+      getDifficulty(eventId) >= targetDifficulty;
 
   /// Returns an unsigned copy of [event] with a `nonce` tag, replacing any
-  /// existing one, whose id meets [targetDifficulty]. Throws after
-  /// [maxIterations] tries (1,000,000 by default).
+  /// existing one, whose id meets [targetDifficulty].
+  ///
+  /// Mining runs in its own isolate, and on the web on the main thread, in
+  /// slices that leave the page responsive. It goes on until a nonce meets the
+  /// target, unless [cancel] completes first, which throws a
+  /// [MiningCancelledException], or [maxIterations] nonces fail, which throws
+  /// a [MiningLimitReachedException]. A [targetDifficulty] outside 0 to 256,
+  /// the bits of an id, throws a [RangeError].
   static Future<Nip01Event> mineEvent(
     Nip01Event event,
     int targetDifficulty, {
     int? maxIterations,
-  }) {
-    return runInIsolate(
-      _mineEventInIsolate,
-      _MiningParams(
-        event: event,
-        targetDifficulty: targetDifficulty,
-        maxIterations: maxIterations ?? 1000000,
-      ),
+    Future<void>? cancel,
+  }) async {
+    RangeError.checkValueInInterval(
+      targetDifficulty,
+      0,
+      256,
+      'targetDifficulty',
     );
+    return mine(Miner(event, targetDifficulty, maxIterations), cancel);
   }
 
-  static Nip01Event _mineEventInIsolate(_MiningParams params) {
-    final random = Random();
-    int nonce = 0;
-    int iterations = 0;
-
-    List<List<String>> tags = List.from(params.event.tags);
-    tags.removeWhere((tag) => tag.isNotEmpty && tag[0] == 'nonce');
-
-    while (iterations < params.maxIterations) {
-      nonce = random.nextInt(0x100000000);
-
-      final updatedTags = List<List<String>>.from(tags);
-      updatedTags.add([
-        'nonce',
-        nonce.toString(),
-        params.targetDifficulty.toString(),
-      ]);
-
-      final minedEvent = Nip01Event(
-        pubkey: params.event.pubkey,
-        kind: params.event.kind,
-        tags: updatedTags,
-        content: params.event.content,
-        createdAt: params.event.createdAt,
-      );
-
-      if (checkDifficulty(minedEvent.id, params.targetDifficulty)) {
-        return minedEvent;
-      }
-
-      iterations++;
-    }
-
-    throw Exception(
-      'Failed to mine event with difficulty ${params.targetDifficulty} after ${params.maxIterations} iterations',
-    );
-  }
-
+  /// The target the first `nonce` tag of [event] commits to, or null when
+  /// none does.
   static int? getTargetDifficultyFromEvent(Nip01Event event) {
     for (final tag in event.tags) {
       if (tag.length >= 3 && tag[0] == 'nonce') {
@@ -107,7 +47,8 @@ class Nip13 {
     return null;
   }
 
-  /// True when [event] meets the target of its `nonce` tag, or has none.
+  /// True when [event] meets the target of its `nonce` tag, or has none. To
+  /// require work from others, use [meetsMinimum].
   static bool validateEvent(Nip01Event event) {
     final targetDifficulty = getTargetDifficultyFromEvent(event);
     if (targetDifficulty == null) {
@@ -117,9 +58,21 @@ class Nip13 {
     return checkDifficulty(event.id, targetDifficulty);
   }
 
-  /// The work behind [eventId]: 2^difficulty, or 0 for a difficulty of 0.
-  static BigInt calculateCommitment(String eventId) {
-    final difficulty = getDifficulty(eventId);
-    return difficulty > 0 ? BigInt.one << difficulty : BigInt.zero;
+  /// Whether [event] has the work a client asking for [minimum] bits
+  /// requires: an id of [minimum] bits or more, and no commitment to a lower
+  /// target.
+  ///
+  /// NIP-13 lets a client reject an event that commits to a lower target than
+  /// its minimum even when the id has the bits: a spammer aiming lower got
+  /// lucky. An event with no committed target passes on its id, unless
+  /// [requireCommitment] is true.
+  static bool meetsMinimum(
+    Nip01Event event,
+    int minimum, {
+    bool requireCommitment = false,
+  }) {
+    final target = getTargetDifficultyFromEvent(event);
+    if (target == null ? requireCommitment : target < minimum) return false;
+    return checkDifficulty(event.id, minimum);
   }
 }

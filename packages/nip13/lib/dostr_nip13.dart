@@ -2,8 +2,9 @@
 ///
 /// ```dart
 /// final mined = await Nip13.mineEvent(event, 16);
-/// Nip13.validateEvent(mined); // true
+/// Nip13.meetsMinimum(mined, 16); // true
 /// ```
 library;
 
+export 'src/mining_exception.dart';
 export 'src/nip13.dart';

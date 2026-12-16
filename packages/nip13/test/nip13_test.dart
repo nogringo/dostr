@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dostr_nip01/dostr_nip01.dart';
 import 'package:dostr_nip13/dostr_nip13.dart';
 import 'package:test/test.dart';
@@ -5,16 +7,22 @@ import 'package:test/test.dart';
 const _pubkey =
     '6d46059232af4d121456d1fff7fa8dadc32b02510e46e85b912b0585cf038574';
 
-Nip01Event _event({List<List<String>> tags = const []}) => Nip01Event(
-  pubkey: _pubkey,
-  kind: 1,
-  tags: tags,
-  content: 'Hello, Nostr!',
-  createdAt: 1234567890,
-);
+/// An id of difficulty 10.
+const _id10 =
+    '00302f635d4e2059c5cdddca2c00b5f455ec6706cfd960a410acc3e9abe36100';
+
+Nip01Event _event({String? id, List<List<String>> tags = const []}) =>
+    Nip01Event(
+      id: id,
+      pubkey: _pubkey,
+      kind: 1,
+      tags: tags,
+      content: 'Hello, Nostr!',
+      createdAt: 1234567890,
+    );
 
 void main() {
-  group('countLeadingZeroBits', () {
+  group('getDifficulty', () {
     test('counts single hex digits', () {
       const expected = {
         '0': 4,
@@ -35,72 +43,139 @@ void main() {
         'f': 0,
       };
       for (final MapEntry(key: hex, value: zeros) in expected.entries) {
-        expect(Nip13.countLeadingZeroBits(hex), zeros, reason: hex);
+        expect(Nip13.getDifficulty(hex), zeros, reason: hex);
       }
     });
 
     test('counts multi-digit hex strings', () {
-      expect(Nip13.countLeadingZeroBits('00f'), 8);
-      expect(Nip13.countLeadingZeroBits('001'), 11);
-      expect(Nip13.countLeadingZeroBits('007'), 9);
-      expect(Nip13.countLeadingZeroBits('010'), 7);
-      expect(Nip13.countLeadingZeroBits('100'), 3);
+      expect(Nip13.getDifficulty('00f'), 8);
+      expect(Nip13.getDifficulty('001'), 11);
+      expect(Nip13.getDifficulty('007'), 9);
+      expect(Nip13.getDifficulty('010'), 7);
+      expect(Nip13.getDifficulty('100'), 3);
     });
 
     test('matches the NIP-13 examples', () {
-      expect(Nip13.countLeadingZeroBits('002f'), 10);
+      expect(Nip13.getDifficulty('002f'), 10);
       expect(
-        Nip13.countLeadingZeroBits(
+        Nip13.getDifficulty(
           '000006d8c378af1779d2feebc7603a125d99eca0ccf1085959b307f64e5dd358',
         ),
         21,
       );
+      expect(
+        Nip13.getDifficulty(
+          '000000000e9d97a1ab09fc381030b346cdd7a142ad57e6df0b46dc9bef6c7e2d',
+        ),
+        36,
+      );
     });
 
     test('handles edge cases', () {
-      expect(Nip13.countLeadingZeroBits(''), 0);
-      expect(Nip13.countLeadingZeroBits('0000'), 16);
-      expect(Nip13.countLeadingZeroBits('00000'), 20);
+      expect(Nip13.getDifficulty(''), 0);
+      expect(Nip13.getDifficulty('0000'), 16);
+      expect(Nip13.getDifficulty('00000'), 20);
+      expect(Nip13.getDifficulty('00F'), 8);
+    });
+
+    test('stops at the first character that is not a hex digit', () {
+      expect(Nip13.getDifficulty('zz'), 0);
+      expect(Nip13.getDifficulty('00zz'), 8);
+      expect(Nip13.getDifficulty('00-1'), 8);
     });
   });
 
-  test('mineEvent meets the target difficulty', () async {
-    final mined = await Nip13.mineEvent(_event(), 4, maxIterations: 100000);
+  group('mineEvent', () {
+    test('meets the target difficulty', () async {
+      final mined = await Nip13.mineEvent(_event(), 4);
 
-    expect(Nip13.checkDifficulty(mined.id, 4), isTrue);
-    expect(mined.sig, isNull);
+      expect(Nip13.checkDifficulty(mined.id, 4), isTrue);
+      expect(mined.sig, isNull);
+    });
+
+    test('replaces an existing nonce tag', () async {
+      final mined = await Nip13.mineEvent(
+        _event(
+          tags: [
+            ['nonce', '1', '2'],
+            ['t', 'pow'],
+          ],
+        ),
+        4,
+      );
+
+      expect(mined.tags.where((tag) => tag[0] == 'nonce'), hasLength(1));
+      expect(mined.tags, contains(equals(['t', 'pow'])));
+      expect(Nip13.getTargetDifficultyFromEvent(mined), 4);
+    });
+
+    test('gives an event with a valid id', () async {
+      final mined = await Nip13.mineEvent(_event(), 10);
+
+      expect(Nip13.validateEvent(mined), isTrue);
+      expect(mined.hasValidId, isTrue);
+    });
+
+    test('throws once maxIterations nonces failed', () {
+      expect(
+        Nip13.mineEvent(_event(), 200, maxIterations: 10),
+        throwsA(
+          isA<MiningLimitReachedException>()
+              .having((e) => e.targetDifficulty, 'targetDifficulty', 200)
+              .having((e) => e.maxIterations, 'maxIterations', 10),
+        ),
+      );
+    });
+
+    test('goes on without maxIterations until cancel completes', () {
+      expect(
+        Nip13.mineEvent(
+          _event(),
+          256,
+          cancel: Future.delayed(const Duration(milliseconds: 100)),
+        ),
+        throwsA(isA<MiningCancelledException>()),
+      );
+    });
+
+    test('stops on a cancel that already completed', () {
+      expect(
+        Nip13.mineEvent(_event(), 256, cancel: Future.value()),
+        throwsA(isA<MiningCancelledException>()),
+      );
+    });
+
+    test('leaves the event loop free while it mines', () async {
+      var ticks = 0;
+      final timer = Timer.periodic(
+        const Duration(milliseconds: 10),
+        (_) => ticks++,
+      );
+      addTearDown(timer.cancel);
+
+      await expectLater(
+        Nip13.mineEvent(
+          _event(),
+          256,
+          cancel: Future.delayed(const Duration(milliseconds: 300)),
+        ),
+        throwsA(isA<MiningCancelledException>()),
+      );
+      expect(ticks, greaterThan(3));
+    });
+
+    test('throws a RangeError for a target outside 0 to 256', () {
+      expect(Nip13.mineEvent(_event(), 257), throwsRangeError);
+      expect(Nip13.mineEvent(_event(), -1), throwsRangeError);
+    });
   });
 
-  test('mineEvent replaces an existing nonce tag', () async {
-    final mined = await Nip13.mineEvent(
-      _event(
-        tags: [
-          ['nonce', '1', '2'],
-          ['t', 'pow'],
-        ],
-      ),
-      4,
-    );
+  group('getTargetDifficultyFromEvent', () {
+    test('is null without a nonce tag', () {
+      expect(Nip13.getTargetDifficultyFromEvent(_event()), isNull);
+    });
 
-    expect(mined.tags.where((tag) => tag[0] == 'nonce'), hasLength(1));
-    expect(mined.tags, contains(equals(['t', 'pow'])));
-    expect(Nip13.getTargetDifficultyFromEvent(mined), 4);
-  });
-
-  test('mineEvent throws when maxIterations runs out', () {
-    expect(
-      Nip13.mineEvent(_event(), 200, maxIterations: 10),
-      throwsA(anything),
-    );
-  });
-
-  test('getTargetDifficultyFromEvent is null without a nonce tag', () {
-    expect(Nip13.getTargetDifficultyFromEvent(_event()), isNull);
-  });
-
-  test(
-    'getTargetDifficultyFromEvent is null for a nonce tag without target',
-    () {
+    test('is null for a nonce tag without target', () {
       expect(
         Nip13.getTargetDifficultyFromEvent(
           _event(
@@ -111,55 +186,103 @@ void main() {
         ),
         isNull,
       );
-    },
-  );
-
-  test('validateEvent checks the id against the nonce target', () {
-    final minedEvent = Nip01Event.fromJson({
-      "id": "00302f635d4e2059c5cdddca2c00b5f455ec6706cfd960a410acc3e9abe36100",
-      "pubkey": _pubkey,
-      "created_at": 1234567890,
-      "kind": 1,
-      "tags": [
-        ["nonce", "3613431634", "10"],
-      ],
-      "content": "Hello, Nostr!",
-      "sig": "",
     });
-
-    expect(Nip13.validateEvent(minedEvent), isTrue);
-
-    final invalidEvent = minedEvent.copyWith(
-      id: minedEvent.id,
-      tags: [
-        ['nonce', '123', '14'],
-      ],
-    );
-    expect(Nip13.validateEvent(invalidEvent), isFalse);
   });
 
-  test('validateEvent accepts an event without a nonce tag', () {
-    expect(Nip13.validateEvent(_event()), isTrue);
-  });
-
-  test('a mined event has a valid id', () async {
-    final mined = await Nip13.mineEvent(_event(), 10);
-
-    expect(Nip13.validateEvent(mined), isTrue);
-    expect(mined.hasValidId, isTrue);
-  });
-
-  group('calculateCommitment', () {
-    test('is 2^difficulty', () {
-      expect(Nip13.calculateCommitment('0f'), BigInt.from(16));
+  group('validateEvent', () {
+    test('checks the id against the nonce target', () {
+      expect(
+        Nip13.validateEvent(
+          _event(
+            id: _id10,
+            tags: [
+              ['nonce', '3613431634', '10'],
+            ],
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        Nip13.validateEvent(
+          _event(
+            id: _id10,
+            tags: [
+              ['nonce', '123', '14'],
+            ],
+          ),
+        ),
+        isFalse,
+      );
     });
 
-    test('is 0 without leading zero bits', () {
-      expect(Nip13.calculateCommitment('ff'), BigInt.zero);
+    test('accepts an event without a nonce tag', () {
+      expect(Nip13.validateEvent(_event()), isTrue);
+    });
+  });
+
+  group('meetsMinimum', () {
+    test('accepts an id with the bits and a target of the minimum', () {
+      final event = _event(
+        id: _id10,
+        tags: [
+          ['nonce', '3613431634', '10'],
+        ],
+      );
+
+      expect(Nip13.meetsMinimum(event, 10), isTrue);
+      expect(Nip13.meetsMinimum(event, 8), isTrue);
     });
 
-    test('stays exact past 64 bits', () {
-      expect(Nip13.calculateCommitment('${'0' * 18}ff'), BigInt.one << 72);
+    test('rejects an id without the bits', () {
+      final event = _event(
+        id: _id10,
+        tags: [
+          ['nonce', '3613431634', '20'],
+        ],
+      );
+
+      expect(Nip13.meetsMinimum(event, 12), isFalse);
+    });
+
+    test('rejects a lower committed target, even when the id has the bits', () {
+      final event = _event(
+        id: _id10,
+        tags: [
+          ['nonce', '3613431634', '5'],
+        ],
+      );
+
+      expect(Nip13.validateEvent(event), isTrue);
+      expect(Nip13.meetsMinimum(event, 8), isFalse);
+    });
+
+    test('accepts an id with the bits and no committed target', () {
+      expect(Nip13.meetsMinimum(_event(id: _id10), 8), isTrue);
+      expect(
+        Nip13.meetsMinimum(
+          _event(
+            id: _id10,
+            tags: [
+              ['nonce', '3613431634'],
+            ],
+          ),
+          8,
+        ),
+        isTrue,
+      );
+    });
+
+    test('rejects an event with no committed target when required', () {
+      expect(
+        Nip13.meetsMinimum(_event(id: _id10), 8, requireCommitment: true),
+        isFalse,
+      );
+    });
+
+    test('accepts a mined event', () async {
+      final mined = await Nip13.mineEvent(_event(), 8);
+
+      expect(Nip13.meetsMinimum(mined, 8, requireCommitment: true), isTrue);
     });
   });
 }
