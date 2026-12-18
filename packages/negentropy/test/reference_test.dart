@@ -8,10 +8,10 @@ import 'package:test/test.dart';
 import 'reference_transcripts.dart';
 
 String _digest(Uint8List message) =>
-    NegentropyEncoder.bytesToHex(sha256.convert(message).bytes.sublist(0, 8));
+    Negentropy.bytesToHex(sha256.convert(message).bytes.sublist(0, 8));
 
 Set<String> _ids(List<NegentropyItem> items) => {
-  for (final item in items) NegentropyEncoder.bytesToHex(item.id),
+  for (final item in items) Negentropy.bytesToHex(item.id),
 };
 
 void main() {
@@ -33,22 +33,23 @@ void main() {
           if (dropTheirs == 0 || i % dropTheirs != 0) theirs.add(item);
         }
 
+        final initiator = Negentropy(mine);
+        final responder = Negentropy(theirs);
         final messages = <String>[];
         final needIds = <String>{};
         final haveIds = <String>{};
-        var message = NegentropyEncoder.createInitialMessage(mine);
-        while (messages.length < transcript.messages.length) {
+        Uint8List? message = initiator.initiate();
+        while (message != null) {
           messages.add(_digest(message));
-          final answer = NegentropyEncoder.respond(message, theirs);
+          final answer = responder.respond(message);
           messages.add(_digest(answer));
-          final result = NegentropyEncoder.reconcile(answer, mine);
+          final result = initiator.reconcile(answer);
           needIds.addAll(result.needIds);
           haveIds.addAll(result.haveIds);
           message = result.response;
         }
 
         expect(messages, transcript.messages);
-        expect(message, [NegentropyEncoder.protocolVersion], reason: 'done');
         expect(needIds, _ids(theirs).difference(_ids(mine)));
         expect(haveIds, _ids(mine).difference(_ids(theirs)));
       });

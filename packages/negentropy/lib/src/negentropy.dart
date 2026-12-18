@@ -1,18 +1,51 @@
-import 'dart:collection';
 import 'dart:typed_data';
 
 import 'wire.dart';
 
-/// Negentropy Protocol V1 codec, as specified in the NIP-77 appendix.
+/// One side of a Negentropy Protocol V1 reconciliation, as specified in the
+/// NIP-77 appendix: the set it holds, and the limit of the messages it sends.
+///
+/// The side that opens calls [initiate], then [reconcile] on every answer.
+/// The other side calls [respond] on every message.
 ///
 /// See https://github.com/hoytech/negentropy/blob/master/docs/negentropy-protocol-v1.md
-class NegentropyEncoder {
+final class Negentropy {
+  /// [items] can come in any order and hold duplicates: they are sorted here,
+  /// once for every round.
+  ///
+  /// A [frameSizeLimit] other than 0 keeps every message of [reconcile] and
+  /// [respond] within that many bytes, and is at least [minFrameSizeLimit],
+  /// or this throws an [ArgumentError]. A message cut short ends on one
+  /// fingerprint for the rest of the set, which the next rounds split again.
+  Negentropy(Iterable<NegentropyItem> items, {int frameSizeLimit = 0})
+    : frameSizeLimit = checkFrameSizeLimit(frameSizeLimit),
+      _items = _sortedUnique(items);
+
   /// Protocol version byte (version 1)
   static const int protocolVersion = 0x61;
 
-  /// Smallest frame size limit [reconcile] and [respond] take, other than 0.
-  /// The first range of a message always fits in it.
+  /// Smallest [frameSizeLimit] other than 0. The first range of a message
+  /// always fits in it.
   static const int minFrameSizeLimit = 4096;
+
+  /// Most bytes of a message of [reconcile] and [respond], 0 for no limit
+  final int frameSizeLimit;
+
+  /// Sorted by (timestamp, id) ascending, without duplicates
+  final List<NegentropyItem> _items;
+
+  /// Returns [frameSizeLimit], or throws the [ArgumentError] of the
+  /// constructor for one it does not take, for a caller that has no items yet.
+  static int checkFrameSizeLimit(int frameSizeLimit) {
+    if (frameSizeLimit != 0 && frameSizeLimit < minFrameSizeLimit) {
+      throw ArgumentError.value(
+        frameSizeLimit,
+        'frameSizeLimit',
+        'must be 0 or at least $minFrameSizeLimit',
+      );
+    }
+    return frameSizeLimit;
+  }
 
   /// Room a frame size limit keeps for the fingerprint that ends a message
   /// cut short, as in the reference implementation
@@ -24,7 +57,7 @@ class NegentropyEncoder {
   /// Ranges with fewer items than this are sent as an id list instead of split
   static const int _idListThreshold = _buckets * 2;
 
-  /// [calculateFingerprint] of the ids of `items[lower..upper)`
+  /// Fingerprint of the ids of `items[lower..upper)`
   static Uint8List _fingerprint(
     List<NegentropyItem> items,
     int lower,
@@ -32,7 +65,7 @@ class NegentropyEncoder {
   ) {
     final accumulator = Uint8List(idSize);
     for (var i = lower; i < upper; i++) {
-      addId(accumulator, items[i].id);
+      addId(accumulator, items[i]._id);
     }
     return fingerprintOf(accumulator, upper - lower);
   }
@@ -80,81 +113,60 @@ class NegentropyEncoder {
 
   static const String _hexDigits = '0123456789abcdef';
 
-  /// Creates the initial message an initiator sends in `NEG-OPEN`.
-  static Uint8List createInitialMessage(List<NegentropyItem> items) {
-    final sorted = _prepare(items);
+  /// The message that opens a reconciliation, which the initiator sends in
+  /// `NEG-OPEN`. It can be built again, to open the same reconciliation
+  /// elsewhere.
+  Uint8List initiate() {
     final output = _MessageWriter()..addByte(protocolVersion);
-    _splitRange(sorted, 0, sorted.length, _infinityBound, output);
+    _splitRange(_items, 0, _items.length, _infinityBound, output);
 
     return output.toBytes();
   }
 
-  /// Reconciles a message received from the other side as the initiator.
+  /// Reads an answer of the other side, as the initiator.
   ///
-  /// Returns the response to send back plus the IDs discovered so far:
-  /// `needIds` are held by the other side only, `haveIds` by us only. A
-  /// response consisting of nothing but the version byte means the
-  /// reconciliation has converged.
-  ///
-  /// A [frameSizeLimit] other than 0 keeps the response within that many
-  /// bytes, and is at least [minFrameSizeLimit]. A response cut short ends on
-  /// one fingerprint for the rest of the set, which the next rounds split
-  /// again. [items] can come in any order, and are not changed. Pass them
-  /// through [prepareNegentropyItems] to sort them once for every round.
+  /// Returns the ids this round found, `needIds` held by the other side only
+  /// and `haveIds` by this one only, and the `response` to send back: null
+  /// once both sides agree, which ends the reconciliation.
   ///
   /// Throws a [FormatException] for a [message] it cannot read, one of
   /// another protocol version included.
-  static ({Uint8List response, List<String> needIds, List<String> haveIds})
-  reconcile(
+  ({Uint8List? response, List<String> needIds, List<String> haveIds}) reconcile(
     Uint8List message,
-    List<NegentropyItem> items, {
-    int frameSizeLimit = 0,
-  }) {
+  ) {
     final needIds = <String>[];
     final haveIds = <String>[];
-    final response = _reconcileAux(
+    final response = _reconcile(
       message,
-      items,
       isInitiator: true,
-      frameSizeLimit: frameSizeLimit,
       needIds: needIds,
       haveIds: haveIds,
     );
-    return (response: response, needIds: needIds, haveIds: haveIds);
-  }
-
-  /// Reconciles a message received from an initiator, as the responding side.
-  ///
-  /// Only the initiator learns the have/need sets, so this returns just the
-  /// response message. [frameSizeLimit] and [items] work as in [reconcile],
-  /// and so does a [message] it cannot read.
-  ///
-  /// A [message] of another protocol version gets the version byte alone, as
-  /// the spec asks, for the initiator to retry with this version.
-  static Uint8List respond(
-    Uint8List message,
-    List<NegentropyItem> items, {
-    int frameSizeLimit = 0,
-  }) {
-    return _reconcileAux(
-      message,
-      items,
-      isInitiator: false,
-      frameSizeLimit: frameSizeLimit,
-      needIds: [],
-      haveIds: [],
+    return (
+      response: response.length == 1 ? null : response,
+      needIds: needIds,
+      haveIds: haveIds,
     );
   }
 
-  static Uint8List _reconcileAux(
-    Uint8List message,
-    List<NegentropyItem> items, {
+  /// Answers a message of the initiator, as the responding side.
+  ///
+  /// Only the initiator learns the have and need sets, so this returns just
+  /// the answer. One of the version byte alone is sent too: it is what tells
+  /// the initiator that every range matched.
+  ///
+  /// Throws a [FormatException] for a [message] it cannot read. One of
+  /// another protocol version gets the version byte alone, as the spec asks,
+  /// for the initiator to retry with this version.
+  Uint8List respond(Uint8List message) =>
+      _reconcile(message, isInitiator: false, needIds: [], haveIds: []);
+
+  Uint8List _reconcile(
+    Uint8List message, {
     required bool isInitiator,
-    required int frameSizeLimit,
     required List<String> needIds,
     required List<String> haveIds,
   }) {
-    checkFrameSizeLimit(frameSizeLimit);
     if (message.isEmpty) {
       throw const FormatException('Empty negentropy message');
     }
@@ -171,7 +183,7 @@ class NegentropyEncoder {
       );
     }
 
-    final sorted = _prepare(items);
+    final sorted = _items;
     final output = _MessageWriter()..addByte(protocolVersion);
     bool exceedsFrame(int length) =>
         frameSizeLimit != 0 && length > frameSizeLimit - _frameSizeMargin;
@@ -253,19 +265,16 @@ class NegentropyEncoder {
             throw FormatException('Truncated ID list', message, offset);
           }
 
-          final theirIds = <String>{};
-          for (var i = 0; i < count; i++) {
-            theirIds.add(
-              bytesToHex(
-                Uint8List.sublistView(message, offset, offset + idSize),
-              ),
-            );
-            offset += idSize;
-          }
+          final idsStart = offset;
+          offset += count * idSize;
 
           if (isInitiator) {
+            final theirIds = {
+              for (var at = idsStart; at < offset; at += idSize)
+                bytesToHex(Uint8List.sublistView(message, at, at + idSize)),
+            };
             for (var i = lower; i < upper; i++) {
-              final ourId = bytesToHex(sorted[i].id);
+              final ourId = bytesToHex(sorted[i]._id);
               if (!theirIds.remove(ourId)) {
                 haveIds.add(ourId);
               }
@@ -281,12 +290,12 @@ class NegentropyEncoder {
             }
             final cut = end < upper;
             output.addBound(
-              cut ? _Bound(sorted[end].timestamp, sorted[end].id) : currBound,
+              cut ? _Bound(sorted[end].timestamp, sorted[end]._id) : currBound,
             );
             output.addVarint(modeIdList);
             output.addVarint(end - lower);
             for (var i = lower; i < end; i++) {
-              output.addBytes(sorted[i].id);
+              output.addBytes(sorted[i]._id);
             }
             // the ids that did not fit go to the fingerprint, and the ranges
             // of the message after this one with them
@@ -331,7 +340,7 @@ class NegentropyEncoder {
       output.addVarint(modeIdList);
       output.addVarint(numElems);
       for (var i = lower; i < upper; i++) {
-        output.addBytes(items[i].id);
+        output.addBytes(items[i]._id);
       }
       return;
     }
@@ -363,15 +372,13 @@ class NegentropyEncoder {
     }
 
     var shared = 0;
-    while (shared < idSize && curr.id[shared] == prev.id[shared]) {
+    while (shared < idSize && curr._id[shared] == prev._id[shared]) {
       shared++;
     }
 
     return _Bound(
       curr.timestamp,
-      Uint8List.fromList(
-        curr.id.sublist(0, shared + 1 > idSize ? idSize : shared + 1),
-      ),
+      Uint8List.sublistView(curr._id, 0, shared < idSize ? shared + 1 : idSize),
     );
   }
 
@@ -392,11 +399,6 @@ class NegentropyEncoder {
     return low;
   }
 
-  /// [items] sorted by (timestamp, id) ascending without duplicates, as is
-  /// when [prepareNegentropyItems] already did it
-  static List<NegentropyItem> _prepare(List<NegentropyItem> items) =>
-      items is PreparedNegentropyItems ? items._items : _sortedUnique(items);
-
   static List<NegentropyItem> _sortedUnique(Iterable<NegentropyItem> items) {
     final sorted = [...items]..sort(_compareItems);
 
@@ -414,7 +416,7 @@ class NegentropyEncoder {
   static int _compareItems(NegentropyItem a, NegentropyItem b) {
     final timestampCmp = a.timestamp.compareTo(b.timestamp);
     if (timestampCmp != 0) return timestampCmp;
-    return _compareBytes(a.id, b.id);
+    return _compareBytes(a._id, b._id);
   }
 
   /// Compares an item against a bound whose ID prefix is implicitly
@@ -425,8 +427,8 @@ class NegentropyEncoder {
     }
     for (var i = 0; i < idSize; i++) {
       final boundByte = i < bound.idPrefix.length ? bound.idPrefix[i] : 0;
-      if (item.id[i] != boundByte) {
-        return item.id[i].compareTo(boundByte);
+      if (item._id[i] != boundByte) {
+        return item._id[i].compareTo(boundByte);
       }
     }
     return 0;
@@ -453,46 +455,18 @@ class NegentropyEncoder {
   static final _Bound _infinityBound = _Bound(infiniteTimestamp, Uint8List(0));
 }
 
-/// Throws an [ArgumentError] for a frame size limit
-/// [NegentropyEncoder.reconcile] and [NegentropyEncoder.respond] do not take.
-void checkFrameSizeLimit(int frameSizeLimit) {
-  if (frameSizeLimit != 0 &&
-      frameSizeLimit < NegentropyEncoder.minFrameSizeLimit) {
-    throw ArgumentError.value(
-      frameSizeLimit,
-      'frameSizeLimit',
-      'must be 0 or at least ${NegentropyEncoder.minFrameSizeLimit}',
-    );
-  }
-}
-
-/// [items] sorted and without duplicates, which [NegentropyEncoder.reconcile]
-/// and [NegentropyEncoder.respond] take as they are instead of sorting them
-/// again every round.
-PreparedNegentropyItems prepareNegentropyItems(
-  Iterable<NegentropyItem> items,
-) => PreparedNegentropyItems._(NegentropyEncoder._sortedUnique(items));
-
-/// What [prepareNegentropyItems] returns: a read-only list, sorted and
-/// without duplicates. A copy of it, as `toList` makes, is a plain list that
-/// is sorted again every round.
-final class PreparedNegentropyItems
-    extends UnmodifiableListView<NegentropyItem> {
-  PreparedNegentropyItems._(this._items) : super(_items);
-
-  final List<NegentropyItem> _items;
-}
-
-/// Represents an item for negentropy reconciliation
+/// What a [Negentropy] reconciles: the `created_at` and the id of an event
 class NegentropyItem {
-  final int timestamp;
-  final Uint8List id;
+  /// Throws an [ArgumentError] for an [id] that is not 32 bytes, or a
+  /// [timestamp] out of range. The [id] is copied.
+  NegentropyItem({required int timestamp, required Uint8List id})
+    : this._(timestamp, Uint8List.fromList(id));
 
-  NegentropyItem({required this.timestamp, required this.id}) {
-    if (id.length != idSize) {
+  NegentropyItem._(this.timestamp, this._id) {
+    if (_id.length != idSize) {
       throw ArgumentError(
         'Negentropy IDs must be $idSize bytes, '
-        'got ${id.length}',
+        'got ${_id.length}',
       );
     }
     if (timestamp < 0 || timestamp >= infiniteTimestamp) {
@@ -508,12 +482,20 @@ class NegentropyItem {
   }) {
     final Uint8List id;
     try {
-      id = NegentropyEncoder.hexToBytes(idHex);
+      id = Negentropy.hexToBytes(idHex);
     } on FormatException catch (e) {
       throw ArgumentError.value(idHex, 'idHex', e.message);
     }
-    return NegentropyItem(timestamp: timestamp, id: id);
+    return NegentropyItem._(timestamp, id);
   }
+
+  final int timestamp;
+
+  // an item that changed after a Negentropy sorted it would break its order
+  final Uint8List _id;
+
+  /// Read-only
+  Uint8List get id => _id.asUnmodifiableView();
 }
 
 /// Accumulates a message while delta encoding bound timestamps against the

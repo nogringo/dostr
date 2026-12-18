@@ -655,16 +655,11 @@ void main() {
             other.send(['NOTICE', 'unsupported: NEG-OPEN']);
           }
         }
-        final answer = NegentropyEncoder.respond(
-          NegentropyEncoder.hexToBytes(message[3] as String),
-          [NegentropyItem.fromHex(timestamp: 1000, idHex: onRelay)],
-        );
+        final answer = Negentropy([
+          NegentropyItem.fromHex(timestamp: 1000, idHex: onRelay),
+        ]).respond(Negentropy.hexToBytes(message[3] as String));
         Timer(const Duration(milliseconds: 200), () {
-          client.send([
-            'NEG-MSG',
-            message[1],
-            NegentropyEncoder.bytesToHex(answer),
-          ]);
+          client.send(['NEG-MSG', message[1], Negentropy.bytesToHex(answer)]);
         });
         return true;
       };

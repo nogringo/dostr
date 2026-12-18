@@ -232,7 +232,7 @@ class Nip77 {
   ///                 reconciliation that keeps progressing is never cut.
   /// [frameSizeLimit] - Most bytes of one NEG-MSG before hex encoding, 0 for
   ///                 no limit, otherwise at least
-  ///                 [NegentropyEncoder.minFrameSizeLimit]. A larger
+  ///                 [Negentropy.minFrameSizeLimit]. A larger
   ///                 difference takes more rounds instead.
   /// [localIds] - The local events to compare, instead of the ones
   ///              `loadEventIds` returns for [filter].

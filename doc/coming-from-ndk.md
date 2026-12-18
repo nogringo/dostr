@@ -14,7 +14,7 @@ Each section lists what was renamed, then what is gone and what to use instead, 
 | `RelayUrl`, the relay url normalization | [`dostr_relay_url`](https://pub.dev/packages/dostr_relay_url) | `shared/helpers/relay_helper.dart` |
 | `Bip340`, `Bip340EventVerifier`, `KeyPair`, `Bip340Signer`, `Bip340SignerFactory` | [`dostr_bip340`](https://pub.dev/packages/dostr_bip340) | |
 | `Nip04`, `Nip44` | [`dostr_nip44`](https://pub.dev/packages/dostr_nip44) | |
-| NIP-77, `NegentropyEncoder`, `Nip77Result` | [`dostr_nip77`](https://pub.dev/packages/dostr_nip77) | |
+| NIP-77, `NegentropyEncoder` (now `Negentropy`), `Nip77Result` | [`dostr_nip77`](https://pub.dev/packages/dostr_nip77) | |
 | `RelayInfo` (NIP-11) | [`dostr_nip11`](https://pub.dev/packages/dostr_nip11) | |
 | `Nip13` | [`dostr_nip13`](https://pub.dev/packages/dostr_nip13) | |
 

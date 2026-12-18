@@ -5,21 +5,23 @@ void main() {
     timestamp: 1700000000,
     idHex: 'aa' * 32,
   );
-  final mine = prepareNegentropyItems([
+  final initiator = Negentropy([
     shared,
     NegentropyItem.fromHex(timestamp: 1700000001, idHex: 'bb' * 32),
   ]);
-  final theirs = prepareNegentropyItems([
+  final responder = Negentropy([
     shared,
     NegentropyItem.fromHex(timestamp: 1700000002, idHex: 'cc' * 32),
   ]);
 
-  var message = NegentropyEncoder.createInitialMessage(mine);
-  // a message of the version byte alone ends the reconciliation
-  while (message.length > 1) {
-    final answer = NegentropyEncoder.respond(message, theirs);
-    final result = NegentropyEncoder.reconcile(answer, mine);
+  var message = initiator.initiate();
+  // no response is left once both sides agree
+  while (true) {
+    final answer = responder.respond(message);
+    final result = initiator.reconcile(answer);
     print('need ${result.needIds}, have ${result.haveIds}');
-    message = result.response;
+    final response = result.response;
+    if (response == null) break;
+    message = response;
   }
 }

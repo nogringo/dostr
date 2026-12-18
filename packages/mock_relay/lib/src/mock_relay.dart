@@ -524,20 +524,20 @@ class MockRelay {
       );
       return;
     }
-    final items = client.negotiations[id] = prepareNegentropyItems([
+    final negotiation = client.negotiations[id] = Negentropy([
       for (final event in matchingEvents(filter))
         NegentropyItem.fromHex(timestamp: event.createdAt, idHex: event.id),
     ]);
-    _answerNegentropy(client, id, payload, items);
+    _answerNegentropy(client, id, payload, negotiation);
   }
 
   void _onNegMsg(MockRelayClient client, String id, String payload) {
-    final items = client.negotiations[id];
-    if (items == null) {
+    final negotiation = client.negotiations[id];
+    if (negotiation == null) {
       client.send(['NEG-ERR', id, 'closed: no negotiation is open under it']);
       return;
     }
-    _answerNegentropy(client, id, payload, items);
+    _answerNegentropy(client, id, payload, negotiation);
   }
 
   /// A response that is only the version byte is sent too: it is what tells
@@ -546,17 +546,14 @@ class MockRelay {
     MockRelayClient client,
     String id,
     String payload,
-    List<NegentropyItem> items,
+    Negentropy negotiation,
   ) {
     final limit = silenceNegentropyAfter;
     if (limit != null && negentropyAnswers >= limit) return;
     try {
-      final response = NegentropyEncoder.respond(
-        NegentropyEncoder.hexToBytes(payload),
-        items,
-      );
+      final response = negotiation.respond(Negentropy.hexToBytes(payload));
       negentropyAnswers++;
-      client.send(['NEG-MSG', id, NegentropyEncoder.bytesToHex(response)]);
+      client.send(['NEG-MSG', id, Negentropy.bytesToHex(response)]);
     } catch (e) {
       client.send(['NEG-ERR', id, '$e']);
     }
@@ -599,7 +596,7 @@ class MockRelayClient {
 
   /// what each open NIP-77 negotiation reconciles against, by subscription
   /// id: the stored events its filter matched when it opened
-  final Map<String, List<NegentropyItem>> negotiations = {};
+  final Map<String, Negentropy> negotiations = {};
 
   final List<List<dynamic>> received = [];
 

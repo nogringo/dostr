@@ -66,7 +66,7 @@ When one of the two runs out, the future fails with `Nip77TimeoutException`, who
 
 Each NEG-MSG holds at most `frameSizeLimit` bytes before hex encoding, 60000 by default, so it stays under 128 KiB on the wire.
 A larger difference takes more rounds instead of one message a relay may refuse.
-Pass 0 for no limit, or at least 4096 (`NegentropyEncoder.minFrameSizeLimit`), the room the first range of a message needs.
+Pass 0 for no limit, or at least 4096 (`Negentropy.minFrameSizeLimit`), the room the first range of a message needs.
 
 ```dart
 final response = nip77.reconcile(

@@ -1028,9 +1028,7 @@ void main() {
   });
 
   group('negentropy', () {
-    final nothing = NegentropyEncoder.bytesToHex(
-      NegentropyEncoder.createInitialMessage([]),
-    );
+    final nothing = Negentropy.bytesToHex(Negentropy([]).initiate());
 
     test(
       'a NEG-OPEN reconciles the stored events its filter matches',
@@ -1052,10 +1050,9 @@ void main() {
         ]);
         final answer = await client.waitFor((m) => m[0] == 'NEG-MSG');
 
-        final result = NegentropyEncoder.reconcile(
-          NegentropyEncoder.hexToBytes(answer[2] as String),
+        final result = Negentropy(
           [],
-        );
+        ).reconcile(Negentropy.hexToBytes(answer[2] as String));
         expect(result.needIds, [mine.id]);
       },
     );
@@ -1076,14 +1073,12 @@ void main() {
         'NEG-OPEN',
         'neg',
         Filter().toJson(),
-        NegentropyEncoder.bytesToHex(
-          NegentropyEncoder.createInitialMessage(items),
-        ),
+        Negentropy.bytesToHex(Negentropy(items).initiate()),
       ]);
       final answer = await client.waitFor((m) => m[0] == 'NEG-MSG');
 
-      expect(NegentropyEncoder.hexToBytes(answer[2] as String), [
-        NegentropyEncoder.protocolVersion,
+      expect(Negentropy.hexToBytes(answer[2] as String), [
+        Negentropy.protocolVersion,
       ]);
     });
 

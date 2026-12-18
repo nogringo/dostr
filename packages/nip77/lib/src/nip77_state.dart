@@ -49,8 +49,8 @@ class Nip77State implements TimeoutPausable {
   /// Relay this session is connected to
   RelayUrl get relayUrl => connectionKey.url;
 
-  /// Local items for reconciliation, sorted once by [prepareNegentropyItems]
-  List<NegentropyItem> localItems = const [];
+  /// The local side of the reconciliation, null until its events are loaded
+  Negentropy? negentropy;
 
   final _needController = StreamController<String>();
 
@@ -146,15 +146,8 @@ class Nip77State implements TimeoutPausable {
   /// Process an incoming NEG-MSG from relay
   /// Returns the response message bytes to send back, or null if done
   Uint8List? processMessage(Uint8List messageBytes) {
-    final (
-      :response,
-      needIds: newNeedIds,
-      haveIds: newHaveIds,
-    ) = NegentropyEncoder.reconcile(
-      messageBytes,
-      localItems,
-      frameSizeLimit: frameSizeLimit,
-    );
+    final (:response, needIds: newNeedIds, haveIds: newHaveIds) = negentropy!
+        .reconcile(messageBytes);
 
     for (final id in newNeedIds) {
       needIds.add(id);
@@ -163,11 +156,6 @@ class Nip77State implements TimeoutPausable {
     for (final id in newHaveIds) {
       haveIds.add(id);
       _haveController.add(id);
-    }
-
-    // Check if we're done (response only has version byte)
-    if (response.length <= 1) {
-      return null;
     }
 
     return response;

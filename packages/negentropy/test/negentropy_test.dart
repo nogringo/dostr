@@ -21,25 +21,27 @@ List<NegentropyItem> _items(
 /// learned, and the longest message either side sent.
 ({List<String> needIds, List<String> haveIds, int rounds, int longestMessage})
 _syncToCompletion(
-  List<NegentropyItem> initiator,
-  List<NegentropyItem> responder, {
+  Iterable<NegentropyItem> initiatorItems,
+  Iterable<NegentropyItem> responderItems, {
   int maxRounds = 50,
-  int initiatorFrameSizeLimit = 0,
-  int responderFrameSizeLimit = 0,
 }) {
+  final initiator = Negentropy(initiatorItems);
+  final responder = Negentropy(responderItems);
   final needIds = <String>[];
   final haveIds = <String>[];
-  var message = NegentropyEncoder.createInitialMessage(initiator);
+  var message = initiator.initiate();
   var longestMessage = message.length;
 
   for (var round = 1; round <= maxRounds; round++) {
-    final response = NegentropyEncoder.respond(
-      message,
-      responder,
-      frameSizeLimit: responderFrameSizeLimit,
-    );
-    longestMessage = max(longestMessage, response.length);
-    if (response.length == 1) {
+    final answer = responder.respond(message);
+    longestMessage = max(longestMessage, answer.length);
+
+    final result = initiator.reconcile(answer);
+    needIds.addAll(result.needIds);
+    haveIds.addAll(result.haveIds);
+
+    final next = result.response;
+    if (next == null) {
       return (
         needIds: needIds,
         haveIds: haveIds,
@@ -47,38 +49,25 @@ _syncToCompletion(
         longestMessage: longestMessage,
       );
     }
-
-    final (
-      response: next,
-      needIds: newNeed,
-      haveIds: newHave,
-    ) = NegentropyEncoder.reconcile(
-      response,
-      initiator,
-      frameSizeLimit: initiatorFrameSizeLimit,
-    );
-    needIds.addAll(newNeed);
-    haveIds.addAll(newHave);
     longestMessage = max(longestMessage, next.length);
-
-    if (next.length == 1) {
-      return (
-        needIds: needIds,
-        haveIds: haveIds,
-        rounds: round,
-        longestMessage: longestMessage,
-      );
-    }
     message = next;
   }
 
   fail('reconciliation did not converge within $maxRounds rounds');
 }
 
-String _hex(NegentropyItem item) => NegentropyEncoder.bytesToHex(item.id);
+String _hex(NegentropyItem item) => Negentropy.bytesToHex(item.id);
+
+Uint8List _fingerprint(List<Uint8List> ids) {
+  final accumulator = Uint8List(idSize);
+  for (final id in ids) {
+    addId(accumulator, id);
+  }
+  return fingerprintOf(accumulator, ids.length);
+}
 
 void main() {
-  group('NegentropyEncoder Varint', () {
+  group('Negentropy Varint', () {
     test('encodes small values correctly', () {
       expect(encodeVarint(0), equals([0]));
       expect(encodeVarint(1), equals([1]));
@@ -140,7 +129,7 @@ void main() {
     });
   });
 
-  group('NegentropyEncoder Fingerprint', () {
+  group('Negentropy Fingerprint', () {
     // Golden values from an independent implementation of the
     // Negentropy V1 fingerprint algorithm (sum of IDs mod 2^256 as
     // little-endian integers, concatenated with a varint count, SHA-256,
@@ -156,7 +145,7 @@ void main() {
       expected.forEach((count, hex) {
         final ids = [for (var i = 0; i < count; i++) _id(i)];
         expect(
-          NegentropyEncoder.bytesToHex(calculateFingerprint(ids)),
+          Negentropy.bytesToHex(_fingerprint(ids)),
           equals(hex),
           reason: 'fingerprint of $count IDs',
         );
@@ -164,7 +153,7 @@ void main() {
     });
 
     test('empty list fingerprint', () {
-      final fp = calculateFingerprint([]);
+      final fp = _fingerprint([]);
       expect(fp.length, equals(fingerprintSize));
     });
 
@@ -173,7 +162,7 @@ void main() {
       for (var i = 0; i < 32; i++) {
         id[i] = i;
       }
-      final fp = calculateFingerprint([id]);
+      final fp = _fingerprint([id]);
       expect(fp.length, equals(fingerprintSize));
     });
 
@@ -183,16 +172,16 @@ void main() {
       id1[0] = 1;
       id2[0] = 2;
 
-      final fp1 = calculateFingerprint([id1]);
-      final fp2 = calculateFingerprint([id2]);
+      final fp1 = _fingerprint([id1]);
+      final fp2 = _fingerprint([id2]);
 
       expect(fp1, isNot(equals(fp2)));
     });
 
     test('is order independent', () {
-      final fp1 = calculateFingerprint([_id(0), _id(1), _id(2)]);
-      final fp2 = calculateFingerprint([_id(2), _id(0), _id(1)]);
-      final fp3 = calculateFingerprint([_id(1), _id(2), _id(0)]);
+      final fp1 = _fingerprint([_id(0), _id(1), _id(2)]);
+      final fp2 = _fingerprint([_id(2), _id(0), _id(1)]);
+      final fp3 = _fingerprint([_id(1), _id(2), _id(0)]);
 
       expect(fp1, equals(fp2));
       expect(fp2, equals(fp3));
@@ -204,8 +193,8 @@ void main() {
 
       // 2^256 - 1 + 1 wraps to zero, which is the accumulator of an empty
       // range, so only the element count separates the two fingerprints.
-      final wrapped = calculateFingerprint([allOnes, one]);
-      final zeroes = calculateFingerprint([Uint8List(32), Uint8List(32)]);
+      final wrapped = _fingerprint([allOnes, one]);
+      final zeroes = _fingerprint([Uint8List(32), Uint8List(32)]);
 
       expect(wrapped, equals(zeroes));
     });
@@ -213,35 +202,33 @@ void main() {
     test('fingerprint includes the element count', () {
       final id = Uint8List(32)..[0] = 1;
 
-      final fp1 = calculateFingerprint([id]);
-      final fp2 = calculateFingerprint([id, id]);
+      final fp1 = _fingerprint([id]);
+      final fp2 = _fingerprint([id, id]);
 
       expect(fp1, isNot(equals(fp2)));
     });
   });
 
-  group('NegentropyEncoder Hex Conversion', () {
+  group('Negentropy Hex Conversion', () {
     test('hexToBytes converts correctly', () {
-      final bytes = NegentropyEncoder.hexToBytes('0102030405');
+      final bytes = Negentropy.hexToBytes('0102030405');
       expect(bytes, equals([1, 2, 3, 4, 5]));
     });
 
     test('bytesToHex converts correctly', () {
-      final hex = NegentropyEncoder.bytesToHex(
-        Uint8List.fromList([1, 2, 3, 4, 5]),
-      );
+      final hex = Negentropy.bytesToHex(Uint8List.fromList([1, 2, 3, 4, 5]));
       expect(hex, equals('0102030405'));
     });
 
     test('roundtrip hex conversion', () {
       final original = '0123456789abcdef';
-      final bytes = NegentropyEncoder.hexToBytes(original);
-      final back = NegentropyEncoder.bytesToHex(bytes);
+      final bytes = Negentropy.hexToBytes(original);
+      final back = Negentropy.bytesToHex(bytes);
       expect(back, equals(original));
     });
   });
 
-  group('NegentropyEncoder Bound', () {
+  group('Negentropy Bound', () {
     test('encodes and decodes empty prefix', () {
       final encoded = encodeBound(1234, Uint8List(0));
       final (ts, prefix, consumed) = decodeBound(encoded);
@@ -307,7 +294,7 @@ void main() {
       final item = NegentropyItem.fromHex(timestamp: 1000, idHex: hexId);
       expect(item.timestamp, equals(1000));
       expect(item.id.length, equals(32));
-      expect(NegentropyEncoder.bytesToHex(item.id), equals(hexId));
+      expect(Negentropy.bytesToHex(item.id), equals(hexId));
     });
 
     test('rejects IDs that are not 32 bytes', () {
@@ -315,6 +302,16 @@ void main() {
         () => NegentropyItem.fromHex(timestamp: 1000, idHex: 'aabb'),
         throwsArgumentError,
       );
+    });
+
+    test('copies the id it is given, and gives it read-only', () {
+      final id = _id(1);
+      final item = NegentropyItem(timestamp: 1000, id: id);
+
+      id[0] ^= 0xFF;
+
+      expect(item.id, _id(1));
+      expect(() => item.id[0] = 0, throwsUnsupportedError);
     });
 
     test('rejects IDs that are not hex', () {
@@ -328,18 +325,18 @@ void main() {
     });
   });
 
-  group('NegentropyEncoder wire format', () {
+  group('Negentropy wire format', () {
     // Golden messages produced by an independent implementation written
     // directly from the Negentropy Protocol V1 spec.
     test('initial message for an empty set is an empty ID list', () {
-      final msg = NegentropyEncoder.createInitialMessage([]);
-      expect(NegentropyEncoder.bytesToHex(msg), equals('6100000200'));
+      final msg = Negentropy([]).initiate();
+      expect(Negentropy.bytesToHex(msg), equals('6100000200'));
     });
 
     test('initial message for a small set is an ID list to infinity', () {
-      final msg = NegentropyEncoder.createInitialMessage(_items(3));
+      final msg = Negentropy(_items(3)).initiate();
       expect(
-        NegentropyEncoder.bytesToHex(msg),
+        Negentropy.bytesToHex(msg),
         equals(
           '610000020'
           '36e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d'
@@ -350,9 +347,9 @@ void main() {
     });
 
     test('initial message for a large set is 16 fingerprint buckets', () {
-      final msg = NegentropyEncoder.createInitialMessage(_items(40));
+      final msg = Negentropy(_items(40)).initiate();
       expect(
-        NegentropyEncoder.bytesToHex(msg),
+        Negentropy.bytesToHex(msg),
         equals(
           '6186aacfe2340001c67390ff1b306527670a720b71c1313334000168e8aac011'
           '05aee8cbd5cef6d861d7853400017bdb8c88ea5c2575d64d4485c5f31d3b3400'
@@ -373,9 +370,9 @@ void main() {
         for (var i = 0; i < 40; i++)
           NegentropyItem(timestamp: 1700000000, id: _id(i)),
       ];
-      final msg = NegentropyEncoder.createInitialMessage(items);
+      final msg = Negentropy(items).initiate();
       expect(
-        NegentropyEncoder.bytesToHex(msg),
+        Negentropy.bytesToHex(msg),
         equals(
           '6186aacfe201011f01d3a291a13bdbbeb688fe4cc887490b0501012f013fa762'
           '0c1c5d8ea725f9108aeaf0e3e90101450178df7268a706b6e4c1c4a4b6f1fde7'
@@ -394,28 +391,26 @@ void main() {
 
     test('the initiator rejects another protocol version', () {
       expect(
-        () => NegentropyEncoder.reconcile(
-          Uint8List.fromList([0x62, 0x00, 0x00, 0x02, 0x00]),
+        () => Negentropy(
           [],
-        ),
+        ).reconcile(Uint8List.fromList([0x62, 0x00, 0x00, 0x02, 0x00])),
         throwsFormatException,
       );
     });
 
     test('the responder answers another protocol version with its own', () {
       expect(
-        NegentropyEncoder.respond(
-          Uint8List.fromList([0x62, 0x00, 0x00, 0x02, 0x00]),
+        Negentropy(
           _items(3),
-        ),
-        equals([NegentropyEncoder.protocolVersion]),
+        ).respond(Uint8List.fromList([0x62, 0x00, 0x00, 0x02, 0x00])),
+        equals([Negentropy.protocolVersion]),
       );
     });
 
     test('the responder rejects a first byte that is no version', () {
       for (final byte in [0x00, 0x5F, 0x70]) {
         expect(
-          () => NegentropyEncoder.respond(Uint8List.fromList([byte]), []),
+          () => Negentropy([]).respond(Uint8List.fromList([byte])),
           throwsFormatException,
           reason: '0x${byte.toRadixString(16)}',
         );
@@ -424,26 +419,24 @@ void main() {
 
     test('rejects an unknown mode', () {
       expect(
-        () => NegentropyEncoder.reconcile(
-          Uint8List.fromList([0x61, 0x00, 0x00, 0x07]),
+        () => Negentropy(
           [],
-        ),
+        ).reconcile(Uint8List.fromList([0x61, 0x00, 0x00, 0x07])),
         throwsFormatException,
       );
     });
 
     test('rejects a truncated ID list', () {
       expect(
-        () => NegentropyEncoder.reconcile(
-          Uint8List.fromList([0x61, 0x00, 0x00, 0x02, 0x02, 0xAA]),
+        () => Negentropy(
           [],
-        ),
+        ).reconcile(Uint8List.fromList([0x61, 0x00, 0x00, 0x02, 0x02, 0xAA])),
         throwsFormatException,
       );
     });
   });
 
-  group('NegentropyEncoder Reconcile', () {
+  group('Negentropy Reconcile', () {
     test('identical sets converge with nothing to exchange', () {
       final result = _syncToCompletion(_items(3), _items(3));
       expect(result.needIds, isEmpty);
@@ -456,10 +449,7 @@ void main() {
       expect(result.haveIds, isEmpty);
       expect(
         result.needIds.toSet(),
-        equals({
-          NegentropyEncoder.bytesToHex(_id(1)),
-          NegentropyEncoder.bytesToHex(_id(2)),
-        }),
+        equals({Negentropy.bytesToHex(_id(1)), Negentropy.bytesToHex(_id(2))}),
       );
     });
 
@@ -469,10 +459,7 @@ void main() {
       expect(result.needIds, isEmpty);
       expect(
         result.haveIds.toSet(),
-        equals({
-          NegentropyEncoder.bytesToHex(_id(1)),
-          NegentropyEncoder.bytesToHex(_id(2)),
-        }),
+        equals({Negentropy.bytesToHex(_id(1)), Negentropy.bytesToHex(_id(2))}),
       );
     });
 
@@ -503,7 +490,7 @@ void main() {
         equals(
           local
               .where((item) => !remote.contains(item))
-              .map((item) => NegentropyEncoder.bytesToHex(item.id))
+              .map((item) => Negentropy.bytesToHex(item.id))
               .toSet(),
         ),
       );
@@ -568,12 +555,8 @@ void main() {
           if (random.nextInt(3) != 0) remote.add(item);
         }
 
-        final localIds = local
-            .map((i) => i.id)
-            .map(NegentropyEncoder.bytesToHex);
-        final remoteIds = remote
-            .map((i) => i.id)
-            .map(NegentropyEncoder.bytesToHex);
+        final localIds = local.map((i) => i.id).map(Negentropy.bytesToHex);
+        final remoteIds = remote.map((i) => i.id).map(Negentropy.bytesToHex);
 
         final result = _syncToCompletion(local, remote);
 
@@ -590,54 +573,60 @@ void main() {
       }
     });
 
-    test('a converged reconciliation returns only the version byte', () {
-      final message = NegentropyEncoder.createInitialMessage(_items(3));
-      final response = NegentropyEncoder.respond(message, _items(3));
-      final result = NegentropyEncoder.reconcile(response, _items(3));
+    test('a converged reconciliation has no response left', () {
+      final initiator = Negentropy(_items(40));
+      final answer = Negentropy(_items(40)).respond(initiator.initiate());
 
-      expect(result.response, equals([NegentropyEncoder.protocolVersion]));
+      expect(answer, equals([Negentropy.protocolVersion]));
+      expect(initiator.reconcile(answer).response, isNull);
     });
   });
 
-  group('NegentropyEncoder items', () {
+  group('Negentropy items', () {
     test('leaves the caller\'s list in its order', () {
       final items = _items(40).reversed.toList();
       final before = [...items];
 
-      final message = NegentropyEncoder.createInitialMessage(items);
-      NegentropyEncoder.reconcile(
-        NegentropyEncoder.respond(message, _items(20)),
-        items,
-      );
+      final initiator = Negentropy(items);
+      initiator.reconcile(Negentropy(_items(20)).respond(initiator.initiate()));
 
       expect(items, orderedEquals(before));
     });
 
-    test('takes a read-only list', () {
-      final items = List<NegentropyItem>.unmodifiable(_items(40).reversed);
-
-      final result = _syncToCompletion(items, _items(20));
-
-      expect(result.haveIds, hasLength(20));
-    });
-
-    test('prepared items reconcile as the list they came from', () {
+    test('takes any iterable, in any order, with duplicates', () {
       final initiator = [..._items(300).reversed, ..._items(10)];
       final responder = _items(200, step: 5);
 
-      final prepared = _syncToCompletion(
-        prepareNegentropyItems(initiator),
-        prepareNegentropyItems(responder),
+      final lazy = _syncToCompletion(
+        initiator.where((_) => true),
+        responder.reversed,
       );
-      final plain = _syncToCompletion(initiator, responder);
+      final sorted = _syncToCompletion(_items(300), responder);
 
-      expect(prepared.needIds.toSet(), plain.needIds.toSet());
-      expect(prepared.haveIds.toSet(), plain.haveIds.toSet());
-      expect(prepareNegentropyItems(initiator), hasLength(300));
+      expect(lazy.needIds, sorted.needIds);
+      expect(lazy.haveIds, sorted.haveIds);
+    });
+
+    test('keeps its items when the caller\'s list changes', () {
+      final items = _items(40);
+      final initiator = Negentropy(items);
+      final message = initiator.initiate();
+
+      items.clear();
+
+      expect(initiator.initiate(), message);
+    });
+
+    test('opens the same reconciliation again', () {
+      final initiator = Negentropy(_items(40));
+      final message = initiator.initiate();
+      initiator.reconcile(Negentropy(_items(20)).respond(message));
+
+      expect(initiator.initiate(), message);
     });
   });
 
-  group('NegentropyEncoder frame size limit', () {
+  group('Negentropy frame size limit', () {
     // _id repeats every 256 values
     Uint8List idOf(int i) =>
         Uint8List.fromList(sha256.convert('$i'.codeUnits).bytes);
@@ -679,35 +668,25 @@ void main() {
           '($initiatorLimit, $responderLimit) and reconciles exactly', () {
         final needIds = <String>[];
         final haveIds = <String>[];
-        var message = NegentropyEncoder.createInitialMessage(local);
+        final initiator = Negentropy(local, frameSizeLimit: initiatorLimit);
+        final responder = Negentropy(remote, frameSizeLimit: responderLimit);
+        var message = initiator.initiate();
 
         for (var round = 1; ; round++) {
           expect(round, lessThan(500), reason: 'it converges');
-          final response = NegentropyEncoder.respond(
-            message,
-            remote,
-            frameSizeLimit: responderLimit,
-          );
+          final answer = responder.respond(message);
           if (responderLimit != 0) {
-            expect(response.length, lessThanOrEqualTo(responderLimit));
+            expect(answer.length, lessThanOrEqualTo(responderLimit));
           }
-          if (response.length == 1) break;
 
-          final (
-            response: next,
-            needIds: newNeed,
-            haveIds: newHave,
-          ) = NegentropyEncoder.reconcile(
-            response,
-            local,
-            frameSizeLimit: initiatorLimit,
-          );
-          needIds.addAll(newNeed);
-          haveIds.addAll(newHave);
+          final result = initiator.reconcile(answer);
+          needIds.addAll(result.needIds);
+          haveIds.addAll(result.haveIds);
+          final next = result.response;
+          if (next == null) break;
           if (initiatorLimit != 0) {
             expect(next.length, lessThanOrEqualTo(initiatorLimit));
           }
-          if (next.length == 1) break;
           message = next;
         }
 
@@ -719,20 +698,24 @@ void main() {
     }
 
     test('rejects a limit too small to hold one range', () {
-      final message = NegentropyEncoder.createInitialMessage(_items(3));
-
-      expect(
-        () => NegentropyEncoder.reconcile(message, [], frameSizeLimit: 4095),
-        throwsArgumentError,
-      );
-      expect(
-        () => NegentropyEncoder.respond(message, [], frameSizeLimit: -1),
-        throwsArgumentError,
-      );
+      for (final limit in [4095, 1, -1]) {
+        expect(
+          () => Negentropy([], frameSizeLimit: limit),
+          throwsArgumentError,
+          reason: '$limit',
+        );
+        expect(
+          () => Negentropy.checkFrameSizeLimit(limit),
+          throwsArgumentError,
+          reason: '$limit',
+        );
+      }
+      expect(Negentropy.checkFrameSizeLimit(0), 0);
+      expect(Negentropy([], frameSizeLimit: 4096).frameSizeLimit, 4096);
     });
   });
 
-  group('NegentropyEncoder Varint Edge Cases', () {
+  group('Negentropy Varint Edge Cases', () {
     test('encodes large timestamps', () {
       // Unix timestamp in seconds (current era)
       final timestamp = 1700000000;
@@ -760,25 +743,25 @@ void main() {
     });
   });
 
-  group('NegentropyEncoder Hex Edge Cases', () {
+  group('Negentropy Hex Edge Cases', () {
     test('hexToBytes with uppercase', () {
-      final bytes = NegentropyEncoder.hexToBytes('ABCDEF');
+      final bytes = Negentropy.hexToBytes('ABCDEF');
       expect(bytes, equals([0xAB, 0xCD, 0xEF]));
     });
 
     test('hexToBytes with mixed case', () {
-      final bytes = NegentropyEncoder.hexToBytes('AbCdEf');
+      final bytes = Negentropy.hexToBytes('AbCdEf');
       expect(bytes, equals([0xAB, 0xCD, 0xEF]));
     });
 
     test('hexToBytes throws on odd length', () {
-      expect(() => NegentropyEncoder.hexToBytes('ABC'), throwsFormatException);
+      expect(() => Negentropy.hexToBytes('ABC'), throwsFormatException);
     });
 
     test('hexToBytes rejects what is not a hex digit', () {
       for (final hex in ['zz', '+f', '-1', ' a', 'g0']) {
         expect(
-          () => NegentropyEncoder.hexToBytes(hex),
+          () => Negentropy.hexToBytes(hex),
           throwsFormatException,
           reason: hex,
         );
@@ -786,41 +769,22 @@ void main() {
     });
 
     test('bytesToHex always lowercase', () {
-      final hex = NegentropyEncoder.bytesToHex(
-        Uint8List.fromList([0xAB, 0xCD, 0xEF]),
-      );
+      final hex = Negentropy.bytesToHex(Uint8List.fromList([0xAB, 0xCD, 0xEF]));
       expect(hex, equals('abcdef'));
     });
 
     test('empty hex string', () {
-      final bytes = NegentropyEncoder.hexToBytes('');
+      final bytes = Negentropy.hexToBytes('');
       expect(bytes, isEmpty);
     });
 
     test('32-byte event ID roundtrip', () {
       final originalHex =
           '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
-      final bytes = NegentropyEncoder.hexToBytes(originalHex);
+      final bytes = Negentropy.hexToBytes(originalHex);
       expect(bytes.length, equals(32));
-      final backToHex = NegentropyEncoder.bytesToHex(bytes);
+      final backToHex = Negentropy.bytesToHex(bytes);
       expect(backToHex, equals(originalHex));
-    });
-  });
-
-  group('NegentropyEncoder Mode Constants', () {
-    test('mode constants are correct', () {
-      expect(modeSkip, equals(0));
-      expect(modeFingerprint, equals(1));
-      expect(modeIdList, equals(2));
-    });
-
-    test('protocol version is correct', () {
-      expect(NegentropyEncoder.protocolVersion, equals(0x61));
-    });
-
-    test('sizes are correct', () {
-      expect(idSize, equals(32));
-      expect(fingerprintSize, equals(16));
     });
   });
 }

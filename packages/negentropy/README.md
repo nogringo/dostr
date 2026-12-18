@@ -17,41 +17,43 @@ dependencies:
 ## Usage
 
 ```dart
+import 'dart:typed_data';
+
 import 'package:dostr_negentropy/dostr_negentropy.dart';
 
-final mine = prepareNegentropyItems([
+final initiator = Negentropy([
   for (final event in localEvents)
     NegentropyItem.fromHex(timestamp: event.createdAt, idHex: event.id),
 ]);
 
 // the initiator opens, the payload of a NEG-OPEN
-var message = NegentropyEncoder.createInitialMessage(mine);
+Uint8List? message = initiator.initiate();
 
-while (message.length > 1) {
-  // the other side answers, the payload of a NEG-MSG
-  final answer = NegentropyEncoder.respond(message, theirs);
+while (message != null) {
+  // the other side answers from a Negentropy of its own, the payload of a
+  // NEG-MSG
+  final answer = responder.respond(message);
 
-  final result = NegentropyEncoder.reconcile(answer, mine);
+  final result = initiator.reconcile(answer);
   // result.needIds: only the other side holds them, haveIds: only this side
   message = result.response;
 }
 ```
 
-An item is the `created_at` and the id of an event.
-`prepareNegentropyItems` sorts them and drops the duplicates once, so `reconcile` and `respond` do not sort them again every round.
-Keep the `PreparedNegentropyItems` it returns as it is: a copy, as `toList` makes, is a plain list they sort again.
+A `Negentropy` is one side of a reconciliation.
+An item is the `created_at` and the id of an event: it takes them in any order, and sorts them once for every round.
 
-A message of the version byte alone means every range matched: the initiator has nothing more to send, and the reconciliation is over.
-The responder still sends it, since it is what tells the initiator so.
+`reconcile` returns no `response` once both sides agree: the reconciliation is over.
+The last answer of the responder is then the version byte alone, which it still sends, since it is what tells the initiator that every range matched.
 
-`NegentropyEncoder.hexToBytes` and `bytesToHex` convert a message to and from the hex NIP-77 puts on the wire.
+`Negentropy.hexToBytes` and `bytesToHex` convert a message to and from the hex NIP-77 puts on the wire.
 
 ## Frame size limit
 
-`reconcile` and `respond` take a `frameSizeLimit`, in bytes before hex encoding, to stay under the message length a relay accepts.
+A `Negentropy` takes a `frameSizeLimit`, in bytes before hex encoding, to keep what `reconcile` and `respond` return under the message length a relay accepts.
 A message cut short ends on one fingerprint for the rest of the set, which the next rounds split again.
-Pass 0 for no limit, or at least 4096 (`NegentropyEncoder.minFrameSizeLimit`), the room the first range of a message needs.
-`checkFrameSizeLimit` throws the same `ArgumentError` they do for a limit in between, for a caller that wants it before the first round.
+Pass 0 for no limit, or at least 4096 (`Negentropy.minFrameSizeLimit`), the room the first range of a message needs.
+The constructor throws an `ArgumentError` for a limit in between, and so does `Negentropy.checkFrameSizeLimit`, for a caller that has no items yet.
 
 ## Errors
 

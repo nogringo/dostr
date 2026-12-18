@@ -74,16 +74,8 @@ Uint8List encodeVarint(int value) {
   }
 }
 
-/// Calculates the fingerprint of a range: the first 16 bytes of
-/// `SHA256(sum of the IDs mod 2^256, little-endian || varint(count))`.
-Uint8List calculateFingerprint(List<Uint8List> ids) {
-  final accumulator = Uint8List(idSize);
-  for (final id in ids) {
-    addId(accumulator, id);
-  }
-  return fingerprintOf(accumulator, ids.length);
-}
-
+/// Adds [id] to [accumulator], the sum of the ids of a range mod 2^256,
+/// little-endian
 void addId(Uint8List accumulator, Uint8List id) {
   var carry = 0;
   for (var i = 0; i < idSize; i++) {
@@ -93,6 +85,8 @@ void addId(Uint8List accumulator, Uint8List id) {
   }
 }
 
+/// Fingerprint of a range of [count] ids that add up to [accumulator]: the
+/// first 16 bytes of `SHA256(accumulator || varint(count))`
 Uint8List fingerprintOf(Uint8List accumulator, int count) {
   final digest = sha256.convert([...accumulator, ...encodeVarint(count)]);
   return Uint8List.fromList(digest.bytes.sublist(0, fingerprintSize));

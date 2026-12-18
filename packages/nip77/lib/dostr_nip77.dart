@@ -2,10 +2,6 @@
 library;
 
 export 'package:dostr_negentropy/dostr_negentropy.dart'
-    show
-        NegentropyEncoder,
-        NegentropyItem,
-        PreparedNegentropyItems,
-        prepareNegentropyItems;
+    show Negentropy, NegentropyItem;
 export 'src/nip77.dart';
 export 'src/nip77_state.dart' show Nip77Result;

@@ -102,7 +102,7 @@ class _Nip77Internal extends RelayProtocolHandler {
     AuthPolicy? auth,
   }) {
     if (_disposed) throw StateError('Nip77 was disposed');
-    neg.checkFrameSizeLimit(frameSizeLimit);
+    neg.Negentropy.checkFrameSizeLimit(frameSizeLimit);
     // nothing can carry this reconciliation, and nothing is sent. Raised from
     // the call rather than through a future the caller has had no chance to
     // listen to yet
@@ -110,7 +110,9 @@ class _Nip77Internal extends RelayProtocolHandler {
     if (connectionKey == null) {
       throw Nip77AuthUnavailableException(relayUrl, auth!.signer!.publicKey);
     }
-    final localItems = localIds == null ? null : _negentropyItems(localIds);
+    final local = localIds == null
+        ? null
+        : _negentropy(localIds, frameSizeLimit);
 
     final state = Nip77State(
       subscriptionId: _newSubscriptionId(),
@@ -123,30 +125,31 @@ class _Nip77Internal extends RelayProtocolHandler {
     );
     _sessions[state.subscriptionId] = state;
 
-    _startReconciliation(state, localItems: localItems);
+    _startReconciliation(state, local: local);
 
     return Nip77Response(state);
   }
 
   /// Throws an [ArgumentError] for an id that is not 64 hex digits, or a
   /// creation time out of range.
-  static List<neg.NegentropyItem> _negentropyItems(
+  static neg.Negentropy _negentropy(
     List<({String id, int createdAt})> events,
-  ) => neg.prepareNegentropyItems([
+    int frameSizeLimit,
+  ) => neg.Negentropy([
     for (final e in events)
       neg.NegentropyItem.fromHex(timestamp: e.createdAt, idHex: e.id),
-  ]);
+  ], frameSizeLimit: frameSizeLimit);
 
   /// Random, so reconciliations started in the same instant do not share one.
   /// A clock reading does: on the web it only changes every millisecond.
   String _newSubscriptionId() {
     final bytes = List.generate(16, (_) => _random.nextInt(256));
-    return 'neg-${neg.NegentropyEncoder.bytesToHex(bytes)}';
+    return 'neg-${neg.Negentropy.bytesToHex(bytes)}';
   }
 
   Future<void> _startReconciliation(
     Nip77State state, {
-    List<neg.NegentropyItem>? localItems,
+    neg.Negentropy? local,
   }) async {
     try {
       final connectivity = await _openConnection(state);
@@ -159,12 +162,13 @@ class _Nip77Internal extends RelayProtocolHandler {
       }
       state.connected = true;
 
-      final items =
-          localItems ?? _negentropyItems(await _loadEventIds(state.filter));
+      final negentropy =
+          local ??
+          _negentropy(await _loadEventIds(state.filter), state.frameSizeLimit);
       if (state.isCompleted) {
         return; // Guard: the session may have been closed during await
       }
-      state.localItems = items;
+      state.negentropy = negentropy;
 
       _sendNegOpen(state);
     } catch (e) {
@@ -186,19 +190,17 @@ class _Nip77Internal extends RelayProtocolHandler {
   }
 
   /// Sends NEG-OPEN on the connection the session currently holds. The initial
-  /// message is rebuilt from [Nip77State.localItems], so a refused negotiation
+  /// message is rebuilt from [Nip77State.negentropy], so a refused negotiation
   /// can be reopened on another connection by calling this again.
   void _sendNegOpen(Nip77State state) {
     if (state.isCompleted) return;
 
-    final initialMessage = neg.NegentropyEncoder.createInitialMessage(
-      state.localItems,
-    );
+    final initialMessage = state.negentropy!.initiate();
     final negOpen = [
       'NEG-OPEN',
       state.subscriptionId,
       state.filter.toJson(),
-      neg.NegentropyEncoder.bytesToHex(initialMessage),
+      neg.Negentropy.bytesToHex(initialMessage),
     ];
     _relayManager.send(state.connectionKey, negOpen);
     state.negOpenSent = true;
@@ -264,9 +266,7 @@ class _Nip77Internal extends RelayProtocolHandler {
 
     final Uint8List? response;
     try {
-      response = state.processMessage(
-        neg.NegentropyEncoder.hexToBytes(payload),
-      );
+      response = state.processMessage(neg.Negentropy.hexToBytes(payload));
     } catch (e) {
       logger.severe(() => 'Error processing NEG-MSG: $e');
       _sendNegClose(key, subscriptionId);
@@ -285,7 +285,7 @@ class _Nip77Internal extends RelayProtocolHandler {
       return;
     }
 
-    final responsePayload = neg.NegentropyEncoder.bytesToHex(response);
+    final responsePayload = neg.Negentropy.bytesToHex(response);
     _relayManager.send(key, ['NEG-MSG', subscriptionId, responsePayload]);
     _awaitAnswer(state, state.idleTimeout, openUnanswered: false);
     logger.fine(() => 'NEG-MSG sent to $key');
