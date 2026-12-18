@@ -52,6 +52,10 @@ Start here.
 
 `dostr_nip11`: NIP-11 relay information, to fetch what a relay declares about itself, such as the limits `dostr_core` can apply, with an optional cache.
 
+#### [🔗 Mock relay](./packages/mock_relay/)
+
+`dostr_mock_relay`: a NIP-01, NIP-42 and NIP-77 relay on a local port, with a NIP-46 remote signer behind it, for the tests of Nostr clients.
+
 ### Events, signers and accounts
 
 #### [🔗 NIP-01](./packages/nip01/)

@@ -59,7 +59,7 @@ class MockRelay {
   /// already has without its OK too
   bool answerEvents;
 
-  /// false leaves every AUTH without its OK
+  /// false ignores every AUTH: no OK, and the socket is not authenticated
   bool answerAuth;
 
   /// refuses EVENTs with this message
