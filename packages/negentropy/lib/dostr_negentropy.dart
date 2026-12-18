@@ -5,5 +5,6 @@ export 'src/negentropy.dart'
     show
         NegentropyEncoder,
         NegentropyItem,
+        PreparedNegentropyItems,
         checkFrameSizeLimit,
         prepareNegentropyItems;

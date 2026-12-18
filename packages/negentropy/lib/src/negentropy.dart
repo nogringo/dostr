@@ -1,7 +1,7 @@
 import 'dart:collection';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
+import 'wire.dart';
 
 /// Negentropy Protocol V1 codec, as specified in the NIP-77 appendix.
 ///
@@ -9,23 +9,6 @@ import 'package:crypto/crypto.dart';
 class NegentropyEncoder {
   /// Protocol version byte (version 1)
   static const int protocolVersion = 0x61;
-
-  /// Size of event ID in bytes (32 bytes = 64 hex chars)
-  static const int idSize = 32;
-
-  /// Size of fingerprint in bytes
-  static const int fingerprintSize = 16;
-
-  /// Mode constants
-  static const int modeSkip = 0;
-  static const int modeFingerprint = 1;
-  static const int modeIdList = 2;
-
-  /// Reserved "infinity" timestamp. The spec reserves `2**64 - 1`, which does
-  /// not survive dart2js; this sentinel is the largest exactly representable
-  /// integer on both native and web, and never touches the wire (infinity is
-  /// always encoded as `0`).
-  static const int infiniteTimestamp = 9007199254740991;
 
   /// Smallest frame size limit [reconcile] and [respond] take, other than 0.
   /// The first range of a message always fits in it.
@@ -41,74 +24,6 @@ class NegentropyEncoder {
   /// Ranges with fewer items than this are sent as an id list instead of split
   static const int _idListThreshold = _buckets * 2;
 
-  /// Encodes an integer as a varint (base-128, most significant digit first)
-  static Uint8List encodeVarint(int value) {
-    if (value < 0) {
-      throw ArgumentError('Varint value must be non-negative');
-    }
-
-    if (value == 0) {
-      return Uint8List.fromList([0]);
-    }
-
-    final bytes = <int>[];
-    var remaining = value;
-
-    while (remaining > 0) {
-      bytes.insert(0, remaining % 128);
-      remaining = remaining ~/ 128;
-    }
-
-    for (var i = 0; i < bytes.length - 1; i++) {
-      bytes[i] |= 0x80;
-    }
-
-    return Uint8List.fromList(bytes);
-  }
-
-  /// Decodes a varint from bytes, returns (value, bytesConsumed). Throws a
-  /// [FormatException] for one that is truncated or too large.
-  static (int value, int bytesConsumed) decodeVarint(
-    Uint8List data, [
-    int offset = 0,
-  ]) {
-    var value = 0;
-    var bytesConsumed = 0;
-
-    while (true) {
-      if (offset + bytesConsumed >= data.length) {
-        throw FormatException('Truncated varint', data, offset);
-      }
-
-      final byte = data[offset + bytesConsumed];
-      bytesConsumed++;
-
-      final digit = byte & 0x7F;
-      if (value > (infiniteTimestamp - digit) ~/ 128) {
-        throw FormatException(
-          'Varint exceeds the supported integer range',
-          data,
-          offset,
-        );
-      }
-      value = value * 128 + digit;
-
-      if ((byte & 0x80) == 0) {
-        return (value, bytesConsumed);
-      }
-    }
-  }
-
-  /// Calculates the fingerprint of a range: the first 16 bytes of
-  /// `SHA256(sum of the IDs mod 2^256, little-endian || varint(count))`.
-  static Uint8List calculateFingerprint(List<Uint8List> ids) {
-    final accumulator = Uint8List(idSize);
-    for (final id in ids) {
-      _addId(accumulator, id);
-    }
-    return _digest(accumulator, ids.length);
-  }
-
   /// [calculateFingerprint] of the ids of `items[lower..upper)`
   static Uint8List _fingerprint(
     List<NegentropyItem> items,
@@ -117,95 +32,9 @@ class NegentropyEncoder {
   ) {
     final accumulator = Uint8List(idSize);
     for (var i = lower; i < upper; i++) {
-      _addId(accumulator, items[i].id);
+      addId(accumulator, items[i].id);
     }
-    return _digest(accumulator, upper - lower);
-  }
-
-  static void _addId(Uint8List accumulator, Uint8List id) {
-    var carry = 0;
-    for (var i = 0; i < idSize; i++) {
-      final sum = accumulator[i] + (i < id.length ? id[i] : 0) + carry;
-      accumulator[i] = sum & 0xFF;
-      carry = sum >> 8;
-    }
-  }
-
-  static Uint8List _digest(Uint8List accumulator, int count) {
-    final digest = sha256.convert([...accumulator, ...encodeVarint(count)]);
-    return Uint8List.fromList(digest.bytes.sublist(0, fingerprintSize));
-  }
-
-  /// Encodes a bound. Timestamps are delta encoded against [lastTimestamp],
-  /// which is the timestamp of the previously encoded bound in the same
-  /// message (0 at the start of every message).
-  static Uint8List encodeBound(
-    int timestamp,
-    Uint8List idPrefix, {
-    int lastTimestamp = 0,
-  }) {
-    if (idPrefix.length > idSize) {
-      throw ArgumentError('Bound ID prefix must be at most $idSize bytes');
-    }
-
-    final output = BytesBuilder();
-
-    if (timestamp >= infiniteTimestamp) {
-      output.addByte(0);
-    } else {
-      if (timestamp < lastTimestamp) {
-        throw ArgumentError('Bound timestamps must be non-decreasing');
-      }
-      output.add(encodeVarint(timestamp - lastTimestamp + 1));
-    }
-
-    output.add(encodeVarint(idPrefix.length));
-    output.add(idPrefix);
-
-    return output.toBytes();
-  }
-
-  /// Decodes a bound. [lastTimestamp] is the timestamp of the previously
-  /// decoded bound in the same message (0 at the start of every message).
-  /// Throws a [FormatException] for a bound it cannot read.
-  static (int timestamp, Uint8List idPrefix, int bytesConsumed) decodeBound(
-    Uint8List data, [
-    int offset = 0,
-    int lastTimestamp = 0,
-  ]) {
-    var pos = offset;
-
-    final (encodedTimestamp, timestampBytes) = decodeVarint(data, pos);
-    pos += timestampBytes;
-
-    final int timestamp;
-    if (encodedTimestamp == 0) {
-      timestamp = infiniteTimestamp;
-    } else {
-      timestamp = lastTimestamp + encodedTimestamp - 1;
-      if (timestamp >= infiniteTimestamp) {
-        throw FormatException('Bound timestamp out of range', data, offset);
-      }
-    }
-
-    final (prefixLength, lengthBytes) = decodeVarint(data, pos);
-    pos += lengthBytes;
-
-    if (prefixLength > idSize) {
-      throw FormatException(
-        'Bound ID prefix too long: $prefixLength',
-        data,
-        offset,
-      );
-    }
-    if (pos + prefixLength > data.length) {
-      throw FormatException('Truncated bound ID prefix', data, offset);
-    }
-
-    final idPrefix = Uint8List.fromList(data.sublist(pos, pos + prefixLength));
-    pos += prefixLength;
-
-    return (timestamp, idPrefix, pos - offset);
+    return fingerprintOf(accumulator, upper - lower);
   }
 
   /// Parses a hex string to bytes. Throws a [FormatException] for an odd
@@ -263,7 +92,7 @@ class NegentropyEncoder {
   /// Reconciles a message received from the other side as the initiator.
   ///
   /// Returns the response to send back plus the IDs discovered so far:
-  /// [needIds] are held by the other side only, [haveIds] by us only. A
+  /// `needIds` are held by the other side only, `haveIds` by us only. A
   /// response consisting of nothing but the version byte means the
   /// reconciliation has converged.
   ///
@@ -273,8 +102,9 @@ class NegentropyEncoder {
   /// again. [items] can come in any order, and are not changed. Pass them
   /// through [prepareNegentropyItems] to sort them once for every round.
   ///
-  /// Throws a [FormatException] for a [message] it cannot read.
-  static (Uint8List response, List<String> needIds, List<String> haveIds)
+  /// Throws a [FormatException] for a [message] it cannot read, one of
+  /// another protocol version included.
+  static ({Uint8List response, List<String> needIds, List<String> haveIds})
   reconcile(
     Uint8List message,
     List<NegentropyItem> items, {
@@ -290,7 +120,7 @@ class NegentropyEncoder {
       needIds: needIds,
       haveIds: haveIds,
     );
-    return (response, needIds, haveIds);
+    return (response: response, needIds: needIds, haveIds: haveIds);
   }
 
   /// Reconciles a message received from an initiator, as the responding side.
@@ -298,6 +128,9 @@ class NegentropyEncoder {
   /// Only the initiator learns the have/need sets, so this returns just the
   /// response message. [frameSizeLimit] and [items] work as in [reconcile],
   /// and so does a [message] it cannot read.
+  ///
+  /// A [message] of another protocol version gets the version byte alone, as
+  /// the spec asks, for the initiator to retry with this version.
   static Uint8List respond(
     Uint8List message,
     List<NegentropyItem> items, {
@@ -325,10 +158,14 @@ class NegentropyEncoder {
     if (message.isEmpty) {
       throw const FormatException('Empty negentropy message');
     }
-    if (message[0] != protocolVersion) {
+    final version = message[0];
+    if (version != protocolVersion) {
+      if (!isInitiator && version >= 0x60 && version <= 0x6F) {
+        return Uint8List.fromList([protocolVersion]);
+      }
       throw FormatException(
         'Unsupported negentropy protocol version: '
-        '0x${message[0].toRadixString(16)}',
+        '0x${version.toRadixString(16)}',
         message,
         0,
       );
@@ -354,6 +191,14 @@ class NegentropyEncoder {
       output.addVarint(modeSkip);
     }
 
+    // Ends the message on one fingerprint for everything from [from] on
+    Uint8List cutShort(int from) {
+      output.addBound(_infinityBound);
+      output.addVarint(modeFingerprint);
+      output.addBytes(_fingerprint(sorted, from, sorted.length));
+      return output.toBytes();
+    }
+
     while (offset < message.length) {
       final (timestamp, idPrefix, boundBytes) = decodeBound(
         message,
@@ -371,7 +216,7 @@ class NegentropyEncoder {
       offset += modeBytes;
 
       final lower = prevIndex;
-      var upper = _lowerBound(sorted, prevIndex, currBound);
+      final upper = _lowerBound(sorted, prevIndex, currBound);
 
       // what this range adds to the response, dropped if it does not fit
       _MessageWriter? range;
@@ -429,23 +274,23 @@ class NegentropyEncoder {
             pendingSkip = true;
           } else {
             flushSkip();
-            // as many ids as fit, the rest goes to the fingerprint below
             var end = lower;
             while (end < upper &&
                 !exceedsFrame(output.length + (end - lower + 1) * idSize)) {
               end++;
             }
+            final cut = end < upper;
             output.addBound(
-              end == upper
-                  ? currBound
-                  : _Bound(sorted[end].timestamp, sorted[end].id),
+              cut ? _Bound(sorted[end].timestamp, sorted[end].id) : currBound,
             );
             output.addVarint(modeIdList);
             output.addVarint(end - lower);
             for (var i = lower; i < end; i++) {
               output.addBytes(sorted[i].id);
             }
-            upper = end;
+            // the ids that did not fit go to the fingerprint, and the ranges
+            // of the message after this one with them
+            if (cut) return cutShort(end);
           }
 
         default:
@@ -457,12 +302,7 @@ class NegentropyEncoder {
       }
 
       if (exceedsFrame(output.length + (range?.length ?? 0))) {
-        output.addBound(_infinityBound);
-        output.addVarint(modeFingerprint);
-        output.addBytes(
-          _fingerprint(sorted, range == null ? upper : lower, sorted.length),
-        );
-        return output.toBytes();
+        return cutShort(range == null ? upper : lower);
       }
       if (range != null) output.append(range);
 
@@ -555,7 +395,7 @@ class NegentropyEncoder {
   /// [items] sorted by (timestamp, id) ascending without duplicates, as is
   /// when [prepareNegentropyItems] already did it
   static List<NegentropyItem> _prepare(List<NegentropyItem> items) =>
-      items is _PreparedItems ? items._items : _sortedUnique(items);
+      items is PreparedNegentropyItems ? items._items : _sortedUnique(items);
 
   static List<NegentropyItem> _sortedUnique(Iterable<NegentropyItem> items) {
     final sorted = [...items]..sort(_compareItems);
@@ -629,11 +469,16 @@ void checkFrameSizeLimit(int frameSizeLimit) {
 /// [items] sorted and without duplicates, which [NegentropyEncoder.reconcile]
 /// and [NegentropyEncoder.respond] take as they are instead of sorting them
 /// again every round.
-List<NegentropyItem> prepareNegentropyItems(Iterable<NegentropyItem> items) =>
-    _PreparedItems(NegentropyEncoder._sortedUnique(items));
+PreparedNegentropyItems prepareNegentropyItems(
+  Iterable<NegentropyItem> items,
+) => PreparedNegentropyItems._(NegentropyEncoder._sortedUnique(items));
 
-final class _PreparedItems extends UnmodifiableListView<NegentropyItem> {
-  _PreparedItems(this._items) : super(_items);
+/// What [prepareNegentropyItems] returns: a read-only list, sorted and
+/// without duplicates. A copy of it, as `toList` makes, is a plain list that
+/// is sorted again every round.
+final class PreparedNegentropyItems
+    extends UnmodifiableListView<NegentropyItem> {
+  PreparedNegentropyItems._(this._items) : super(_items);
 
   final List<NegentropyItem> _items;
 }
@@ -644,13 +489,13 @@ class NegentropyItem {
   final Uint8List id;
 
   NegentropyItem({required this.timestamp, required this.id}) {
-    if (id.length != NegentropyEncoder.idSize) {
+    if (id.length != idSize) {
       throw ArgumentError(
-        'Negentropy IDs must be ${NegentropyEncoder.idSize} bytes, '
+        'Negentropy IDs must be $idSize bytes, '
         'got ${id.length}',
       );
     }
-    if (timestamp < 0 || timestamp >= NegentropyEncoder.infiniteTimestamp) {
+    if (timestamp < 0 || timestamp >= infiniteTimestamp) {
       throw ArgumentError('Negentropy timestamp out of range: $timestamp');
     }
   }
@@ -694,12 +539,11 @@ class _MessageWriter {
 
   void addBytes(Uint8List bytes) => _output.add(bytes);
 
-  void addVarint(int value) =>
-      _output.add(NegentropyEncoder.encodeVarint(value));
+  void addVarint(int value) => _output.add(encodeVarint(value));
 
   void addBound(_Bound bound) {
     _output.add(
-      NegentropyEncoder.encodeBound(
+      encodeBound(
         bound.timestamp,
         bound.idPrefix,
         lastTimestamp: _lastTimestamp,

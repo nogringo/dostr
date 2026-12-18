@@ -18,8 +18,8 @@ void main() {
   // a message of the version byte alone ends the reconciliation
   while (message.length > 1) {
     final answer = NegentropyEncoder.respond(message, theirs);
-    final (next, needIds, haveIds) = NegentropyEncoder.reconcile(answer, mine);
-    print('need $needIds, have $haveIds');
-    message = next;
+    final result = NegentropyEncoder.reconcile(answer, mine);
+    print('need ${result.needIds}, have ${result.haveIds}');
+    message = result.response;
   }
 }

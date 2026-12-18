@@ -146,7 +146,11 @@ class Nip77State implements TimeoutPausable {
   /// Process an incoming NEG-MSG from relay
   /// Returns the response message bytes to send back, or null if done
   Uint8List? processMessage(Uint8List messageBytes) {
-    final (response, newNeedIds, newHaveIds) = NegentropyEncoder.reconcile(
+    final (
+      :response,
+      needIds: newNeedIds,
+      haveIds: newHaveIds,
+    ) = NegentropyEncoder.reconcile(
       messageBytes,
       localItems,
       frameSizeLimit: frameSizeLimit,

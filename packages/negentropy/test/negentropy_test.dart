@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:dostr_negentropy/dostr_negentropy.dart';
+import 'package:dostr_negentropy/src/wire.dart';
 import 'package:test/test.dart';
 
 Uint8List _id(int i) => Uint8List.fromList(sha256.convert([i]).bytes);
@@ -47,7 +48,11 @@ _syncToCompletion(
       );
     }
 
-    final (next, newNeed, newHave) = NegentropyEncoder.reconcile(
+    final (
+      response: next,
+      needIds: newNeed,
+      haveIds: newHave,
+    ) = NegentropyEncoder.reconcile(
       response,
       initiator,
       frameSizeLimit: initiatorFrameSizeLimit,
@@ -75,62 +80,47 @@ String _hex(NegentropyItem item) => NegentropyEncoder.bytesToHex(item.id);
 void main() {
   group('NegentropyEncoder Varint', () {
     test('encodes small values correctly', () {
-      expect(NegentropyEncoder.encodeVarint(0), equals([0]));
-      expect(NegentropyEncoder.encodeVarint(1), equals([1]));
-      expect(NegentropyEncoder.encodeVarint(127), equals([127]));
+      expect(encodeVarint(0), equals([0]));
+      expect(encodeVarint(1), equals([1]));
+      expect(encodeVarint(127), equals([127]));
     });
 
     test('encodes values requiring multiple bytes', () {
       // 128 = 0x80 = 10000000 in binary
       // In varint: 0x81 0x00 (MSB-first, continuation bit on first byte)
-      expect(NegentropyEncoder.encodeVarint(128), equals([0x81, 0x00]));
+      expect(encodeVarint(128), equals([0x81, 0x00]));
 
       // 255 = 0xFF = 11111111 in binary
       // In varint: 0x81 0x7F
-      expect(NegentropyEncoder.encodeVarint(255), equals([0x81, 0x7F]));
+      expect(encodeVarint(255), equals([0x81, 0x7F]));
 
       // 300 = 0x12C = 100101100 in binary
       // Split: 10 0101100 -> 0x82 0x2C
-      expect(NegentropyEncoder.encodeVarint(300), equals([0x82, 0x2C]));
+      expect(encodeVarint(300), equals([0x82, 0x2C]));
     });
 
     test('decodes values correctly', () {
-      expect(
-        NegentropyEncoder.decodeVarint(Uint8List.fromList([0])),
-        equals((0, 1)),
-      );
-      expect(
-        NegentropyEncoder.decodeVarint(Uint8List.fromList([127])),
-        equals((127, 1)),
-      );
-      expect(
-        NegentropyEncoder.decodeVarint(Uint8List.fromList([0x81, 0x00])),
-        equals((128, 2)),
-      );
-      expect(
-        NegentropyEncoder.decodeVarint(Uint8List.fromList([0x82, 0x2C])),
-        equals((300, 2)),
-      );
+      expect(decodeVarint(Uint8List.fromList([0])), equals((0, 1)));
+      expect(decodeVarint(Uint8List.fromList([127])), equals((127, 1)));
+      expect(decodeVarint(Uint8List.fromList([0x81, 0x00])), equals((128, 2)));
+      expect(decodeVarint(Uint8List.fromList([0x82, 0x2C])), equals((300, 2)));
     });
 
     test('roundtrip encode/decode', () {
       final values = [0, 1, 127, 128, 255, 300, 16383, 16384, 1000000];
       for (final value in values) {
-        final encoded = NegentropyEncoder.encodeVarint(value);
-        final (decoded, _) = NegentropyEncoder.decodeVarint(encoded);
+        final encoded = encodeVarint(value);
+        final (decoded, _) = decodeVarint(encoded);
         expect(decoded, equals(value), reason: 'Failed for value $value');
       }
     });
 
     test('throws on truncated varint', () {
       expect(
-        () => NegentropyEncoder.decodeVarint(Uint8List.fromList([0x81])),
+        () => decodeVarint(Uint8List.fromList([0x81])),
         throwsFormatException,
       );
-      expect(
-        () => NegentropyEncoder.decodeVarint(Uint8List(0)),
-        throwsFormatException,
-      );
+      expect(() => decodeVarint(Uint8List(0)), throwsFormatException);
     });
 
     test('throws when the varint exceeds the supported range', () {
@@ -146,10 +136,7 @@ void main() {
         0xFF,
         0x7F,
       ]);
-      expect(
-        () => NegentropyEncoder.decodeVarint(tooBig),
-        throwsFormatException,
-      );
+      expect(() => decodeVarint(tooBig), throwsFormatException);
     });
   });
 
@@ -169,9 +156,7 @@ void main() {
       expected.forEach((count, hex) {
         final ids = [for (var i = 0; i < count; i++) _id(i)];
         expect(
-          NegentropyEncoder.bytesToHex(
-            NegentropyEncoder.calculateFingerprint(ids),
-          ),
+          NegentropyEncoder.bytesToHex(calculateFingerprint(ids)),
           equals(hex),
           reason: 'fingerprint of $count IDs',
         );
@@ -179,8 +164,8 @@ void main() {
     });
 
     test('empty list fingerprint', () {
-      final fp = NegentropyEncoder.calculateFingerprint([]);
-      expect(fp.length, equals(NegentropyEncoder.fingerprintSize));
+      final fp = calculateFingerprint([]);
+      expect(fp.length, equals(fingerprintSize));
     });
 
     test('single ID fingerprint', () {
@@ -188,8 +173,8 @@ void main() {
       for (var i = 0; i < 32; i++) {
         id[i] = i;
       }
-      final fp = NegentropyEncoder.calculateFingerprint([id]);
-      expect(fp.length, equals(NegentropyEncoder.fingerprintSize));
+      final fp = calculateFingerprint([id]);
+      expect(fp.length, equals(fingerprintSize));
     });
 
     test('different IDs produce different fingerprints', () {
@@ -198,28 +183,16 @@ void main() {
       id1[0] = 1;
       id2[0] = 2;
 
-      final fp1 = NegentropyEncoder.calculateFingerprint([id1]);
-      final fp2 = NegentropyEncoder.calculateFingerprint([id2]);
+      final fp1 = calculateFingerprint([id1]);
+      final fp2 = calculateFingerprint([id2]);
 
       expect(fp1, isNot(equals(fp2)));
     });
 
     test('is order independent', () {
-      final fp1 = NegentropyEncoder.calculateFingerprint([
-        _id(0),
-        _id(1),
-        _id(2),
-      ]);
-      final fp2 = NegentropyEncoder.calculateFingerprint([
-        _id(2),
-        _id(0),
-        _id(1),
-      ]);
-      final fp3 = NegentropyEncoder.calculateFingerprint([
-        _id(1),
-        _id(2),
-        _id(0),
-      ]);
+      final fp1 = calculateFingerprint([_id(0), _id(1), _id(2)]);
+      final fp2 = calculateFingerprint([_id(2), _id(0), _id(1)]);
+      final fp3 = calculateFingerprint([_id(1), _id(2), _id(0)]);
 
       expect(fp1, equals(fp2));
       expect(fp2, equals(fp3));
@@ -231,11 +204,8 @@ void main() {
 
       // 2^256 - 1 + 1 wraps to zero, which is the accumulator of an empty
       // range, so only the element count separates the two fingerprints.
-      final wrapped = NegentropyEncoder.calculateFingerprint([allOnes, one]);
-      final zeroes = NegentropyEncoder.calculateFingerprint([
-        Uint8List(32),
-        Uint8List(32),
-      ]);
+      final wrapped = calculateFingerprint([allOnes, one]);
+      final zeroes = calculateFingerprint([Uint8List(32), Uint8List(32)]);
 
       expect(wrapped, equals(zeroes));
     });
@@ -243,8 +213,8 @@ void main() {
     test('fingerprint includes the element count', () {
       final id = Uint8List(32)..[0] = 1;
 
-      final fp1 = NegentropyEncoder.calculateFingerprint([id]);
-      final fp2 = NegentropyEncoder.calculateFingerprint([id, id]);
+      final fp1 = calculateFingerprint([id]);
+      final fp2 = calculateFingerprint([id, id]);
 
       expect(fp1, isNot(equals(fp2)));
     });
@@ -273,8 +243,8 @@ void main() {
 
   group('NegentropyEncoder Bound', () {
     test('encodes and decodes empty prefix', () {
-      final encoded = NegentropyEncoder.encodeBound(1234, Uint8List(0));
-      final (ts, prefix, consumed) = NegentropyEncoder.decodeBound(encoded);
+      final encoded = encodeBound(1234, Uint8List(0));
+      final (ts, prefix, consumed) = decodeBound(encoded);
       expect(ts, equals(1234));
       expect(prefix, isEmpty);
       expect(consumed, equals(encoded.length));
@@ -282,10 +252,8 @@ void main() {
 
     test('encodes and decodes with prefix', () {
       final prefix = Uint8List.fromList([1, 2, 3, 4]);
-      final encoded = NegentropyEncoder.encodeBound(5678, prefix);
-      final (ts, decodedPrefix, consumed) = NegentropyEncoder.decodeBound(
-        encoded,
-      );
+      final encoded = encodeBound(5678, prefix);
+      final (ts, decodedPrefix, consumed) = decodeBound(encoded);
       expect(ts, equals(5678));
       expect(decodedPrefix, equals(prefix));
       expect(consumed, equals(encoded.length));
@@ -293,49 +261,40 @@ void main() {
 
     test('delta encodes timestamps against the previous bound', () {
       // 1 + (1700000100 - 1700000000) == 101
-      final encoded = NegentropyEncoder.encodeBound(
+      final encoded = encodeBound(
         1700000100,
         Uint8List(0),
         lastTimestamp: 1700000000,
       );
       expect(encoded, equals([101, 0]));
 
-      final (ts, _, _) = NegentropyEncoder.decodeBound(encoded, 0, 1700000000);
+      final (ts, _, _) = decodeBound(encoded, 0, 1700000000);
       expect(ts, equals(1700000100));
     });
 
     test('encodes the infinity timestamp as zero', () {
-      final encoded = NegentropyEncoder.encodeBound(
-        NegentropyEncoder.infiniteTimestamp,
+      final encoded = encodeBound(
+        infiniteTimestamp,
         Uint8List(0),
         lastTimestamp: 1700000000,
       );
       expect(encoded, equals([0, 0]));
 
-      final (ts, _, _) = NegentropyEncoder.decodeBound(encoded, 0, 1700000000);
-      expect(ts, equals(NegentropyEncoder.infiniteTimestamp));
+      final (ts, _, _) = decodeBound(encoded, 0, 1700000000);
+      expect(ts, equals(infiniteTimestamp));
     });
 
     test('rejects decreasing timestamps', () {
       expect(
-        () => NegentropyEncoder.encodeBound(
-          100,
-          Uint8List(0),
-          lastTimestamp: 200,
-        ),
+        () => encodeBound(100, Uint8List(0), lastTimestamp: 200),
         throwsArgumentError,
       );
     });
 
     test('rejects an over-long ID prefix', () {
+      expect(() => encodeBound(1, Uint8List(33)), throwsArgumentError);
       expect(
-        () => NegentropyEncoder.encodeBound(1, Uint8List(33)),
-        throwsArgumentError,
-      );
-      expect(
-        () => NegentropyEncoder.decodeBound(
-          Uint8List.fromList([2, 33, ...List.filled(33, 0)]),
-        ),
+        () => decodeBound(Uint8List.fromList([2, 33, ...List.filled(33, 0)])),
         throwsFormatException,
       );
     });
@@ -433,7 +392,7 @@ void main() {
       );
     });
 
-    test('rejects an unknown protocol version', () {
+    test('the initiator rejects another protocol version', () {
       expect(
         () => NegentropyEncoder.reconcile(
           Uint8List.fromList([0x62, 0x00, 0x00, 0x02, 0x00]),
@@ -441,6 +400,26 @@ void main() {
         ),
         throwsFormatException,
       );
+    });
+
+    test('the responder answers another protocol version with its own', () {
+      expect(
+        NegentropyEncoder.respond(
+          Uint8List.fromList([0x62, 0x00, 0x00, 0x02, 0x00]),
+          _items(3),
+        ),
+        equals([NegentropyEncoder.protocolVersion]),
+      );
+    });
+
+    test('the responder rejects a first byte that is no version', () {
+      for (final byte in [0x00, 0x5F, 0x70]) {
+        expect(
+          () => NegentropyEncoder.respond(Uint8List.fromList([byte]), []),
+          throwsFormatException,
+          reason: '0x${byte.toRadixString(16)}',
+        );
+      }
     });
 
     test('rejects an unknown mode', () {
@@ -614,9 +593,9 @@ void main() {
     test('a converged reconciliation returns only the version byte', () {
       final message = NegentropyEncoder.createInitialMessage(_items(3));
       final response = NegentropyEncoder.respond(message, _items(3));
-      final (next, _, _) = NegentropyEncoder.reconcile(response, _items(3));
+      final result = NegentropyEncoder.reconcile(response, _items(3));
 
-      expect(next, equals([NegentropyEncoder.protocolVersion]));
+      expect(result.response, equals([NegentropyEncoder.protocolVersion]));
     });
   });
 
@@ -714,7 +693,11 @@ void main() {
           }
           if (response.length == 1) break;
 
-          final (next, newNeed, newHave) = NegentropyEncoder.reconcile(
+          final (
+            response: next,
+            needIds: newNeed,
+            haveIds: newHave,
+          ) = NegentropyEncoder.reconcile(
             response,
             local,
             frameSizeLimit: initiatorLimit,
@@ -753,25 +736,25 @@ void main() {
     test('encodes large timestamps', () {
       // Unix timestamp in seconds (current era)
       final timestamp = 1700000000;
-      final encoded = NegentropyEncoder.encodeVarint(timestamp);
-      final (decoded, _) = NegentropyEncoder.decodeVarint(encoded);
+      final encoded = encodeVarint(timestamp);
+      final (decoded, _) = decodeVarint(encoded);
       expect(decoded, equals(timestamp));
     });
 
     test('encodes max safe integer', () {
       final value = 0x1FFFFFFFFFFFFF; // Max safe integer in JS
-      final encoded = NegentropyEncoder.encodeVarint(value);
-      final (decoded, _) = NegentropyEncoder.decodeVarint(encoded);
+      final encoded = encodeVarint(value);
+      final (decoded, _) = decodeVarint(encoded);
       expect(decoded, equals(value));
     });
 
     test('throws on negative value', () {
-      expect(() => NegentropyEncoder.encodeVarint(-1), throwsArgumentError);
+      expect(() => encodeVarint(-1), throwsArgumentError);
     });
 
     test('decodes with offset', () {
       final data = Uint8List.fromList([0xFF, 0xFF, 0x82, 0x2C, 0xFF]);
-      final (decoded, consumed) = NegentropyEncoder.decodeVarint(data, 2);
+      final (decoded, consumed) = decodeVarint(data, 2);
       expect(decoded, equals(300));
       expect(consumed, equals(2));
     });
@@ -826,9 +809,9 @@ void main() {
 
   group('NegentropyEncoder Mode Constants', () {
     test('mode constants are correct', () {
-      expect(NegentropyEncoder.modeSkip, equals(0));
-      expect(NegentropyEncoder.modeFingerprint, equals(1));
-      expect(NegentropyEncoder.modeIdList, equals(2));
+      expect(modeSkip, equals(0));
+      expect(modeFingerprint, equals(1));
+      expect(modeIdList, equals(2));
     });
 
     test('protocol version is correct', () {
@@ -836,8 +819,8 @@ void main() {
     });
 
     test('sizes are correct', () {
-      expect(NegentropyEncoder.idSize, equals(32));
-      expect(NegentropyEncoder.fingerprintSize, equals(16));
+      expect(idSize, equals(32));
+      expect(fingerprintSize, equals(16));
     });
   });
 }

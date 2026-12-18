@@ -1052,11 +1052,11 @@ void main() {
         ]);
         final answer = await client.waitFor((m) => m[0] == 'NEG-MSG');
 
-        final (_, needIds, _) = NegentropyEncoder.reconcile(
+        final result = NegentropyEncoder.reconcile(
           NegentropyEncoder.hexToBytes(answer[2] as String),
           [],
         );
-        expect(needIds, [mine.id]);
+        expect(result.needIds, [mine.id]);
       },
     );
 
@@ -1100,6 +1100,19 @@ void main() {
       expect(error[1], 'neg');
       expect(error[2], startsWith('closed: '));
     });
+
+    test(
+      'a NEG-OPEN of another protocol version gets the version byte',
+      () async {
+        final relay = await startRelay();
+        final client = await Client.connect(relay);
+
+        client.send(['NEG-OPEN', 'neg', Filter().toJson(), '62']);
+
+        final answer = await client.waitFor((m) => m[0] == 'NEG-MSG');
+        expect(answer[2], '61');
+      },
+    );
 
     test('a payload it cannot read gets a NEG-ERR', () async {
       final relay = await startRelay();

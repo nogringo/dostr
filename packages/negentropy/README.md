@@ -31,14 +31,15 @@ while (message.length > 1) {
   // the other side answers, the payload of a NEG-MSG
   final answer = NegentropyEncoder.respond(message, theirs);
 
-  final (next, needIds, haveIds) = NegentropyEncoder.reconcile(answer, mine);
-  // needIds: only the other side holds them, haveIds: only this side does
-  message = next;
+  final result = NegentropyEncoder.reconcile(answer, mine);
+  // result.needIds: only the other side holds them, haveIds: only this side
+  message = result.response;
 }
 ```
 
 An item is the `created_at` and the id of an event.
 `prepareNegentropyItems` sorts them and drops the duplicates once, so `reconcile` and `respond` do not sort them again every round.
+Keep the `PreparedNegentropyItems` it returns as it is: a copy, as `toList` makes, is a plain list they sort again.
 
 A message of the version byte alone means every range matched: the initiator has nothing more to send, and the reconciliation is over.
 The responder still sends it, since it is what tells the initiator so.
@@ -54,5 +55,6 @@ Pass 0 for no limit, or at least 4096 (`NegentropyEncoder.minFrameSizeLimit`), t
 
 ## Errors
 
-`reconcile` and `respond` throw a `FormatException` for a message they cannot read: an unknown version or mode, a truncated range, timestamps that go down.
+`reconcile` and `respond` throw a `FormatException` for a message they cannot read: an unknown mode, a truncated range, a first byte that is no version.
+For a message of another protocol version, `reconcile` throws one too, and `respond` returns the version byte alone, which the spec has a responder send for the initiator to retry with that version.
 `NegentropyItem` throws an `ArgumentError` for an id that is not 32 bytes or a timestamp out of range.
