@@ -1,0 +1,22 @@
+name: dostr_negentropy
+description: The Negentropy V1 set reconciliation codec that NIP-77 runs on, to find what two sides of a Nostr sync are missing, in pure Dart.
+version: 0.1.0
+homepage: https://github.com/nogringo/dostr
+repository: https://github.com/nogringo/dostr
+
+topics:
+  - nostr
+  - dostr
+  - negentropy
+
+environment:
+  sdk: ">=3.9.0 <4.0.0"
+
+resolution: workspace
+
+dependencies:
+  crypto: ^3.0.7
+
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.31.1

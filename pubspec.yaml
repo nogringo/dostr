@@ -19,6 +19,7 @@ workspace:
   - packages/bip340
   - packages/nip44
   - packages/nip49
+  - packages/negentropy
   - packages/nip77
   - packages/event_store
   - packages/event_store_test_suite

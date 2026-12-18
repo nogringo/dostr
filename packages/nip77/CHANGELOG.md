@@ -16,3 +16,4 @@
  - A reconciliation whose connection drops or is closed fails at once with `Nip77ConnectionException`, whose `lost` is true. It used to wait for its timeout, and fail with `Nip77TimeoutException`.
  - `reconcile` throws an `ArgumentError` for a `localIds` entry whose id is not 64 hex digits or whose creation time is out of range, before anything is sent.
  - `Nip77.dispose` ends every reconciliation, as `closeAll` does, and stops listening to the `RelayManager`.
+ - The Negentropy V1 codec moved to [`dostr_negentropy`](https://pub.dev/packages/dostr_negentropy), which has no dependency on `dostr_core`. `dostr_nip77` depends on it and still exports `NegentropyEncoder`, `NegentropyItem` and `prepareNegentropyItems`, so nothing changes for its users.

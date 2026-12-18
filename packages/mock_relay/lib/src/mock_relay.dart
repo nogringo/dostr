@@ -4,10 +4,10 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:dostr_bip340/dostr_bip340.dart';
-import 'package:dostr_core/dostr_core.dart';
 import 'package:dostr_event_store/rules.dart';
-import 'package:dostr_nip77/dostr_nip77.dart'
-    show NegentropyEncoder, NegentropyItem, prepareNegentropyItems;
+import 'package:dostr_negentropy/dostr_negentropy.dart';
+import 'package:dostr_nip01/dostr_nip01.dart';
+import 'package:dostr_relay_url/dostr_relay_url.dart';
 
 /// A NIP-01, NIP-42 and NIP-77 relay on a local port. It checks the id and
 /// the signature of what a client sends, not of the events a test gives it.
@@ -148,12 +148,6 @@ class MockRelay {
     for (final message in received('EVENT')) Nip01Event.fromJson(message[1]),
   ];
 
-  /// subscription ids of every NEG-OPEN the relay received, refused ones
-  /// included
-  List<String> get receivedNegOpens => [
-    for (final message in received('NEG-OPEN')) message[1] as String,
-  ];
-
   int get activeSubscriptionCount => openClients.fold(
     0,
     (count, client) => count + client.subscriptions.length,
@@ -162,21 +156,6 @@ class MockRelay {
   /// open sockets authenticated as [pubkey]
   int connectionsAuthenticatedAs(String pubkey) =>
       openClients.where((client) => client.authenticatedAs == pubkey).length;
-
-  /// subscription ids of the NEG-OPENs sent on sockets authenticated as
-  /// [pubkey], open or not. A bound socket sends before its AUTH is accepted,
-  /// so it still counts.
-  Set<String> negOpensAuthenticatedAs(String pubkey) =>
-      _negOpensOn(clients.where((c) => c.authenticatedAs == pubkey));
-
-  Set<String> negOpensNotAuthenticatedAs(String pubkey) =>
-      _negOpensOn(clients.where((c) => c.authenticatedAs != pubkey));
-
-  Set<String> _negOpensOn(Iterable<MockRelayClient> sockets) => {
-    for (final client in sockets)
-      for (final message in client.receivedOfType('NEG-OPEN'))
-        message[1] as String,
-  };
 
   /// stored events that match [filter] and did not expire, without its limit
   List<Nip01Event> matchingEvents(Filter filter) {

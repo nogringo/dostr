@@ -2,8 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dostr_core/dostr_core.dart';
-
-import 'negentropy.dart';
+import 'package:dostr_negentropy/dostr_negentropy.dart';
 
 /// State of a NIP-77 negentropy reconciliation session
 class Nip77State implements TimeoutPausable {

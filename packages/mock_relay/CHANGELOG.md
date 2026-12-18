@@ -22,3 +22,5 @@
  - An EVENT past its `expiration` is refused (NIP-40). A stored event is no longer served once it expires, and no longer refuses an older version of it or what it deleted.
  - The port of a `url` read before `start` is one nothing listens on, below the ports an OS gives on its own, where it was any port from 20000 to 59999, taken or not.
  - Removed `challengeOnRefusal`, `unansweredAuths`, `rejectFirstEvents`, `maxEventsPerRequest`, `onConnect`, `totalRequestedSubscriptionCount`, `connectionsThatRequested`, `subscriptionsAuthenticatedAs`, `subscriptionsRequestedOutside`, `eventsAuthenticatedAs`, `eventsNotAuthenticatedAs`, `MockRelayClient.requestedIds`, `MockRelayClient.sendRaw` and the `get_relays` answer of `MockRemoteSigner`, which nothing used.
+ - Depends on `dostr_nip01`, `dostr_relay_url` and `dostr_negentropy` instead of `dostr_core` and `dostr_nip77`, so the tests of `dostr_core` no longer depend on `dostr_core` through it.
+ - Removed `receivedNegOpens`, `negOpensAuthenticatedAs` and `negOpensNotAuthenticatedAs`, which one test file used: `received('NEG-OPEN')` and `clients` give the same.

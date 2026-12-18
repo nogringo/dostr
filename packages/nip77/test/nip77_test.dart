@@ -100,6 +100,11 @@ Future<void> eventually(
   }
 }
 
+/// The sockets of [relay] that sent it a NEG-OPEN, open or not. A bound socket
+/// sends before its AUTH is accepted, and still ends up authenticated.
+Iterable<MockRelayClient> negotiatingSockets(MockRelay relay) =>
+    relay.clients.where((c) => c.receivedOfType('NEG-OPEN').isNotEmpty);
+
 void main() {
   late RelayManager manager;
   late Nip77 nip77;
@@ -162,9 +167,12 @@ void main() {
 
       expect(result.needIds, [onRelay]);
       expect(relay.connectionsAuthenticatedAs(alice), 1);
-      expect(relay.negOpensAuthenticatedAs(alice), isNotEmpty);
       expect(
-        relay.negOpensNotAuthenticatedAs(alice),
+        negotiatingSockets(relay).where((c) => c.authenticatedAs == alice),
+        isNotEmpty,
+      );
+      expect(
+        negotiatingSockets(relay).where((c) => c.authenticatedAs != alice),
         isEmpty,
         reason: 'require never opens a negotiation on the anonymous connection',
       );
@@ -184,7 +192,7 @@ void main() {
       expect(result.needIds, [onRelay]);
       expect(relay.connectionsAuthenticatedAs(alice), 1);
       expect(
-        relay.negOpensNotAuthenticatedAs(alice),
+        negotiatingSockets(relay).where((c) => c.authenticatedAs != alice),
         isNotEmpty,
         reason: 'allow tries the anonymous connection before authenticating',
       );
@@ -512,7 +520,11 @@ void main() {
           ),
         ),
       );
-      expect(relay.receivedNegOpens, hasLength(1), reason: 'not tried again');
+      expect(
+        relay.received('NEG-OPEN'),
+        hasLength(1),
+        reason: 'not tried again',
+      );
     });
   });
 
@@ -541,7 +553,7 @@ void main() {
       relay.silenceNegentropyAfter = 0;
 
       final response = nip77.reconcile(relayUrl: relay.url, filter: notes);
-      await eventually(() => relay.receivedNegOpens.isNotEmpty);
+      await eventually(() => relay.received('NEG-OPEN').isNotEmpty);
       nip77.dispose();
 
       expect((await response.future).isComplete, isFalse);
@@ -562,7 +574,7 @@ void main() {
         filter: notes,
         openTimeout: const Duration(minutes: 1),
       );
-      await eventually(() => relay.receivedNegOpens.isNotEmpty);
+      await eventually(() => relay.received('NEG-OPEN').isNotEmpty);
       return (relay, response);
     }
 
@@ -676,7 +688,7 @@ void main() {
       relay.silenceNegentropyAfter = 0;
 
       final response = nip77.reconcile(relayUrl: relay.url, filter: notes);
-      await eventually(() => relay.receivedNegOpens.isNotEmpty);
+      await eventually(() => relay.received('NEG-OPEN').isNotEmpty);
       nip77.close(response.subscriptionId);
 
       final result = await response.future;

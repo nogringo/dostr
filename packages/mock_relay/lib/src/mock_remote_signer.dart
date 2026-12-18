@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:dostr_bip340/dostr_bip340.dart';
-import 'package:dostr_core/dostr_core.dart';
+import 'package:dostr_nip01/dostr_nip01.dart';
 import 'package:dostr_nip44/dostr_nip44.dart';
 
 import 'mock_relay.dart';

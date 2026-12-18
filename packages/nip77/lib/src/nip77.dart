@@ -4,9 +4,9 @@ import 'dart:typed_data';
 
 import 'package:dostr_core/dostr_core.dart';
 import 'package:dostr_core/protocol.dart';
+import 'package:dostr_negentropy/dostr_negentropy.dart' as neg;
 
 import 'logger.dart';
-import 'negentropy.dart' as neg;
 import 'nip77_state.dart';
 
 part 'nip77_internal.dart';

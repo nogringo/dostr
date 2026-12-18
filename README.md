@@ -132,7 +132,11 @@ Pure Dart, no Flutter needed.
 
 #### [🔗 NIP-77](./packages/nip77/)
 
-`dostr_nip77`: NIP-77 negentropy sync on top of `dostr_core`, with the Negentropy V1 codec.
+`dostr_nip77`: NIP-77 negentropy sync on top of `dostr_core`, with the Negentropy V1 codec of `dostr_negentropy`.
+
+#### [🔗 Negentropy](./packages/negentropy/)
+
+`dostr_negentropy`: the Negentropy V1 set reconciliation codec that NIP-77 runs on, for either side of a sync, in pure Dart.
 
 #### [🔗 Blossom](./packages/blossom/)
 

@@ -80,6 +80,8 @@ dependency_overrides:
     path: ../flutter
   dostr_home_relays:
     path: ../home_relays
+  dostr_negentropy:
+    path: ../negentropy
   dostr_nip01:
     path: ../nip01
   dostr_nip05:

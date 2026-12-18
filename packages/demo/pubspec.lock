@@ -177,6 +177,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  dostr_negentropy:
+    dependency: "direct overridden"
+    description:
+      path: "../negentropy"
+      relative: true
+    source: path
+    version: "0.1.0"
   dostr_nip01:
     dependency: "direct main"
     description:
@@ -197,7 +204,7 @@ packages:
       path: "../nip07"
       relative: true
     source: path
-    version: "0.1.0"
+    version: "0.1.1"
   dostr_nip19:
     dependency: "direct main"
     description:
