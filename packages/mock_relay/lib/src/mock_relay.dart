@@ -54,7 +54,8 @@ class MockRelay {
   /// false leaves every REQ unanswered: no stored event and no EOSE
   bool answerRequests;
 
-  /// false stores every EVENT without sending its OK
+  /// false stores every EVENT without sending its OK, and leaves one it
+  /// already has without its OK too
   bool answerEvents;
 
   /// false leaves every AUTH without its OK
@@ -108,7 +109,8 @@ class MockRelay {
 
   final List<void Function(Nip01Event event)> _eventListeners = [];
 
-  /// stored events, without the ephemeral ones and the replaced or deleted ones
+  /// stored events, without the ephemeral ones and the replaced or deleted
+  /// ones. One that expired is not served, and goes when the next EVENT comes.
   final List<Nip01Event> events = [];
 
   /// every socket that ever connected, open or not
@@ -176,9 +178,13 @@ class MockRelay {
         message[1] as String,
   };
 
-  /// stored events that match [filter], without its limit
-  List<Nip01Event> matchingEvents(Filter filter) =>
-      events.where(filter.matches).toList();
+  /// stored events that match [filter] and did not expire, without its limit
+  List<Nip01Event> matchingEvents(Filter filter) {
+    final now = _now();
+    return events
+        .where((event) => filter.matches(event) && !isExpired(event, now))
+        .toList();
+  }
 
   /// Stores [events] and listens. [delayResponse] holds every message the
   /// relay receives and [delayConnection] every handshake, until the next
@@ -205,10 +211,26 @@ class MockRelay {
     return server;
   }
 
+  // below the ports an OS gives on its own, from 32768 on Linux, so a relay
+  // started on port 0 never holds one
   static int _reservePort() {
     while (true) {
-      final port = 20000 + _random.nextInt(40000);
-      if (_reservedPorts.add(port)) return port;
+      final port = 20000 + _random.nextInt(12768);
+      if (_reservedPorts.add(port) && !_isListenedOn(port)) return port;
+    }
+  }
+
+  /// by another test isolate or another process, which [_reservedPorts]
+  /// does not know of
+  static bool _isListenedOn(int port) {
+    try {
+      RawSynchronousSocket.connectSync(
+        InternetAddress.loopbackIPv4,
+        port,
+      ).closeSync();
+      return true;
+    } on SocketException {
+      return false;
     }
   }
 
@@ -236,9 +258,9 @@ class MockRelay {
     }
   }
 
-  /// Stores [event] by the NIP-01 and NIP-09 rules, and sends it to every
-  /// matching subscription unless a newer version of it is already stored or
-  /// a stored kind 5 deletes it.
+  /// Stores [event] by the NIP-01, NIP-09 and NIP-40 rules, and sends it to
+  /// every matching subscription unless it is already stored, it expired, a
+  /// newer version of it is stored or a stored kind 5 deletes it.
   void publish(Nip01Event event) {
     if (!_store(event)) return;
     for (final client in openClients) {
@@ -250,9 +272,10 @@ class MockRelay {
     }
   }
 
-  /// false when [event] loses to a stored version of it or to a deletion
+  /// false when [event] is already stored, expired, or loses to a stored
+  /// version of it or to a deletion
   bool _store(Nip01Event event) {
-    if (_outdated(event) != null) return false;
+    if (_outdated(event) != null || _isStored(event)) return false;
     if (EventKindClassification.isEphemeralKind(event.kind)) return true;
     events.remove(_versionOf(event));
     events.add(event);
@@ -260,17 +283,26 @@ class MockRelay {
     return true;
   }
 
-  /// why [event] loses to what is stored, null when it does not
+  /// why [event] loses to the clock or to what is stored, null when it does
+  /// not. NIP-40: a stored event that expired no longer counts, so it goes.
   String? _outdated(Nip01Event event) {
+    final now = _now();
+    if (isExpired(event, now)) return 'invalid: event expired';
     if (EventKindClassification.isEphemeralKind(event.kind)) return null;
+    events.removeWhere((stored) => isExpired(stored, now));
     if (events.any((stored) => _deletes(stored, event))) {
       return 'deleted: user requested deletion';
     }
     final current = _versionOf(event);
-    return current == null || replaces(event, current)
+    return current == null || current.id == event.id || replaces(event, current)
         ? null
         : 'replaced: have newer event';
   }
+
+  bool _isStored(Nip01Event event) =>
+      events.any((stored) => stored.id == event.id);
+
+  static int _now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
   /// the stored version of the address of [event], if it has one
   Nip01Event? _versionOf(Nip01Event event) {
@@ -363,7 +395,7 @@ class MockRelay {
         if (event != null) return () => _onEvent(client, event);
       case ['REQ', final String id, ...final rest]:
         final filters = rest.map(Filter.tryFromJson).nonNulls.toList();
-        if (filters.length == rest.length) {
+        if (filters.isNotEmpty && filters.length == rest.length) {
           return () => _onReq(client, id, filters);
         }
       case ['CLOSE', final String id, ...]:
@@ -422,13 +454,20 @@ class MockRelay {
       client.send(['OK', event.id, false, reason]);
       return;
     }
-    if (events.any((stored) => stored.id == event.id)) {
-      client.send(['OK', event.id, true, 'duplicate: already have this event']);
-      return;
-    }
     final outdated = _outdated(event);
     if (outdated != null) {
       client.send(['OK', event.id, false, outdated]);
+      return;
+    }
+    if (_isStored(event)) {
+      if (answerEvents) {
+        client.send([
+          'OK',
+          event.id,
+          true,
+          'duplicate: already have this event',
+        ]);
+      }
       return;
     }
     if (answerEvents) client.send(['OK', event.id, true, '']);
@@ -487,10 +526,8 @@ class MockRelay {
   }
 
   /// NIP-42: within about ten minutes of now
-  static bool _isRecent(Nip01Event event) {
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    return (now - event.createdAt).abs() <= 600;
-  }
+  static bool _isRecent(Nip01Event event) =>
+      (_now() - event.createdAt).abs() <= 600;
 
   void _onNegOpen(
     MockRelayClient client,
@@ -549,8 +586,7 @@ class MockRelay {
   List<Nip01Event> _matching(List<Filter> filters) {
     final found = <String, Nip01Event>{};
     for (final filter in filters) {
-      var matching = matchingEvents(filter)
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      var matching = matchingEvents(filter)..sort(newestFirst);
       final limit = filter.limit;
       if (limit != null) matching = matching.take(limit).toList();
       for (final event in matching) {

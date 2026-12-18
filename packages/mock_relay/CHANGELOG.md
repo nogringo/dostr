@@ -10,10 +10,15 @@
  - A NEG-OPEN reconciles against the stored events its filter matches, and a NEG-MSG under an id that is not open gets a NEG-ERR. `negentropyItems` is gone.
  - A NEG-OPEN or a NEG-MSG whose ranges all match gets a NEG-MSG of the version byte alone, where it went unanswered and left a client that was already in sync to time out.
  - `MockRemoteSigner` listens through `MockRelay.addEventListener`, and leaves `onEvent` to the test.
- - A message the relay cannot read, such as a REQ without an id, an EVENT that is not an event, an unknown verb or a binary frame, gets a NOTICE, where it threw or went unanswered. `received` leaves it out.
+ - A message the relay cannot read, such as a REQ without an id or without a filter, an EVENT that is not an event, an unknown verb or a binary frame, gets a NOTICE, where it threw or went unanswered. `received` leaves it out.
  - An EVENT that loses to a newer stored version of it gets an OK false and does not reach `onEvent`, where it got an OK true and did.
  - A kind 5 deletes by `a` tag too, and leaves the other kind 5s alone. While it is stored, what it deleted is refused when sent again, where it came back. The rules are those of `dostr_event_store`.
  - An AUTH whose `created_at` is more than ten minutes from now is refused.
  - `MockRelay.stop` during a handshake that `delayConnection` holds refuses the socket, where it threw.
  - `MockRemoteSigner` ignores a request it cannot decrypt, where it threw.
+ - `answerEvents: false` leaves an EVENT the relay already has without its OK too, where a client that sent one again got an OK true.
+ - A REQ gets the lower id first among the events of one `created_at`, so its `limit` keeps the ones NIP-01 names, where it kept the first ones stored.
+ - `start` and `publish` do not store again an event that is already stored, where `events` held it twice.
+ - An EVENT past its `expiration` is refused (NIP-40). A stored event is no longer served once it expires, and no longer refuses an older version of it or what it deleted.
+ - The port of a `url` read before `start` is one nothing listens on, below the ports an OS gives on its own, where it was any port from 20000 to 59999, taken or not.
  - Removed `challengeOnRefusal`, `unansweredAuths`, `rejectFirstEvents`, `maxEventsPerRequest`, `onConnect`, `totalRequestedSubscriptionCount`, `connectionsThatRequested`, `subscriptionsAuthenticatedAs`, `subscriptionsRequestedOutside`, `eventsAuthenticatedAs`, `eventsNotAuthenticatedAs`, `MockRelayClient.requestedIds`, `MockRelayClient.sendRaw` and the `get_relays` answer of `MockRemoteSigner`, which nothing used.

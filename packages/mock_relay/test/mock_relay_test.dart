@@ -360,6 +360,88 @@ void main() {
       expect(duplicate[2], isTrue);
       expect(reader.eventsOf(id), hasLength(1));
     });
+
+    test('a duplicate EVENT gets no OK while answerEvents is false', () async {
+      final relay = MockRelay(answerEvents: false);
+      await relay.start();
+      addTearDown(relay.stop);
+      final client = await Client.connect(relay);
+      final event = note();
+
+      client.send(['EVENT', event.toJson()]);
+      client.send(['EVENT', event.toJson()]);
+      await client.roundTrip();
+
+      expect(relay.events, hasLength(1));
+      expect(client.messages.where((m) => m[0] == 'OK'), isEmpty);
+    });
+
+    test('an event a test gives again is not stored again', () async {
+      final event = note();
+      final relay = await startRelay(events: [event]);
+      final client = await Client.connect(relay);
+      final id = await client.subscribe(Filter(authors: [alice]));
+
+      relay.publish(event);
+      await client.roundTrip();
+      expect(client.eventsOf(id), hasLength(1));
+
+      await relay.stop();
+      await relay.start(events: [event]);
+      expect(relay.events, hasLength(1));
+    });
+
+    test('a limit keeps the lower ids of one created_at', () async {
+      final events = [for (var i = 0; i < 10; i++) note(content: 'note $i')];
+      final relay = await startRelay(events: events);
+      final client = await Client.connect(relay);
+
+      final received = await client.query(Filter(limit: 3));
+
+      final ids = events.map((e) => e.id).toList()..sort();
+      expect(received.map((e) => e.id), ids.take(3));
+    });
+  });
+
+  group('expiration', () {
+    const expired = [
+      ['expiration', '1'],
+    ];
+
+    test('an EVENT past its expiration is refused', () async {
+      final relay = await startRelay();
+      final client = await Client.connect(relay);
+
+      final ok = await client.publish(note(tags: expired));
+
+      expect(ok.sublist(2), [false, 'invalid: event expired']);
+      expect(relay.events, isEmpty);
+    });
+
+    test('a stored event that expired is no longer served', () async {
+      final relay = await startRelay();
+      relay.events.add(note(tags: expired));
+      final client = await Client.connect(relay);
+
+      expect(await client.query(Filter(authors: [alice])), isEmpty);
+    });
+
+    test('a deletion that expired no longer refuses its target', () async {
+      final mine = note();
+      final relay = await startRelay();
+      relay.events.add(
+        note(
+          kind: 5,
+          tags: [
+            ['e', mine.id],
+            ...expired,
+          ],
+        ),
+      );
+      final client = await Client.connect(relay);
+
+      expect((await client.publish(mine))[2], isTrue);
+    });
   });
 
   group('what a client sends', () {
@@ -432,13 +514,14 @@ void main() {
 
       client.send(['REQ']);
       client.send(['EVENT', <String, dynamic>{}]);
+      client.send(['REQ', 'sub']);
       client.send(['REQ', 'sub', 'not a filter']);
       client.send(['COUNT', 'sub', <String, dynamic>{}]);
       client._socket.add('not json');
       client._socket.add([1, 2, 3]);
       await client.roundTrip();
 
-      expect(client.messages.where((m) => m[0] == 'NOTICE'), hasLength(6));
+      expect(client.messages.where((m) => m[0] == 'NOTICE'), hasLength(7));
       expect(relay.received('EVENT'), isEmpty);
       expect(relay.received('REQ'), hasLength(1), reason: 'the round trip');
     });
@@ -754,6 +837,27 @@ void main() {
 
       await expectLater(relay.start(), throwsA(isA<SocketException>()));
       expect(relay.url, url, reason: 'it did not move to another port');
+    });
+
+    test('the port of a url is free and not one an OS gives', () async {
+      final taken = <int>{};
+      for (var port = 20000; port < 32768; port += 199) {
+        try {
+          addTearDown(
+            (await ServerSocket.bind(InternetAddress.loopbackIPv4, port)).close,
+          );
+          taken.add(port);
+        } on SocketException {
+          // something else listens there, which a relay avoids as well
+        }
+      }
+
+      final ports = {
+        for (var i = 0; i < 4000; i++) Uri.parse(MockRelay().url).port,
+      };
+
+      expect(ports.intersection(taken), isEmpty);
+      expect(ports.every((port) => port >= 20000 && port < 32768), isTrue);
     });
   });
 }
