@@ -276,7 +276,7 @@ void main() {
           ),
         );
 
-        expect(await stream.expand((chunk) => chunk.data).toList(), data);
+        expect(await stream.data.expand((chunk) => chunk).toList(), data);
         expect(renewals, 1);
         expect(server.signedEventIds, hasLength(2));
         expect(server.countRequests(method: 'GET'), 2);

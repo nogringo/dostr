@@ -112,6 +112,9 @@ An operation waiting on a signer, on relays or on the `AuthHandler` ends once th
 `blossom.close()` ends what is in flight and closes the client it made.
 A client you gave it stays open, since it is yours to close.
 
+In a browser, the client `Blossom` makes hands an upload to the browser chunk by chunk, and reports the progress the browser gives.
+A client you gave it sends the uploads too, its own way: the `BrowserClient` of `package:http` reads a whole body into memory before it sends anything, so the progress then says what was read, not what went out.
+
 ## Errors
 
 A read that no server served (`getBlob`, `checkBlob`, `getBlobStream`, `downloadBlobToFile`, `listBlobs`) throws a `BlossomRequestException`.
@@ -134,7 +137,7 @@ A server that serves anything else fails with a `BlossomHashMismatchException`: 
 An operation with no server to talk to throws a `BlossomNoServerListException` before sending anything: the user has no server list (kind `10063`), or one without a server url `BlossomServerUrl.tryParse` accepts, or the call named no server url it accepts and no pubkey to read a list for.
 Its `pubkey` says whose list is missing.
 
-Writes report each server in their results instead: `BlobUploadResult` and `BlobDeleteResult` say whether that server succeeded, and why not.
+Writes report each server in their results instead: `BlobUploadResult` and `BlobDeleteResult` say whether that server succeeded, and why not, with the `statusCode` it answered and the `reason` of its `X-Reason` header.
 A write never throws for a server that failed, not even when they all did, so check `success`.
 An upload succeeded only when the server answered with the blob it holds: a 2xx answer that describes no blob, or another blob than the one sent, is a failure.
 
@@ -160,7 +163,8 @@ final response = await blossom.getBlob(
 | `AuthPolicy.require(a)` | the signed event on the first request | who you are, as soon as you ask it for anything |
 
 The account does not have to be one of `accounts`.
-`allow` costs a refused HTTP round trip, and for an upload a body sent twice, so prefer `require` when the server is known to ask.
+`allow` costs a refused HTTP round trip, so prefer `require` when the server is known to ask.
+For an upload that round trip carries the body, which is then sent twice, unless the server was [asked first](#uploadblob).
 If `require` names an account that cannot sign, nothing is sent and the call throws `BlossomAuthUnavailableException`.
 
 Without `auth`, reads stay anonymous, and everything else but a deletion authorises as a throwaway key.
@@ -202,7 +206,9 @@ final blossom = Blossom(
 ```
 
 A Cashu payment answers `BlossomPayment.cashu(token)`, with a serialized `cashuB` token.
-The handler is asked once per request, and an upload sends its body again with the proof.
+The handler is asked once per request.
+An upload sends its body again with the proof, unless the server was [asked first](#uploadblob): the body then goes out once, with the proof.
+The `method` and the `url` of the `BlossomPaymentRequest` are those of the request the proof goes out with.
 Without a handler, such a server refused the request: the 402 is in the `BlossomRequestException` of a read and in the result of a write.
 
 `checkUpload` and `checkBlob` pay nothing.
@@ -248,6 +254,8 @@ A server named without a scheme is tried over https, and over http once every ht
 
 Not every http url holding a sha256 names a blob: a NIP-96 url holds the hash of the original file, and serves another.
 So once no server served the blob, `download` and `downloadToFile` fetch the url as it is, like any other url, and what it serves is not checked.
+`BlobResponse.verified` says which it was: true for bytes that hashed to the sha256 of the url, false for a url fetched as it is.
+`downloadToFile` completes with the same answer.
 When the bytes must be those of the blob, pass `strict: true`: the url then gives that blob or fails, as `Blossom.getBlob` does.
 A `blossom:` URI names nothing to fetch, so it only ever gives the blob.
 
@@ -272,6 +280,11 @@ Uploads a blob.
 A server that says it takes `PUT /<sha256>` (BUD-13) is sent the blob there, and any other on `PUT /upload` (BUD-02).
 Each server is asked what it takes with an `OPTIONS` request, once an hour.
 With `serverMediaOptimisation`, the `/media` endpoint is used (BUD-05), and the server's hash differs from the original.
+
+A blob of 1 MiB or more is first described to a server that says it answers `HEAD /upload` (BUD-06), or `HEAD /media`.
+A server that would refuse it, for its size or its type for instance, is not sent it: the result carries the status of that answer.
+A server that wants an authorization or a payment gets it with the blob, so the body goes out once.
+A smaller blob is sent at once, since sending it again costs less than asking first.
 
 With `UploadStrategy.mirrorAfterSuccess`, the other servers mirror the blob the first one answered with.
 A server that could not mirror it, for want of BUD-04 or because it could not reach the first server, is sent the blob instead.
@@ -318,6 +331,7 @@ Stream<BlobUploadProgress> uploadBlobFromFile({
 ### uploadBlobFromStream
 
 Uploads the `contentLength` bytes `openRead` reads, on every platform, without holding them in memory.
+In a browser each chunk is handed to the browser as it is read, unless you gave `Blossom` an [HTTP client](#http-client) of your own.
 It takes what a file picker gives, such as `PlatformFile.readAsByteStream` of `file_picker` or `XFile.openRead`:
 
 ```dart
@@ -328,7 +342,7 @@ final progress = blossom.uploadBlobFromStream(
 );
 ```
 
-`openRead` must read the same bytes from the start on every call: once to hash them, unless `precomputedSha256` is given, then once per server, and once more when a server asks the upload to authorise itself.
+`openRead` must read the same bytes from the start on every call: once to hash them, unless `precomputedSha256` is given, then once per server, and once more when a server refuses the body it was sent for want of an authorization or of a payment.
 Hashing fails with an `ArgumentError` when it reads another length than `contentLength`.
 
 ```dart
@@ -370,6 +384,7 @@ Future<List<BlobUploadCheck>> checkUpload({
 ### getBlob
 
 Downloads the blob, falling back to the next server when one does not have it, is offline, or serves other bytes.
+The bytes hashed to `sha256`, so the blob is always `verified`.
 
 ```dart
 Future<BlobResponse> getBlob({
@@ -417,10 +432,18 @@ Future<String> checkBlob({
 ### getBlobStream
 
 Like `getBlob`, but streams the data in the chunks the server sends, read as you read them, which helps with large files such as videos.
-The bytes are checked once they were all read, so other bytes end the stream with a `BlossomHashMismatchException` rather than fall back to the next server.
+The `BlobStream` gives the `mimeType` and the `contentLength` the server announced, and the bytes as `data`.
+The bytes are checked once they were all read, so other bytes end `data` with a `BlossomHashMismatchException` rather than fall back to the next server.
 
 ```dart
-Future<Stream<BlobResponse>> getBlobStream({
+final blob = await blossom.getBlobStream(sha256: hash, serverUrls: servers);
+await for (final chunk in blob.data) {
+  // ...
+}
+```
+
+```dart
+Future<BlobStream> getBlobStream({
   required String sha256,
   AuthPolicy? auth,
   List<String>? serverUrls,
@@ -434,25 +457,24 @@ Future<Stream<BlobResponse>> getBlobStream({
 Lists the blobs a pubkey uploaded, as the first server that answers knows them (BUD-12).
 The endpoint is optional and unrecommended, so many servers do not have it.
 
-A page holds at most `limit` blobs, the latest upload first.
-For the next page, give the sha256 of the last blob as `cursor` and the server that answered as `serverUrls`, since another server would not know that blob:
+A `BlobListPage` holds at most `limit` blobs, the latest upload first, and names the server that answered.
+For the next page, give its `nextCursor` as `cursor` and its `serverUrl` as `serverUrls`, since another server would not know the blob the cursor names:
 
 ```dart
-final server = ['https://cdn.example.com'];
-var page = await blossom.listBlobs(pubkey: pubkey, serverUrls: server, limit: 100);
-while (page.isNotEmpty) {
+var page = await blossom.listBlobs(pubkey: pubkey, limit: 100);
+while (page.blobs.isNotEmpty) {
   // ...
   page = await blossom.listBlobs(
     pubkey: pubkey,
-    serverUrls: server,
+    serverUrls: [page.serverUrl],
     limit: 100,
-    cursor: page.last.sha256,
+    cursor: page.nextCursor,
   );
 }
 ```
 
 ```dart
-Future<List<BlobDescriptor>> listBlobs({
+Future<BlobListPage> listBlobs({
   required String pubkey,
   List<String>? serverUrls,
   AuthPolicy? auth,
@@ -498,6 +520,7 @@ Future<List<BlobUploadResult>> mirrorToServers({
 ### directDownload
 
 Downloads any url, without Blossom.
+Nothing checks what it serves, so the `BlobResponse` is not `verified`.
 `directDownloadToFile` writes it to a file.
 
 ```dart
@@ -510,9 +533,10 @@ Future<BlobResponse> directDownload({
 ### report
 
 The report is a signed event in the request body, so `never()` signs it with a throwaway key rather than sending nothing.
+A server that refuses the report makes it throw an `HttpRequestException`, with the status it answered.
 
 ```dart
-Future<int> report({
+Future<void> report({
   required String sha256,
   required String eventId,
   required String reportType,

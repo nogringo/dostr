@@ -5,22 +5,14 @@ import '../../domain_layer/entities/file_hash_progress.dart';
 /// Reads and writes files, with `dart:io` on native platforms and with the
 /// browser's download in a browser.
 abstract class FileIO {
-  /// Reads the file in chunks of [chunkSize] bytes.
-  Stream<Uint8List> readFileAsStream(String filePath, {int chunkSize = 8192});
-
-  /// Writes [data] to the file, which is created or replaced.
-  Future<void> writeFile(String filePath, Uint8List data);
+  /// Reads the file in chunks.
+  Stream<List<int>> readFileAsStream(String filePath);
 
   /// Writes [dataStream] to the file, which is created or replaced.
   Future<void> writeFileStream(String filePath, Stream<Uint8List> dataStream);
 
   /// The size of the file in bytes.
   Future<int> getFileSize(String filePath);
-
-  Future<bool> fileExists(String filePath);
-
-  /// Reads the whole file into memory.
-  Future<Uint8List> readFile(String filePath);
 
   /// Hashes the file, reading it in chunks, and reports the progress. The
   /// last event carries [FileHashProgress.hash].

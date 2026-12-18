@@ -14,6 +14,10 @@ import '../../../domain_layer/repositories/blossom_repository.dart';
 import '../../http/blossom_http.dart';
 import 'blossom_requests.dart';
 
+/// From this size on, sending the blob twice costs more than asking first
+/// whether the server would take it.
+const _checkFirstThreshold = 1024 * 1024;
+
 BlobUploadResult _uploadFailure(BlossomServerUrl serverUrl, Object error) =>
     BlobUploadResult(
       serverUrl: serverUrl,
@@ -386,12 +390,10 @@ class BlossomUploads {
           sha256,
           abort,
         )).contains('PUT');
+    final checked = serverMediaOptimisation ? 'media' : 'upload';
     final endpoint = byPath
         ? blobEndpoint(serverUrl, sha256)
-        : serverEndpoint(
-            serverUrl,
-            serverMediaOptimisation ? 'media' : 'upload',
-          );
+        : serverEndpoint(serverUrl, checked);
 
     Stream<UploadProgress> send(Map<String, String> credentials) =>
         _http.putStream(
@@ -410,6 +412,18 @@ class BlossomUploads {
 
     abort.throwIfAborted();
     final credentials = _requests.credentials(authorization, serverUrl);
+    if (contentLength >= _checkFirstThreshold) {
+      await _checkBeforeSending(
+        serverUrl: serverUrl,
+        checked: checked,
+        upload: endpoint,
+        credentials: credentials,
+        sha256: sha256,
+        contentLength: contentLength,
+        contentType: contentType,
+        abort: abort,
+      );
+    }
     while (true) {
       final caught = _Caught();
       // the body is read from scratch each time, so progress starts over
@@ -418,6 +432,59 @@ class BlossomUploads {
       if (error == null) return;
       if (!await credentials.renewAfter(error)) caught.raise();
       abort.throwIfAborted();
+    }
+  }
+
+  /// Asks [serverUrl] whether it would take the upload before the body goes
+  /// out, when it says it answers `HEAD /[checked]` [BUD-06]. A refusal
+  /// [credentials] can answer, with an authorization or a payment, is
+  /// answered here, so the body is sent once. Any other one throws: the
+  /// upload would be refused the same.
+  Future<void> _checkBeforeSending({
+    required BlossomServerUrl serverUrl,
+    required String checked,
+    required Uri upload,
+    required BlossomCredentials credentials,
+    required String sha256,
+    required int contentLength,
+    required String? contentType,
+    required OperationAbort abort,
+  }) async {
+    final methods = await _requests.endpointMethodsOf(
+      serverUrl,
+      checked,
+      abort,
+    );
+    if (!methods.contains('HEAD')) return;
+
+    while (true) {
+      abort.throwIfAborted();
+      try {
+        await _http.head(
+          url: serverEndpoint(serverUrl, checked),
+          headers: {
+            ...uploadCheckHeaders(
+              sha256: sha256,
+              contentLength: contentLength,
+              contentType: contentType,
+            ),
+            ...credentials.headers,
+          },
+          abortTrigger: abort.trigger,
+        );
+        return;
+      } catch (error) {
+        final status = statusCodeOf(error);
+        // it said it answers and does not, so the upload itself will tell
+        if (status == 404 || status == 405) return;
+        final renewed = await credentials.renewAfter(
+          error,
+          paying: (method: 'PUT', url: upload),
+        );
+        if (!renewed) rethrow;
+        // a HEAD is not asked again with the proof of a payment [BUD-07]
+        if (status == 402) return;
+      }
     }
   }
 

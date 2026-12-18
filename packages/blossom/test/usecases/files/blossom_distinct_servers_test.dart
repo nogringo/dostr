@@ -174,4 +174,12 @@ void main() {
       'GET b.example/list/$_owner',
     ]);
   });
+
+  test('a listing names the server that answered', () async {
+    final page = await blossom.listBlobs(pubkey: _owner);
+
+    expect(page.serverUrl, 'https://b.example');
+    expect(page.blobs, isEmpty);
+    expect(page.nextCursor, isNull);
+  });
 }

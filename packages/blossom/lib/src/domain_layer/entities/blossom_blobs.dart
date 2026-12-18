@@ -131,26 +131,70 @@ class BlobDeleteResult {
   final bool success;
   final String? error;
 
+  /// HTTP status the server refused the deletion with, such as 403 for a
+  /// blob somebody else uploaded. Null when it succeeded, and when no answer
+  /// came back, see [error].
+  final int? statusCode;
+
+  /// the server's `X-Reason` header, to show the user but never to branch on
+  /// [BUD-01]
+  final String? reason;
+
   BlobDeleteResult({
     required this.serverUrl,
     required this.success,
     this.error,
+    this.statusCode,
+    this.reason,
   });
 }
 
-/// Response of a blob download
+/// A downloaded blob, or what a url fetched as it is served.
 class BlobResponse {
   final Uint8List data;
   final String? mimeType;
   final int? contentLength;
-  final String? contentRange;
+
+  /// whether [data] hashed to the sha256 that was asked for. False for a url
+  /// fetched as it is, which nothing checks.
+  final bool verified;
 
   BlobResponse({
     required this.data,
     this.mimeType,
     this.contentLength,
-    this.contentRange,
+    this.verified = false,
   });
+}
+
+/// A blob as a server sends it, see `Blossom.getBlobStream`.
+class BlobStream {
+  /// The bytes of the blob, in the chunks the server sends, read as the
+  /// listener reads them. Ends with a `BlossomHashMismatchException` when
+  /// they do not hash to the sha256 that was asked for.
+  final Stream<Uint8List> data;
+  final String? mimeType;
+
+  /// the size the server said the blob has, null when it gave none
+  final int? contentLength;
+
+  BlobStream({required this.data, this.mimeType, this.contentLength});
+}
+
+/// A page of the blobs a server lists for a pubkey [BUD-12].
+class BlobListPage {
+  /// the server that answered, the only one to ask for the next page: another
+  /// would not know the blob [nextCursor] names
+  final BlossomServerUrl serverUrl;
+
+  /// the blobs of the page, the latest upload first
+  final List<BlobDescriptor> blobs;
+
+  BlobListPage({required this.serverUrl, required this.blobs});
+
+  /// the `cursor` the next page is asked with, null when this page is empty,
+  /// which makes it the last
+  String? get nextCursor => blobs.lastOrNull?.sha256;
 }
 
 /// The NIP-94 metadata a server gives with a blob descriptor [BUD-08]. It is

@@ -11,12 +11,7 @@ class NativeFileIO implements FileIO {
   }
 
   @override
-  Stream<Uint8List> readFileAsStream(String filePath, {int chunkSize = 8192}) {
-    throw UnimplementedError();
-  }
-
-  @override
-  Future<void> writeFile(String filePath, Uint8List data) {
+  Stream<List<int>> readFileAsStream(String filePath) {
     throw UnimplementedError();
   }
 
@@ -27,16 +22,6 @@ class NativeFileIO implements FileIO {
 
   @override
   Future<int> getFileSize(String filePath) {
-    throw UnimplementedError();
-  }
-
-  @override
-  Future<bool> fileExists(String filePath) {
-    throw UnimplementedError();
-  }
-
-  @override
-  Future<Uint8List> readFile(String filePath) {
     throw UnimplementedError();
   }
 
@@ -58,12 +43,7 @@ class WebFileIO implements FileIO {
   }
 
   @override
-  Stream<Uint8List> readFileAsStream(String filePath, {int chunkSize = 8192}) {
-    throw UnimplementedError();
-  }
-
-  @override
-  Future<void> writeFile(String filePath, Uint8List data) {
+  Stream<List<int>> readFileAsStream(String filePath) {
     throw UnimplementedError();
   }
 
@@ -74,16 +54,6 @@ class WebFileIO implements FileIO {
 
   @override
   Future<int> getFileSize(String filePath) {
-    throw UnimplementedError();
-  }
-
-  @override
-  Future<bool> fileExists(String filePath) {
-    throw UnimplementedError();
-  }
-
-  @override
-  Future<Uint8List> readFile(String filePath) {
     throw UnimplementedError();
   }
 

@@ -44,6 +44,17 @@ Uri serverEndpoint(BlossomServerUrl serverUrl, String path) =>
 Uri blobEndpoint(BlossomServerUrl serverUrl, String sha256) =>
     serverEndpoint(serverUrl, sha256.toLowerCase());
 
+/// what `HEAD /upload` is told of the blob an upload would send [BUD-06]
+Map<String, String> uploadCheckHeaders({
+  required String sha256,
+  required int contentLength,
+  String? contentType,
+}) => {
+  'X-SHA-256': sha256.toLowerCase(),
+  'X-Content-Length': '$contentLength',
+  'X-Content-Type': ?contentType,
+};
+
 /// the status a server answered [error] with, null when no answer came back
 int? statusCodeOf(Object error) =>
     error is HttpRequestException ? error.statusCode : null;
@@ -75,7 +86,13 @@ class BlossomCredentials {
 
   /// Whether the request [error] refused may be sent again, with another
   /// authorization or with a payment. Each is tried once.
-  Future<bool> renewAfter(Object error) async {
+  ///
+  /// [paying] names the request a payment is for when it is not the one
+  /// refused: a `HEAD` says what the request that follows costs [BUD-07].
+  Future<bool> renewAfter(
+    Object error, {
+    ({String method, Uri url})? paying,
+  }) async {
     if (error is! HttpRequestException) return false;
 
     if (_isAuthRefusal(error)) {
@@ -100,8 +117,8 @@ class BlossomCredentials {
     _payment = await handler(
       BlossomPaymentRequest(
         serverUrl: _serverUrl,
-        method: error.method,
-        url: error.uri,
+        method: paying?.method ?? error.method,
+        url: paying?.url ?? error.uri,
         cashu: cashu,
         lightning: lightning,
         reason: error.headers['x-reason'],
@@ -118,9 +135,9 @@ class BlossomRequests {
   final BlossomHttp _http;
   final BlossomPaymentHandler? _paymentHandler;
 
-  /// the methods each server said it supports on `/<sha256>`, and when
-  final Map<BlossomServerUrl, ({DateTime asked, Set<String> methods})>
-  _blobMethods = {};
+  /// the methods each server said it supports on an endpoint, and when
+  final Map<(BlossomServerUrl, String), ({DateTime asked, Set<String> methods})>
+  _supported = {};
 
   /// [paymentHandler] pays a server that answers 402 [BUD-07]. Without one,
   /// such a server refused the request.
@@ -166,8 +183,32 @@ class BlossomRequests {
     BlossomServerUrl serverUrl,
     String sha256,
     OperationAbort abort,
+  ) =>
+      _methodsOf(serverUrl, '<sha256>', blobEndpoint(serverUrl, sha256), abort);
+
+  /// The HTTP methods [serverUrl] says it supports on `/[endpoint]`, such as
+  /// `upload` [BUD-01], none when it does not answer the question.
+  Future<Set<String>> endpointMethodsOf(
+    BlossomServerUrl serverUrl,
+    String endpoint,
+    OperationAbort abort,
+  ) => _methodsOf(
+    serverUrl,
+    endpoint,
+    serverEndpoint(serverUrl, endpoint),
+    abort,
+  );
+
+  /// What [serverUrl] answers `OPTIONS [url]` with, believed for
+  /// [_featuresLifetime] under [endpoint], the name every url of that
+  /// endpoint shares.
+  Future<Set<String>> _methodsOf(
+    BlossomServerUrl serverUrl,
+    String endpoint,
+    Uri url,
+    OperationAbort abort,
   ) async {
-    final known = _blobMethods[serverUrl];
+    final known = _supported[(serverUrl, endpoint)];
     if (known != null &&
         DateTime.now().difference(known.asked) < _featuresLifetime) {
       return known.methods;
@@ -177,7 +218,7 @@ class BlossomRequests {
     Set<String> methods;
     try {
       final response = await _http.options(
-        url: blobEndpoint(serverUrl, sha256),
+        url: url,
         abortTrigger: abort.trigger,
       );
       final allow = _methods(response.headers['allow']);
@@ -195,7 +236,10 @@ class BlossomRequests {
       // no answer says nothing about the server, so it is asked again
       return const {};
     }
-    _blobMethods[serverUrl] = (asked: DateTime.now(), methods: methods);
+    _supported[(serverUrl, endpoint)] = (
+      asked: DateTime.now(),
+      methods: methods,
+    );
     return methods;
   }
 }

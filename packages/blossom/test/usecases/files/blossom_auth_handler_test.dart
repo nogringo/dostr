@@ -162,7 +162,7 @@ void main() {
         serverUrls: [urlA],
         auth: AuthPolicy.allow(account),
       );
-      await stream.drain<void>();
+      await stream.data.drain<void>();
 
       expect(asked, [(urlA, key.publicKey)]);
     });

@@ -256,9 +256,9 @@ void main() {
         serverUrls: [url],
         auth: AuthPolicy.allow(refusingOther),
       );
-      final chunks = await stream.toList();
+      final chunks = await stream.data.toList();
 
-      expect(chunks.map((c) => utf8.decode(c.data)).join(), utf8.decode(data));
+      expect(chunks.map(utf8.decode).join(), utf8.decode(data));
       expect(
         refusing.countRequests(hasAuth: false),
         1,
@@ -273,7 +273,7 @@ void main() {
 
     setUp(() async => sha256 = await seed('reported blob'));
 
-    Future<int> report({AuthPolicy? auth, String? to}) => client.report(
+    Future<void> report({AuthPolicy? auth, String? to}) => client.report(
       sha256: sha256,
       eventId: 'e' * 64,
       reportType: 'malware',

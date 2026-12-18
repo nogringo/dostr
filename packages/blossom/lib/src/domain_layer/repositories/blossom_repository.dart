@@ -23,8 +23,8 @@ abstract class BlossomRepository {
   /// Uploads the blob [sha256] with [strategy], and reports the progress.
   ///
   /// [dataStreamFactory] must be able to produce the body more than once: it
-  /// is called once per server, and once more each time a server asks the
-  /// upload to authorise or to pay for itself.
+  /// is called once per server, and once more each time a server refuses the
+  /// body it was sent for want of an authorization or of a payment.
   ///
   /// A server that takes `PUT /<sha256>` [BUD-13] is sent the blob there, and
   /// any other on `PUT /upload` [BUD-02]. With [serverMediaOptimisation] the
@@ -36,6 +36,11 @@ abstract class BlossomRepository {
   /// [serverMediaOptimisation] upload needs it: a mirror wants an `upload`
   /// event naming the hash the server answered with, not the `media` one
   /// naming the hash that was sent.
+  ///
+  /// A blob of 1 MiB or more is first described to a server that says it
+  /// answers `HEAD /upload` [BUD-06], which spares sending it to one that
+  /// would refuse it, and sending it twice to one that wants an
+  /// authorization or a payment.
   ///
   /// A 2xx answer is a success only when it describes the blob, and that
   /// blob is [sha256] unless [serverMediaOptimisation] made another.
@@ -83,7 +88,8 @@ abstract class BlossomRepository {
   });
 
   /// Gets the blob from the first server that serves it, or throws a
-  /// [BlossomRequestException].
+  /// [BlossomRequestException]. Its bytes hashed to [sha256], so it is
+  /// [BlobResponse.verified].
   ///
   /// A server whose bytes do not hash to [sha256] fails with a
   /// [BlossomHashMismatchException].
@@ -120,7 +126,8 @@ abstract class BlossomRepository {
     Future<void>? abortTrigger,
   });
 
-  /// Downloads [url] as it is, without Blossom.
+  /// Downloads [url] as it is, without Blossom. Nothing checks what it
+  /// serves, so the answer is not [BlobResponse.verified].
   Future<BlobResponse> directDownload({
     required Uri url,
     Future<void>? abortTrigger,
@@ -136,9 +143,9 @@ abstract class BlossomRepository {
   /// Streams the blob from the first server that has it, in the chunks the
   /// server sends, read as the caller reads them.
   ///
-  /// The stream ends with a [BlossomHashMismatchException] when the bytes do
-  /// not hash to [sha256].
-  Future<Stream<BlobResponse>> getBlobStream({
+  /// [BlobStream.data] ends with a [BlossomHashMismatchException] when the
+  /// bytes do not hash to [sha256].
+  Future<BlobStream> getBlobStream({
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
@@ -149,8 +156,9 @@ abstract class BlossomRepository {
   /// knows them, or throws a [BlossomRequestException] [BUD-12].
   ///
   /// A page holds at most [limit] blobs, the latest upload first, and starts
-  /// after the blob whose sha256 is [cursor].
-  Future<List<BlobDescriptor>> listBlobs({
+  /// after the blob whose sha256 is [cursor]. It names the server that
+  /// answered, which the next page is asked from.
+  Future<BlobListPage> listBlobs({
     required String pubkey,
     required List<BlossomServerUrl> serverUrls,
     String? cursor,
@@ -170,8 +178,9 @@ abstract class BlossomRepository {
   });
 
   /// Sends [reportEvent], a signed NIP-56 report of the blob [sha256], to
-  /// [serverUrl], and returns the HTTP status it answered with [BUD-09].
-  Future<int> report({
+  /// [serverUrl] [BUD-09]. Throws an `HttpRequestException` when the server
+  /// refused it.
+  Future<void> report({
     required String sha256,
     required Nip01Event reportEvent,
     required BlossomServerUrl serverUrl,

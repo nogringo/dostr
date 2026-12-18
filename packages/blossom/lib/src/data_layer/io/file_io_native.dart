@@ -28,17 +28,8 @@ Future<void> _release(Stream<Object?> stream) async {
 /// Works on: Windows, macOS, Linux, Android, iOS
 class NativeFileIO implements FileIO {
   @override
-  Stream<Uint8List> readFileAsStream(String filePath, {int chunkSize = 8192}) {
-    final file = File(filePath);
-    return file.openRead().map((chunk) => Uint8List.fromList(chunk));
-  }
-
-  @override
-  Future<void> writeFile(String filePath, Uint8List data) async {
-    final file = File(filePath);
-    await file.create(recursive: true);
-    await file.writeAsBytes(data);
-  }
+  Stream<List<int>> readFileAsStream(String filePath) =>
+      File(filePath).openRead();
 
   /// Writes to a temporary file renamed once complete, so a download that
   /// fails midway neither leaves a truncated file nor destroys the one that
@@ -71,18 +62,6 @@ class NativeFileIO implements FileIO {
   Future<int> getFileSize(String filePath) async {
     final file = File(filePath);
     return await file.length();
-  }
-
-  @override
-  Future<bool> fileExists(String filePath) async {
-    final file = File(filePath);
-    return await file.exists();
-  }
-
-  @override
-  Future<Uint8List> readFile(String filePath) async {
-    final file = File(filePath);
-    return await file.readAsBytes();
   }
 
   @override

@@ -56,6 +56,7 @@ void main() {
       );
 
       expect(blob.data, _blob);
+      expect(blob.verified, isTrue);
       expect(servers.requests, [
         'GET https://a.example/$_hash',
         'GET https://b.example/$_hash',
@@ -193,6 +194,17 @@ void main() {
     });
   });
 
+  test('a url that names no blob is not verified', () async {
+    const plain = 'https://example.com/.well-known/nostr.json';
+
+    final response = await _Servers(
+      serving: {plain},
+    ).files().download(url: plain);
+
+    expect(response.data, _other);
+    expect(response.verified, isFalse);
+  });
+
   group('an http url that looks like a blob url', () {
     final url = 'https://media.example/i/$_hash.jpg';
 
@@ -202,6 +214,7 @@ void main() {
       final response = await servers.files().download(url: url);
 
       expect(response.data, _other);
+      expect(response.verified, isFalse);
       expect(servers.requests, [
         'GET https://media.example/i/$_hash',
         'GET https://media.example/i/$_hash.jpg',
@@ -226,6 +239,7 @@ void main() {
       );
 
       expect(response.data, _blob);
+      expect(response.verified, isTrue);
     });
 
     test('fails as a blob when fetching it as it is fails too', () async {
@@ -246,11 +260,12 @@ void main() {
       addTearDown(() => dir.delete(recursive: true));
       final path = '${dir.path}/image.jpg';
 
-      await _Servers(
+      final verified = await _Servers(
         serving: {url},
       ).files().downloadToFile(url: url, outputPath: path);
 
       expect(File(path).readAsBytesSync(), _other);
+      expect(verified, isFalse);
     });
 
     test('is saved as it is when its server serves other bytes', () async {

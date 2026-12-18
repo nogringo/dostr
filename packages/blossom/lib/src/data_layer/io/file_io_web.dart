@@ -17,13 +17,8 @@ UnsupportedError _noFilePaths() => UnsupportedError(
 /// download, the path naming the file.
 class WebFileIO implements FileIO {
   @override
-  Stream<Uint8List> readFileAsStream(String filePath, {int chunkSize = 8192}) =>
+  Stream<List<int>> readFileAsStream(String filePath) =>
       Stream.error(_noFilePaths());
-
-  @override
-  Future<void> writeFile(String filePath, Uint8List data) async {
-    _download(filePath, Blob([data.toJS].toJS));
-  }
 
   /// Hands each chunk to the browser as it arrives, which keeps the blob out
   /// of the Dart heap and lets the browser spill it to disk. The download
@@ -42,12 +37,6 @@ class WebFileIO implements FileIO {
 
   @override
   Future<int> getFileSize(String filePath) async => throw _noFilePaths();
-
-  @override
-  Future<bool> fileExists(String filePath) async => throw _noFilePaths();
-
-  @override
-  Future<Uint8List> readFile(String filePath) async => throw _noFilePaths();
 
   @override
   Stream<FileHashProgress> computeFileHash(String filePath) =>

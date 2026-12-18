@@ -94,8 +94,8 @@ void main() {
       'a.example': _blob,
     }).getBlobStream(sha256: _hash, serverUrls: [_a]);
 
-    final chunks = await stream.toList();
-    expect(chunks.expand((chunk) => chunk.data), _blob);
+    final chunks = await stream.data.toList();
+    expect(chunks.expand((chunk) => chunk), _blob);
   });
 
   test('a stream of other bytes ends with a mismatch', () async {
@@ -104,7 +104,7 @@ void main() {
     }).getBlobStream(sha256: _hash, serverUrls: [_a]);
 
     await expectLater(
-      stream.toList(),
+      stream.data.toList(),
       throwsA(isA<BlossomHashMismatchException>()),
     );
   });
@@ -115,7 +115,7 @@ void main() {
       'a.example': _blob,
     }, requests: requests).getBlobStream(sha256: _hash, serverUrls: [_a]);
 
-    await stream.drain<void>();
+    await stream.data.drain<void>();
     expect(requests, ['GET a.example']);
   });
 

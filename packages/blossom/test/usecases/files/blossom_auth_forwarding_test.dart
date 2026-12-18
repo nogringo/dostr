@@ -97,7 +97,7 @@ void main() {
         auth: AuthPolicy.require(loggedAccount),
         serverUrls: [serverUrl],
       );
-      await stream.toList();
+      await stream.data.toList();
 
       final gets = server.requests.where((r) => r.method == 'GET').toList();
       expect(gets, hasLength(1));

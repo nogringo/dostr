@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../domain_layer/entities/http_request_exception.dart';
+import 'body_upload.dart';
 
 bool _isSuccessStatus(int statusCode) => statusCode >= 200 && statusCode < 300;
 
@@ -80,9 +81,13 @@ class _StreamedResponse extends http.StreamedResponse {
 /// an error.
 class BlossomHttp {
   final http.Client _client;
+  final BodyUpload? _bodyUpload;
   final Set<Completer<void>> _pending = {};
 
-  BlossomHttp(this._client);
+  /// [bodyUpload] sends the body of an upload in place of [_client], where
+  /// that client cannot stream one.
+  BlossomHttp(this._client, {BodyUpload? bodyUpload})
+    : _bodyUpload = bodyUpload;
 
   /// aborts every request still in flight. The client stays open: the app may
   /// share it through `http.runWithClient`
@@ -189,8 +194,9 @@ class BlossomHttp {
   }) => _send('DELETE', url, headers: headers, abortTrigger: abortTrigger);
 
   /// Uploads [body] without loading it into memory: the body is read as the
-  /// connection sends it. The upload starts on listen, and cancelling the
-  /// subscription aborts it. The last [UploadProgress] carries the response.
+  /// connection sends it, or handed to the browser chunk by chunk. The upload
+  /// starts on listen, and cancelling the subscription aborts it. The last
+  /// [UploadProgress] carries the response.
   Stream<UploadProgress> putStream({
     required Uri url,
     required Stream<List<int>> body,
@@ -203,33 +209,45 @@ class BlossomHttp {
 
     Future<void> upload() async {
       var sentBytes = 0;
+      void sent(int bytes) {
+        sentBytes = bytes;
+        // a client may still pull the body after an early response
+        if (progress.isClosed) return;
+        progress.add(
+          UploadProgress(sentBytes: bytes, totalBytes: contentLength),
+        );
+      }
+
       progress.add(UploadProgress(sentBytes: 0, totalBytes: contentLength));
       _pending.add(abort);
       try {
-        final request =
-            _UploadRequest(
-                'PUT',
-                url,
-                body.map((chunk) {
-                  sentBytes += chunk.length;
-                  // a client may still pull the body after an early response
-                  if (!progress.isClosed) {
-                    progress.add(
-                      UploadProgress(
-                        sentBytes: sentBytes,
-                        totalBytes: contentLength,
-                      ),
-                    );
-                  }
-                  return chunk;
-                }),
-                abortTrigger: abort.future,
-              )
-              ..headers.addAll(headers)
-              ..contentLength = contentLength;
-        final response = await http.Response.fromStream(
-          await _client.send(request),
-        );
+        final bodyUpload = _bodyUpload;
+        final http.Response response;
+        if (bodyUpload != null) {
+          response = await bodyUpload(
+            url: url,
+            body: body,
+            headers: headers,
+            abort: abort.future,
+            onSent: sent,
+          );
+        } else {
+          final request =
+              _UploadRequest(
+                  'PUT',
+                  url,
+                  body.map((chunk) {
+                    sent(sentBytes + chunk.length);
+                    return chunk;
+                  }),
+                  abortTrigger: abort.future,
+                )
+                ..headers.addAll(headers)
+                ..contentLength = contentLength;
+          response = await http.Response.fromStream(
+            await _client.send(request),
+          );
+        }
         if (!_isSuccessStatus(response.statusCode)) {
           throw _failure('PUT', response, url);
         }

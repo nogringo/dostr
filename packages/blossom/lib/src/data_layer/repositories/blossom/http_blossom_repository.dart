@@ -18,6 +18,7 @@ import '../../../domain_layer/entities/file_hash_progress.dart';
 import '../../../domain_layer/entities/operation_abort.dart';
 import '../../../domain_layer/repositories/blossom_repository.dart';
 import '../../http/blossom_http.dart';
+import '../../http/body_upload.dart';
 import '../../io/file_io.dart';
 import 'blossom_requests.dart';
 import 'blossom_uploads.dart';
@@ -41,8 +42,8 @@ BlossomHashMismatchException? _mismatch(
 
 /// [chunks] of the blob [sha256] from [serverUrl], ending with a
 /// [BlossomHashMismatchException] when they hash to anything else
-Stream<BlobResponse> _verified(
-  Stream<BlobResponse> chunks,
+Stream<Uint8List> _verified(
+  Stream<Uint8List> chunks,
   String sha256,
   BlossomServerUrl serverUrl,
 ) {
@@ -57,7 +58,7 @@ Stream<BlobResponse> _verified(
   return chunks.transform(
     StreamTransformer.fromHandlers(
       handleData: (chunk, sink) {
-        hashing.add(chunk.data);
+        hashing.add(chunk);
         sink.add(chunk);
       },
       handleError: (error, stackTrace, sink) {
@@ -86,13 +87,15 @@ class HttpBlossomRepository implements BlossomRepository {
   int _aborts = 0;
 
   /// [paymentHandler] pays a server that answers 402 [BUD-07]. Without one,
-  /// such a server refused the request.
+  /// such a server refused the request. [bodyUpload] sends the body of an
+  /// upload in place of [client].
   factory HttpBlossomRepository({
     required http.Client client,
     required FileIO fileIO,
     BlossomPaymentHandler? paymentHandler,
+    BodyUpload? bodyUpload,
   }) {
-    final blossomHttp = BlossomHttp(client);
+    final blossomHttp = BlossomHttp(client, bodyUpload: bodyUpload);
     final requests = BlossomRequests(blossomHttp, paymentHandler);
     return HttpBlossomRepository._(
       blossomHttp,
@@ -163,8 +166,7 @@ class HttpBlossomRepository implements BlossomRepository {
 
     yield* uploadBlob(
       sha256: sha256,
-      dataStreamFactory: () =>
-          fileIO.readFileAsStream(filePath, chunkSize: 1024 * 1024),
+      dataStreamFactory: () => fileIO.readFileAsStream(filePath),
       contentLength: totalSize,
       serverUrls: serverUrls,
       contentType: contentType,
@@ -221,9 +223,11 @@ class HttpBlossomRepository implements BlossomRepository {
         (credentials) => _http.head(
           url: serverEndpoint(serverUrl, endpoint),
           headers: {
-            'X-SHA-256': sha256.toLowerCase(),
-            'X-Content-Length': '$contentLength',
-            'X-Content-Type': ?contentType,
+            ...uploadCheckHeaders(
+              sha256: sha256,
+              contentLength: contentLength,
+              contentType: contentType,
+            ),
             ...credentials,
           },
           abortTrigger: abort.trigger,
@@ -312,7 +316,7 @@ class HttpBlossomRepository implements BlossomRepository {
         data: data,
         mimeType: response.headers['content-type'],
         contentLength: int.tryParse(response.headers['content-length'] ?? ''),
-        contentRange: response.headers['content-range'] ?? '',
+        verified: true,
       );
     });
   }
@@ -343,7 +347,7 @@ class HttpBlossomRepository implements BlossomRepository {
   }
 
   @override
-  Future<Stream<BlobResponse>> getBlobStream({
+  Future<BlobStream> getBlobStream({
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
@@ -359,7 +363,7 @@ class HttpBlossomRepository implements BlossomRepository {
 
   /// The blob as [serverUrl] sends it, read as the caller reads, ending with
   /// a [BlossomHashMismatchException] when the bytes are not the blob.
-  Future<Stream<BlobResponse>> _blobStreamFrom(
+  Future<BlobStream> _blobStreamFrom(
     BlossomServerUrl serverUrl,
     String sha256,
     BlossomAuthorization authorization,
@@ -375,22 +379,15 @@ class HttpBlossomRepository implements BlossomRepository {
         abortTrigger: abort.trigger,
       ),
     );
-    return _verified(
-      response.stream.map(
-        (chunk) => BlobResponse(
-          data: _bytes(chunk),
-          mimeType: response.headers['content-type'],
-          contentLength: response.contentLength,
-          contentRange: response.headers['content-range'] ?? '',
-        ),
-      ),
-      sha256,
-      serverUrl,
+    return BlobStream(
+      data: _verified(response.stream.map(_bytes), sha256, serverUrl),
+      mimeType: response.headers['content-type'],
+      contentLength: response.contentLength,
     );
   }
 
   @override
-  Future<List<BlobDescriptor>> listBlobs({
+  Future<BlobListPage> listBlobs({
     required String pubkey,
     required List<BlossomServerUrl> serverUrls,
     String? cursor,
@@ -424,7 +421,10 @@ class HttpBlossomRepository implements BlossomRepository {
       );
 
       final List<dynamic> json = jsonDecode(response.body);
-      return json.map((j) => BlobDescriptor.fromJson(j)).toList();
+      return BlobListPage(
+        serverUrl: serverUrl,
+        blobs: json.map((j) => BlobDescriptor.fromJson(j)).toList(),
+      );
     });
   }
 
@@ -473,6 +473,8 @@ class HttpBlossomRepository implements BlossomRepository {
         serverUrl: serverUrl,
         success: false,
         error: e.toString(),
+        statusCode: statusCodeOf(e),
+        reason: reasonOf(e),
       );
     }
   }
@@ -487,7 +489,6 @@ class HttpBlossomRepository implements BlossomRepository {
       data: response.bodyBytes,
       mimeType: response.headers['content-type'],
       contentLength: int.tryParse(response.headers['content-length'] ?? ''),
-      contentRange: response.headers['content-range'] ?? '',
     );
   }
 
@@ -519,9 +520,9 @@ class HttpBlossomRepository implements BlossomRepository {
     // that fails midway or serves something else leaves the next one a clean
     // start
     for (final serverUrl in serverUrls) {
-      final Stream<BlobResponse> stream;
+      final BlobStream blob;
       try {
-        stream = await _blobStreamFrom(serverUrl, sha256, authorization, abort);
+        blob = await _blobStreamFrom(serverUrl, sha256, authorization, abort);
       } on http.RequestAbortedException {
         rethrow;
       } catch (e) {
@@ -533,7 +534,7 @@ class HttpBlossomRepository implements BlossomRepository {
       try {
         await fileIO.writeFileStream(
           outputPath,
-          stream.map((response) => response.data).handleError((Object error) {
+          blob.data.handleError((Object error) {
             serverError = error;
             throw error;
           }),
@@ -553,20 +554,17 @@ class HttpBlossomRepository implements BlossomRepository {
   }
 
   @override
-  Future<int> report({
+  Future<void> report({
     required BlossomServerUrl serverUrl,
     required String sha256,
     required Nip01Event reportEvent,
     Future<void>? abortTrigger,
-  }) async {
-    final response = await _http.put(
-      url: serverEndpoint(serverUrl, 'report'),
-      body: jsonEncode(reportEvent.toJson()),
-      headers: {'Content-Type': 'application/json'},
-      abortTrigger: abortTrigger,
-    );
-    return response.statusCode;
-  }
+  }) => _http.put(
+    url: serverEndpoint(serverUrl, 'report'),
+    body: jsonEncode(reportEvent.toJson()),
+    headers: {'Content-Type': 'application/json'},
+    abortTrigger: abortTrigger,
+  );
 
   @override
   Stream<FileHashProgress> computeFileHash(String filePath) {

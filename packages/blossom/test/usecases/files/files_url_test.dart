@@ -234,10 +234,11 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final path = '${dir.path}/blob.pdf';
 
-    await filesOn(
+    final verified = await filesOn(
       _Servers({'a.example'}),
     ).downloadToFile(url: 'https://a.example/$_hash.pdf', outputPath: path);
 
     expect(File(path).readAsBytesSync(), _blob);
+    expect(verified, isTrue);
   });
 }

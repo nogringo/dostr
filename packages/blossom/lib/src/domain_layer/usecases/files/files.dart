@@ -222,7 +222,7 @@ class Files {
   /// Any other url is fetched as it is. So is an http url that looks like a
   /// blob's once no server served that blob, since it may name something
   /// else, as a NIP-96 url holding the hash of the original file does. What
-  /// it serves is then not checked.
+  /// it serves is then not checked, and [BlobResponse.verified] says so.
   ///
   /// With [strict], a url that names a blob gives that blob or fails: it is
   /// never fetched as it is, so the bytes always hash to its sha256.
@@ -281,9 +281,12 @@ class Files {
   /// that blob. Nothing is saved from a server whose bytes do not hash to the
   /// blob's sha256, see [Blossom.downloadBlobToFile].
   ///
+  /// Completes with whether the bytes it saved hashed to the sha256 [url]
+  /// names: false for a url fetched as it is, which nothing checks.
+  ///
   /// [auth] says which identity the download may be attributed to, see
   /// [AuthPolicy]. A url fetched as it is never gets it.
-  Future<void> downloadToFile({
+  Future<bool> downloadToFile({
     required String url,
     required String outputPath,
     AuthPolicy? auth,
@@ -294,15 +297,16 @@ class Files {
   }) async {
     final blob = _blobOf(url);
     if (blob == null) {
-      return _blossom.directDownloadToFile(
+      await _blossom.directDownloadToFile(
         url: Uri.parse(url),
         outputPath: outputPath,
         abortTrigger: abortTrigger,
       );
+      return false;
     }
 
     try {
-      return await _read(
+      await _read(
         blob,
         serverUrls,
         pubkeyToFetchUserServerList,
@@ -315,14 +319,16 @@ class Files {
           abortTrigger: abortTrigger,
         ),
       );
+      return true;
     } catch (error, stackTrace) {
       if (strict || blob.uri != null || !_noServerServed(error)) rethrow;
       try {
-        return await _blossom.directDownloadToFile(
+        await _blossom.directDownloadToFile(
           url: Uri.parse(url),
           outputPath: outputPath,
           abortTrigger: abortTrigger,
         );
+        return false;
       } on RequestAbortedException {
         rethrow;
       } catch (_) {

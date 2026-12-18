@@ -254,7 +254,9 @@ void main() {
         serverUrls: ['http://localhost:${server.port}'],
       );
 
-      expect(listResponse.length, equals(2));
+      expect(listResponse.blobs.length, equals(2));
+      expect(listResponse.serverUrl, 'http://localhost:${server.port}');
+      expect(listResponse.nextCursor, listResponse.blobs.last.sha256);
     });
 
     test('Delete blob', () async {
@@ -373,10 +375,11 @@ void main() {
       );
       final blob = await client.getBlob(sha256: sha256, serverUrls: [base]);
       expect(utf8.decode(blob.data), 'trailing slash');
-      expect(
-        await client.listBlobs(pubkey: 'test_pubkey', serverUrls: [base]),
-        isNotEmpty,
+      final page = await client.listBlobs(
+        pubkey: 'test_pubkey',
+        serverUrls: [base],
       );
+      expect(page.blobs, isNotEmpty);
       final deleted = await client.deleteBlob(
         sha256: sha256,
         serverUrls: [base],
@@ -610,13 +613,12 @@ void main() {
       final chunks = <Uint8List>[];
       int totalSize = 0;
 
-      await for (final response in stream) {
-        chunks.add(response.data);
-        totalSize += response.data.length;
+      expect(stream.mimeType, isNotNull);
+      expect(stream.contentLength, equals(testData.length));
 
-        // Verify chunk metadata
-        expect(response.mimeType, isNotNull);
-        expect(response.contentLength, equals(testData.length));
+      await for (final chunk in stream.data) {
+        chunks.add(chunk);
+        totalSize += chunk.length;
       }
 
       // Combine chunks and verify the complete file
@@ -651,15 +653,15 @@ void main() {
         serverUrls: [BlossomServerUrl.parse('http://localhost:${server.port}')],
       );
 
-      final chunks = <BlobResponse>[];
-      await for (final chunk in stream) {
+      final chunks = <Uint8List>[];
+      await for (final chunk in stream.data) {
         chunks.add(chunk);
         if (!tailRelease.isCompleted) tailRelease.complete();
       }
       expect(chunks.length, greaterThan(1));
-      expect(chunks.first.contentLength, equals(testData.length));
+      expect(stream.contentLength, equals(testData.length));
       expect(
-        Uint8List.fromList(chunks.expand((chunk) => chunk.data).toList()),
+        Uint8List.fromList(chunks.expand((chunk) => chunk).toList()),
         equals(testData),
       );
       expect(server.countRequests(method: 'GET'), equals(1));
@@ -701,8 +703,7 @@ void main() {
           ],
         );
 
-        final receivedData = await stream
-            .map((response) => response.data)
+        final receivedData = await stream.data
             .expand((chunk) => chunk)
             .toList();
 
@@ -733,10 +734,7 @@ void main() {
         auth: AuthPolicy.require(loggedAccount),
       );
 
-      final receivedData = await stream
-          .map((response) => response.data)
-          .expand((chunk) => chunk)
-          .toList();
+      final receivedData = await stream.data.expand((chunk) => chunk).toList();
 
       expect(Uint8List.fromList(receivedData), equals(testData));
     });
@@ -956,7 +954,7 @@ void main() {
 
   group("report", () {
     test('report', () async {
-      final reportRsp = await client.report(
+      await client.report(
         serverUrl: 'http://localhost:${server.port}',
         sha256: "some_sha256",
         eventId: "some_event_id",
@@ -964,7 +962,7 @@ void main() {
         reportType: "malware",
       );
 
-      expect(reportRsp, equals(200));
+      expect(server.reports, hasLength(1));
     });
   });
 
