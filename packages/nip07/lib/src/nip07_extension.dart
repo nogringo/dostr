@@ -16,8 +16,19 @@ abstract interface class Nip07Extension {
 }
 
 /// The `nip04` or `nip44` object of an extension.
+///
+/// `currentUser` is the pubkey to act as. An extension that reads it refuses
+/// to act as another account, an older one ignores it.
 abstract interface class Nip07Cipher {
-  Future<Object?> encrypt(String recipientPubkey, String plaintext);
+  Future<Object?> encrypt(
+    String recipientPubkey,
+    String plaintext,
+    String currentUser,
+  );
 
-  Future<Object?> decrypt(String senderPubkey, String ciphertext);
+  Future<Object?> decrypt(
+    String senderPubkey,
+    String ciphertext,
+    String currentUser,
+  );
 }

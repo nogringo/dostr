@@ -25,8 +25,13 @@ class _PendingRequestEntry {
 /// `window.nostr`.
 ///
 /// The extension asks the user to approve each request. It turns a request
-/// down, or fails it, by rejecting it, and NIP-07 does not tell the two apart:
-/// both throw a [SignerRequestRejectedException].
+/// down, or fails it, by rejecting it. A rejection that starts with `crypto:`
+/// or `unsupported:` throws a [SignerRequestFailedException]. Any other one,
+/// `denied:` or without a reason, throws a [SignerRequestRejectedException].
+///
+/// Every request names [publicKey] as the account to act as. An extension
+/// that reads it refuses once the user switched to another account, an older
+/// one ignores it.
 ///
 /// Outside a browser, [isAvailable] and [canSign] are false and every request
 /// throws an [UnsupportedError].
@@ -128,6 +133,9 @@ class Nip07Signer with ConcurrencyLimiterMixin implements NostrSigner {
           ? StateError('No NIP-07 extension in window.nostr')
           : UnsupportedError('NIP-07 is not available on this platform'));
 
+  // a JS Error prints as `Error: denied: ...`
+  static final _failureReason = RegExp(r'^(?:\w+: )?(crypto|unsupported): ');
+
   /// The answer of the extension. It turns a request down by rejecting it.
   static Future<Object?> _ask(
     Future<Object?> Function() request, {
@@ -136,10 +144,23 @@ class Nip07Signer with ConcurrencyLimiterMixin implements NostrSigner {
     try {
       return await request();
     } catch (error) {
-      throw SignerRequestRejectedException(
-        requestId: requestId,
-        originalMessage: error.toString(),
-      );
+      final message = error.toString();
+      throw switch (_failureReason.firstMatch(message)?.group(1)) {
+        'crypto' => SignerRequestFailedException(
+          'The extension could not carry out the request',
+          requestId: requestId,
+          cause: message,
+        ),
+        'unsupported' => SignerRequestFailedException(
+          'The extension does not support the request',
+          requestId: requestId,
+          cause: message,
+        ),
+        _ => SignerRequestRejectedException(
+          requestId: requestId,
+          originalMessage: message,
+        ),
+      };
     }
   }
 
@@ -234,8 +255,10 @@ class Nip07Signer with ConcurrencyLimiterMixin implements NostrSigner {
         ciphertext: ciphertext,
         senderPubkey: senderPubkey,
       ),
-      (requestId) =>
-          _askText(() => nip04.decrypt(senderPubkey, ciphertext), requestId),
+      (requestId) => _askText(
+        () => nip04.decrypt(senderPubkey, ciphertext, publicKey),
+        requestId,
+      ),
     );
   }
 
@@ -253,8 +276,10 @@ class Nip07Signer with ConcurrencyLimiterMixin implements NostrSigner {
         ciphertext: ciphertext,
         senderPubkey: senderPubkey,
       ),
-      (requestId) =>
-          _askText(() => nip44.decrypt(senderPubkey, ciphertext), requestId),
+      (requestId) => _askText(
+        () => nip44.decrypt(senderPubkey, ciphertext, publicKey),
+        requestId,
+      ),
     );
   }
 
@@ -272,8 +297,10 @@ class Nip07Signer with ConcurrencyLimiterMixin implements NostrSigner {
         plaintext: plaintext,
         recipientPubkey: recipientPubkey,
       ),
-      (requestId) =>
-          _askText(() => nip04.encrypt(recipientPubkey, plaintext), requestId),
+      (requestId) => _askText(
+        () => nip04.encrypt(recipientPubkey, plaintext, publicKey),
+        requestId,
+      ),
     );
   }
 
@@ -291,8 +318,10 @@ class Nip07Signer with ConcurrencyLimiterMixin implements NostrSigner {
         plaintext: plaintext,
         recipientPubkey: recipientPubkey,
       ),
-      (requestId) =>
-          _askText(() => nip44.encrypt(recipientPubkey, plaintext), requestId),
+      (requestId) => _askText(
+        () => nip44.encrypt(recipientPubkey, plaintext, publicKey),
+        requestId,
+      ),
     );
   }
 

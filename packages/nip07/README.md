@@ -10,7 +10,7 @@ Elsewhere `isAvailable` and `canSign` are `false` and the other methods throw an
 
 ```yaml
 dependencies:
-  dostr_nip07: ^0.1.0
+  dostr_nip07: ^0.1.1
 ```
 
 [`dostr_flutter`](https://pub.dev/packages/dostr_flutter) depends on it and exports it, so Flutter apps that use it don't need to add it.
@@ -33,7 +33,8 @@ An extension may add `window.nostr` a moment after the page loads.
 
 The extension asks the user to approve each request.
 While it waits, the request is in `pendingRequests` and `pendingRequestsStream`, and `cancelRequest` drops it.
-When the extension rejects a request, it throws a `SignerRequestRejectedException`, whether the user refused it or the extension failed: NIP-07 does not tell the two apart.
+When the extension rejects a request with an error that starts with `crypto:` or `unsupported:`, it throws a `SignerRequestFailedException`.
+Any other rejection throws a `SignerRequestRejectedException`: one that starts with `denied:`, and one without a reason, as older extensions send whether the user refused or the extension failed.
 An answer the signer cannot use, such as an event signed by another account after the user switched accounts in the extension, throws a `SignerRequestFailedException`.
 Without an extension, every request throws a `StateError`.
 
@@ -48,8 +49,11 @@ Give it a `verifier`, such as the `Bip340EventVerifier` of [`dostr_bip340`](http
 final signer = await Nip07Signer.connect(verifier: Bip340EventVerifier());
 ```
 
-A ciphertext does not tell which account made it, so encryption has no such check.
-After the user switches accounts in the extension, `encryptNip04` and `encryptNip44` encrypt as the account now selected there, without an error.
+Every request names the signer's `publicKey` as the account to act as: `pubkey` on the event to sign, `current_user` on the encryption methods.
+An extension that reads it refuses the request once the user switched to another account.
+
+An older extension ignores it, and a ciphertext does not tell which account made it, so encryption has no check of its own.
+With such an extension, after the user switches accounts, `encryptNip04` and `encryptNip44` encrypt as the account now selected there, without an error.
 Signing the event that carries the ciphertext, such as a NIP-04 DM or a NIP-17 seal, then fails, but a ciphertext sent unsigned goes out from that other account.
 
 At most `maxConcurrentRequests` requests (100 by default) go to the extension at once.

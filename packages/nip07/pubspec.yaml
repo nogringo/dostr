@@ -1,6 +1,6 @@
 name: dostr_nip07
 description: NIP-07 browser extension signer for Nostr, to sign and encrypt with the user's extension from any Dart web app, without Flutter.
-version: 0.1.0
+version: 0.1.1
 homepage: https://github.com/nogringo/dostr
 repository: https://github.com/nogringo/dostr
 

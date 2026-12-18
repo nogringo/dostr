@@ -142,8 +142,25 @@ void main() {
       expect(signed.hasValidId, isTrue);
     });
 
-    test('fails when the extension signs as another account', () async {
+    test('fails when the extension refuses to sign as the pubkey', () async {
       extension.account = peer;
+
+      await expectLater(
+        signer.sign(note()),
+        throwsA(
+          isA<SignerRequestFailedException>().having(
+            (error) => '${error.cause}',
+            'cause',
+            contains('unsupported: '),
+          ),
+        ),
+      );
+    });
+
+    test('fails when an older extension signs as another account', () async {
+      extension
+        ..account = peer
+        ..readsCurrentUser = false;
 
       await expectLater(
         signer.sign(note()),
@@ -172,6 +189,26 @@ void main() {
         signer.sign(note()),
         throwsA(isA<SignerRequestRejectedException>()),
       );
+    });
+
+    test('is rejected on a denied: rejection', () async {
+      extension.tamper = (_) => throw Exception('denied: by the user');
+
+      await expectLater(
+        signer.sign(note()),
+        throwsA(isA<SignerRequestRejectedException>()),
+      );
+    });
+
+    test('fails on a crypto: or unsupported: rejection', () async {
+      for (final reason in ['crypto', 'unsupported']) {
+        extension.tamper = (_) => throw Exception('$reason: no');
+
+        await expectLater(
+          signer.sign(note()),
+          throwsA(isA<SignerRequestFailedException>()),
+        );
+      }
     });
 
     test('fails when the extension sends no event', () async {
@@ -269,6 +306,33 @@ void main() {
           senderPubkey: peer.publicKey,
         ),
         throwsA(isA<SignerRequestRejectedException>()),
+      );
+    });
+
+    test('fails when the extension refuses to act as the pubkey', () async {
+      extension.account = peer;
+
+      await expectLater(
+        signer.encryptNip04(
+          plaintext: 'plain',
+          recipientPubkey: peer.publicKey,
+        ),
+        throwsA(isA<SignerRequestFailedException>()),
+      );
+      await expectLater(
+        signer.encryptNip44(
+          plaintext: 'plain',
+          recipientPubkey: peer.publicKey,
+        ),
+        throwsA(isA<SignerRequestFailedException>()),
+      );
+      await expectLater(
+        signer.decryptNip04(ciphertext: 'c', senderPubkey: peer.publicKey),
+        throwsA(isA<SignerRequestFailedException>()),
+      );
+      await expectLater(
+        signer.decryptNip44(ciphertext: 'c', senderPubkey: peer.publicKey),
+        throwsA(isA<SignerRequestFailedException>()),
       );
     });
 

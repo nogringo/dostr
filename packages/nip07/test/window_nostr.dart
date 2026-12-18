@@ -21,15 +21,32 @@ void installWindowNostr(Nip07Extension extension) {
 void removeWindowNostr() => globalContext.delete('nostr'.toJS);
 
 JSObject _jsCipher(Nip07Cipher cipher) => JSObject()
-  ..['encrypt'] = ((JSString pubkey, JSString plaintext) => _promise(
-    cipher.encrypt(pubkey.toDart, plaintext.toDart),
-  )).toJS
-  ..['decrypt'] = ((JSString pubkey, JSString ciphertext) => _promise(
-    cipher.decrypt(pubkey.toDart, ciphertext.toDart),
-  )).toJS;
+  ..['encrypt'] =
+      ((JSString pubkey, JSString plaintext, JSString currentUser) => _promise(
+        cipher.encrypt(pubkey.toDart, plaintext.toDart, currentUser.toDart),
+      )).toJS
+  ..['decrypt'] =
+      ((JSString pubkey, JSString ciphertext, JSString currentUser) => _promise(
+        cipher.decrypt(pubkey.toDart, ciphertext.toDart, currentUser.toDart),
+      )).toJS;
 
-JSPromise<JSAny?> _promise(Future<Object?> answer) =>
-    answer.then((value) => value.jsify()).toJS;
+/// Rejects with a JS `Error`, as an extension does.
+JSPromise<JSAny?> _promise(Future<Object?> answer) => JSPromise(
+  ((JSFunction resolve, JSFunction reject) {
+    answer.then(
+      (value) => resolve.callAsFunction(null, value.jsify()),
+      onError: (Object error) => reject.callAsFunction(
+        null,
+        _JSError('$error'.replaceFirst('Exception: ', '')),
+      ),
+    );
+  }).toJS,
+);
+
+@JS('Error')
+extension type _JSError._(JSObject _) implements JSObject {
+  external _JSError(String message);
+}
 
 // JSON keeps ints as ints, where dartify gives doubles on dart2wasm
 @JS('JSON.stringify')

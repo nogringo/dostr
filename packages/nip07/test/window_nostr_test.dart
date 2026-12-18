@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 
+import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_nip01/dostr_nip01.dart';
 import 'package:dostr_nip07/dostr_nip07.dart';
 import 'package:dostr_signer/dostr_signer.dart';
@@ -96,6 +97,50 @@ void main() {
     await expectLater(
       signer.sign(note),
       throwsA(isA<SignerRequestRejectedException>()),
+    );
+  });
+
+  test('a request window.nostr denies is rejected', () async {
+    extension.tamper = (_) => throw Exception('denied: by the user');
+    installWindowNostr(extension);
+
+    await expectLater(
+      signer.sign(note),
+      throwsA(isA<SignerRequestRejectedException>()),
+    );
+  });
+
+  test('a crypto: or unsupported: Error fails the request', () async {
+    installWindowNostr(extension);
+
+    for (final reason in ['crypto', 'unsupported']) {
+      extension.tamper = (_) => throw Exception('$reason: no');
+
+      await expectLater(
+        signer.sign(note),
+        throwsA(isA<SignerRequestFailedException>()),
+      );
+    }
+  });
+
+  test('window.nostr gets the pubkey to encrypt as', () async {
+    installWindowNostr(extension);
+
+    expect(
+      await signer.encryptNip44(
+        plaintext: 'msg',
+        recipientPubkey: extensionPubkey,
+      ),
+      isNotEmpty,
+    );
+
+    extension.account = Bip340Signer(
+      'e4bd52924bce6a9c58d2decc7fe91b376d6a6513fc615aabc9e071f2b436b127',
+    );
+
+    await expectLater(
+      signer.encryptNip44(plaintext: 'msg', recipientPubkey: extensionPubkey),
+      throwsA(isA<SignerRequestFailedException>()),
     );
   });
 

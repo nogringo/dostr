@@ -22,6 +22,10 @@ class FakeExtension implements Nip07Extension {
 
   bool hasNip44 = true;
 
+  /// Refuses to act as another account than the one asked for, where an
+  /// older extension ignores the pubkey of the request.
+  bool readsCurrentUser = true;
+
   /// Turns every answer into another, or throws to refuse the request.
   Object? Function(Object? answer) tamper = _same;
 
@@ -41,9 +45,15 @@ class FakeExtension implements Nip07Extension {
 
   Future<Object?> _answer(
     String request,
-    Future<Object?> Function() answer,
-  ) async {
+    Future<Object?> Function() answer, {
+    Object? currentUser,
+  }) async {
     requests.add(request);
+    if (readsCurrentUser &&
+        currentUser != null &&
+        currentUser != account.publicKey) {
+      throw Exception('unsupported: $currentUser is not the selected account');
+    }
     if (hang) {
       final held = Completer<void>();
       _held.add(held);
@@ -58,7 +68,7 @@ class FakeExtension implements Nip07Extension {
 
   @override
   Future<Object?> signEvent(Map<String, Object?> event) =>
-      _answer('signEvent', () async {
+      _answer('signEvent', currentUser: event['pubkey'], () async {
         final unsigned = Nip01Event.fromJson(event);
         final signed = await account.sign(
           unsigned.copyWith(
@@ -90,32 +100,40 @@ class _FakeCipher implements Nip07Cipher {
   Bip340Signer get _account => _extension.account;
 
   @override
-  Future<Object?> encrypt(String recipientPubkey, String plaintext) =>
-      _extension._answer(
-        '$_scheme.encrypt',
-        () => _scheme == 'nip04'
-            ? _account.encryptNip04(
-                plaintext: plaintext,
-                recipientPubkey: recipientPubkey,
-              )
-            : _account.encryptNip44(
-                plaintext: plaintext,
-                recipientPubkey: recipientPubkey,
-              ),
-      );
+  Future<Object?> encrypt(
+    String recipientPubkey,
+    String plaintext,
+    String currentUser,
+  ) => _extension._answer(
+    '$_scheme.encrypt',
+    currentUser: currentUser,
+    () => _scheme == 'nip04'
+        ? _account.encryptNip04(
+            plaintext: plaintext,
+            recipientPubkey: recipientPubkey,
+          )
+        : _account.encryptNip44(
+            plaintext: plaintext,
+            recipientPubkey: recipientPubkey,
+          ),
+  );
 
   @override
-  Future<Object?> decrypt(String senderPubkey, String ciphertext) =>
-      _extension._answer(
-        '$_scheme.decrypt',
-        () => _scheme == 'nip04'
-            ? _account.decryptNip04(
-                ciphertext: ciphertext,
-                senderPubkey: senderPubkey,
-              )
-            : _account.decryptNip44(
-                ciphertext: ciphertext,
-                senderPubkey: senderPubkey,
-              ),
-      );
+  Future<Object?> decrypt(
+    String senderPubkey,
+    String ciphertext,
+    String currentUser,
+  ) => _extension._answer(
+    '$_scheme.decrypt',
+    currentUser: currentUser,
+    () => _scheme == 'nip04'
+        ? _account.decryptNip04(
+            ciphertext: ciphertext,
+            senderPubkey: senderPubkey,
+          )
+        : _account.decryptNip44(
+            ciphertext: ciphertext,
+            senderPubkey: senderPubkey,
+          ),
+  );
 }

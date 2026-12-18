@@ -1,3 +1,8 @@
+## 0.1.1
+
+ - The encryption methods send `publicKey` as `current_user`, so an extension that reads it refuses to encrypt or decrypt as another account.
+ - A request the extension rejects with an error that starts with `crypto:` or `unsupported:` throws a `SignerRequestFailedException` instead of a `SignerRequestRejectedException`. Any other rejection, one that starts with `denied:` or has no reason, still throws a `SignerRequestRejectedException`.
+
 ## 0.1.0
 
  - Initial release, moved out of the `ndk_flutter` package. It does not depend on Flutter, so pure Dart web apps can use it. It replaces the `nip07_event_signer` package.

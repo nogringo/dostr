@@ -20,8 +20,16 @@ extension type _Nostr._(JSObject _) implements JSObject {
 }
 
 extension type _Cipher._(JSObject _) implements JSObject {
-  external JSPromise<JSAny?> encrypt(String pubkey, String text);
-  external JSPromise<JSAny?> decrypt(String pubkey, String text);
+  external JSPromise<JSAny?> encrypt(
+    String pubkey,
+    String text,
+    String currentUser,
+  );
+  external JSPromise<JSAny?> decrypt(
+    String pubkey,
+    String text,
+    String currentUser,
+  );
 }
 
 class _WindowNostr implements Nip07Extension {
@@ -52,12 +60,18 @@ class _WindowCipher implements Nip07Cipher {
   final _Cipher _cipher;
 
   @override
-  Future<Object?> encrypt(String recipientPubkey, String plaintext) =>
-      _answer(_cipher.encrypt(recipientPubkey, plaintext));
+  Future<Object?> encrypt(
+    String recipientPubkey,
+    String plaintext,
+    String currentUser,
+  ) => _answer(_cipher.encrypt(recipientPubkey, plaintext, currentUser));
 
   @override
-  Future<Object?> decrypt(String senderPubkey, String ciphertext) =>
-      _answer(_cipher.decrypt(senderPubkey, ciphertext));
+  Future<Object?> decrypt(
+    String senderPubkey,
+    String ciphertext,
+    String currentUser,
+  ) => _answer(_cipher.decrypt(senderPubkey, ciphertext, currentUser));
 }
 
 Future<Object?> _answer(JSPromise<JSAny?> promise) async =>
