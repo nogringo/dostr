@@ -9,4 +9,10 @@
  - `MockRemoteSigner` signs for a user whose key is not its own: `publicKey` and `privateKey` become `signerPublicKey`, `signerPrivateKey`, `userPublicKey` and `userPrivateKey`.
  - A NEG-OPEN reconciles against the stored events its filter matches, and a NEG-MSG under an id that is not open gets a NEG-ERR. `negentropyItems` is gone.
  - `MockRemoteSigner` listens through `MockRelay.addEventListener`, and leaves `onEvent` to the test.
- - Removed `challengeOnRefusal`, `unansweredAuths`, `rejectFirstEvents`, `maxEventsPerRequest`, `MockRelayClient.sendRaw` and the `get_relays` answer of `MockRemoteSigner`, which nothing used.
+ - A message the relay cannot read, such as a REQ without an id, an EVENT that is not an event, an unknown verb or a binary frame, gets a NOTICE, where it threw or went unanswered. `received` leaves it out.
+ - An EVENT that loses to a newer stored version of it gets an OK false and does not reach `onEvent`, where it got an OK true and did.
+ - A kind 5 deletes by `a` tag too, and leaves the other kind 5s alone. While it is stored, what it deleted is refused when sent again, where it came back. The rules are those of `dostr_event_store`.
+ - An AUTH whose `created_at` is more than ten minutes from now is refused.
+ - `MockRelay.stop` during a handshake that `delayConnection` holds refuses the socket, where it threw.
+ - `MockRemoteSigner` ignores a request it cannot decrypt, where it threw.
+ - Removed `challengeOnRefusal`, `unansweredAuths`, `rejectFirstEvents`, `maxEventsPerRequest`, `onConnect`, `totalRequestedSubscriptionCount`, `connectionsThatRequested`, `subscriptionsAuthenticatedAs`, `subscriptionsRequestedOutside`, `eventsAuthenticatedAs`, `eventsNotAuthenticatedAs`, `MockRelayClient.requestedIds`, `MockRelayClient.sendRaw` and the `get_relays` answer of `MockRemoteSigner`, which nothing used.

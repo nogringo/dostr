@@ -60,13 +60,19 @@ class MockRemoteSigner {
     if (event.kind != _kNip46Kind) return;
     if (event.getFirstTag('p') != signerPublicKey) return;
 
-    final request = jsonDecode(
-      Nip44.decryptMessage(
-        event.content,
-        recipientPrivateKey: signerPrivateKey,
-        senderPublicKey: event.pubkey,
-      ),
-    );
+    final Object? request;
+    try {
+      request = jsonDecode(
+        Nip44.decryptMessage(
+          event.content,
+          recipientPrivateKey: signerPrivateKey,
+          senderPublicKey: event.pubkey,
+        ),
+      );
+    } on Exception {
+      return;
+    }
+    if (request is! Map<String, dynamic>) return;
     for (final content in contentsBeforeAnswer) {
       relay.publish(_signed(event.pubkey, content));
     }

@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_core/dostr_core.dart';
+import 'package:dostr_event_store/rules.dart';
 import 'package:dostr_nip77/dostr_nip77.dart'
     show NegentropyEncoder, NegentropyItem, prepareNegentropyItems;
 
@@ -98,10 +99,8 @@ class MockRelay {
   /// refused before this is asked.
   bool Function(Nip01Event event) verifySignature;
 
-  /// called with every socket as it opens, before the AUTH challenge
-  void Function(MockRelayClient client)? onConnect;
-
-  /// called with every message first, true skips what the relay does with it
+  /// called with every message first, true skips what the relay does with it,
+  /// the NOTICE that answers one it cannot read included
   bool Function(MockRelayClient client, List<dynamic> message)? onMessage;
 
   /// called with every EVENT the relay accepts
@@ -137,7 +136,7 @@ class MockRelay {
     return {'name': ?name, if (limitation.isNotEmpty) 'limitation': limitation};
   }
 
-  /// every message of [type] the relay received, on any socket
+  /// every message of [type] the relay could read, on any socket
   List<List<dynamic>> received(String type) => [
     for (final client in clients) ...client.receivedOfType(type),
   ];
@@ -158,53 +157,23 @@ class MockRelay {
     (count, client) => count + client.subscriptions.length,
   );
 
-  /// distinct REQ ids each open socket sent, refused ones included
-  int get totalRequestedSubscriptionCount => openClients.fold(
-    0,
-    (count, client) => count + client.requestedIds.length,
-  );
-
   /// open sockets authenticated as [pubkey]
   int connectionsAuthenticatedAs(String pubkey) =>
       openClients.where((client) => client.authenticatedAs == pubkey).length;
 
-  /// open sockets that sent a REQ for [subscriptionId]
-  int connectionsThatRequested(String subscriptionId) => openClients
-      .where((client) => client.requestedIds.contains(subscriptionId))
-      .length;
-
-  /// live subscriptions of the open sockets authenticated as [pubkey]
-  Set<String> subscriptionsAuthenticatedAs(String pubkey) => {
-    for (final client in openClients)
-      if (client.authenticatedAs == pubkey) ...client.subscriptions.keys,
-  };
-
-  /// REQ ids sent on open sockets not authenticated as [pubkey], served or not
-  Set<String> subscriptionsRequestedOutside(String pubkey) => {
-    for (final client in openClients)
-      if (client.authenticatedAs != pubkey) ...client.requestedIds,
-  };
-
-  /// ids of the EVENTs sent on sockets authenticated as [pubkey], open or not.
-  /// A bound socket sends before its AUTH is accepted, so it still counts.
-  Set<String> eventsAuthenticatedAs(String pubkey) =>
-      _sentOn(clients.where((c) => c.authenticatedAs == pubkey), 'EVENT');
-
-  Set<String> eventsNotAuthenticatedAs(String pubkey) =>
-      _sentOn(clients.where((c) => c.authenticatedAs != pubkey), 'EVENT');
-
   /// subscription ids of the NEG-OPENs sent on sockets authenticated as
-  /// [pubkey], open or not, like [eventsAuthenticatedAs]
+  /// [pubkey], open or not. A bound socket sends before its AUTH is accepted,
+  /// so it still counts.
   Set<String> negOpensAuthenticatedAs(String pubkey) =>
-      _sentOn(clients.where((c) => c.authenticatedAs == pubkey), 'NEG-OPEN');
+      _negOpensOn(clients.where((c) => c.authenticatedAs == pubkey));
 
   Set<String> negOpensNotAuthenticatedAs(String pubkey) =>
-      _sentOn(clients.where((c) => c.authenticatedAs != pubkey), 'NEG-OPEN');
+      _negOpensOn(clients.where((c) => c.authenticatedAs != pubkey));
 
-  Set<String> _sentOn(Iterable<MockRelayClient> sockets, String type) => {
+  Set<String> _negOpensOn(Iterable<MockRelayClient> sockets) => {
     for (final client in sockets)
-      for (final message in client.receivedOfType(type))
-        type == 'EVENT' ? message[1]['id'] as String : message[1] as String,
+      for (final message in client.receivedOfType('NEG-OPEN'))
+        message[1] as String,
   };
 
   /// stored events that match [filter], without its limit
@@ -222,8 +191,8 @@ class MockRelay {
     events.forEach(_store);
     _delayResponse = delayResponse;
     _delayConnection = delayConnection;
-    _server = await _bind();
-    _server!.listen(_onHttpRequest);
+    final server = _server = await _bind();
+    server.listen((request) => _onHttpRequest(server, request));
   }
 
   // no other port when this one is taken: a client may already hold [url]
@@ -268,7 +237,8 @@ class MockRelay {
   }
 
   /// Stores [event] by the NIP-01 and NIP-09 rules, and sends it to every
-  /// matching subscription unless a newer version of it is already stored.
+  /// matching subscription unless a newer version of it is already stored or
+  /// a stored kind 5 deletes it.
   void publish(Nip01Event event) {
     if (!_store(event)) return;
     for (final client in openClients) {
@@ -280,50 +250,45 @@ class MockRelay {
     }
   }
 
-  /// false when [event] loses to a stored version of it
+  /// false when [event] loses to a stored version of it or to a deletion
   bool _store(Nip01Event event) {
+    if (_outdated(event) != null) return false;
     if (EventKindClassification.isEphemeralKind(event.kind)) return true;
-    if (event.kind == 5) _delete(event);
-    if (EventKindClassification.isReplaceableKind(event.kind)) {
-      final current = events
-          .where((stored) => _sameAddress(stored, event))
-          .firstOrNull;
-      if (current != null) {
-        if (!_replaces(event, current)) return false;
-        events.remove(current);
-      }
-    }
+    events.remove(_versionOf(event));
     events.add(event);
+    events.removeWhere((stored) => _deletes(event, stored));
     return true;
   }
 
-  /// NIP-09, and NIP-59 for gift wraps: their recipient deletes them
-  void _delete(Nip01Event deletion) {
-    final ids = deletion.getTags('e').toSet();
-    events.removeWhere(
-      (event) =>
-          ids.contains(event.id) &&
-          (event.pubkey == deletion.pubkey ||
-              (event.kind == 1059 &&
-                  event.getFirstTag('p') == deletion.pubkey)),
-    );
-  }
-
-  static bool _sameAddress(Nip01Event a, Nip01Event b) =>
-      a.pubkey == b.pubkey &&
-      a.kind == b.kind &&
-      (!EventKindClassification.isAddressableKind(a.kind) ||
-          (a.dTag ?? '') == (b.dTag ?? ''));
-
-  /// NIP-01: the newer wins, the lower id on a tie
-  static bool _replaces(Nip01Event incoming, Nip01Event current) {
-    if (incoming.createdAt != current.createdAt) {
-      return incoming.createdAt > current.createdAt;
+  /// why [event] loses to what is stored, null when it does not
+  String? _outdated(Nip01Event event) {
+    if (EventKindClassification.isEphemeralKind(event.kind)) return null;
+    if (events.any((stored) => _deletes(stored, event))) {
+      return 'deleted: user requested deletion';
     }
-    return incoming.id.compareTo(current.id) < 0;
+    final current = _versionOf(event);
+    return current == null || replaces(event, current)
+        ? null
+        : 'replaced: have newer event';
   }
 
-  Future<void> _onHttpRequest(HttpRequest request) async {
+  /// the stored version of the address of [event], if it has one
+  Nip01Event? _versionOf(Nip01Event event) {
+    final address = addressOf(event);
+    if (address == null) return null;
+    return events.where((stored) => addressOf(stored) == address).firstOrNull;
+  }
+
+  /// NIP-09, and NIP-59 for gift wraps: their recipient deletes them. An `a`
+  /// tag deletes the versions up to the created_at of [deletion].
+  static bool _deletes(Nip01Event deletion, Nip01Event target) =>
+      deletion.kind == 5 &&
+      ((deletion.getTags('e').contains(target.id) &&
+              canDelete(deletion, target)) ||
+          (target.createdAt <= deletion.createdAt &&
+              deletedAddresses(deletion).contains(addressOf(target))));
+
+  Future<void> _onHttpRequest(HttpServer server, HttpRequest request) async {
     if (!WebSocketTransformer.isUpgradeRequest(request)) {
       final accept = request.headers[HttpHeaders.acceptHeader] ?? const [];
       if (accept.any((value) => value.contains('application/nostr+json'))) {
@@ -337,7 +302,11 @@ class MockRelay {
       return;
     }
     final delay = _delayConnection;
-    if (delay != null) await Future.delayed(delay);
+    if (delay != null) {
+      await Future.delayed(delay);
+      // stopped meanwhile: the connection went with the server
+      if (!identical(_server, server)) return;
+    }
     final socket = await WebSocketTransformer.upgrade(request);
     final client = MockRelayClient._(socket, 'challenge-${clients.length}');
     clients.add(client);
@@ -346,7 +315,6 @@ class MockRelay {
       onDone: () => client.closed = true,
       onError: (_) => client.closed = true,
     );
-    onConnect?.call(client);
     if (_challengesOnConnect) client.send(['AUTH', client.challenge]);
   }
 
@@ -359,48 +327,61 @@ class MockRelay {
   Future<void> _onData(MockRelayClient client, dynamic data) async {
     final delay = _delayResponse;
     if (delay != null) await Future.delayed(delay);
+    if (data is! String) return _refuse(client, 'binary frame');
     final max = maxMessageLength;
-    if (max != null && utf8.encode(data as String).length > max) {
+    if (max != null && utf8.encode(data).length > max) {
       oversizedMessages++;
       await client.close(WebSocketStatus.messageTooBig, 'message too big');
       return;
     }
     final Object? message;
     try {
-      message = jsonDecode(data as String);
+      message = jsonDecode(data);
     } on FormatException {
-      return;
+      return _refuse(client, data);
     }
-    if (message is List && message.isNotEmpty) _onMessage(client, message);
+    if (message is! List || message.isEmpty) return _refuse(client, data);
+    _onMessage(client, message);
   }
 
+  void _refuse(MockRelayClient client, String message) =>
+      client.send(['NOTICE', 'ERROR: bad msg: $message']);
+
   void _onMessage(MockRelayClient client, List<dynamic> message) {
-    client.received.add(message);
+    final handle = _handler(client, message);
+    if (handle != null) client.received.add(message);
     if (onMessage?.call(client, message) ?? false) return;
-    switch (message[0]) {
-      case 'EVENT':
-        _onEvent(client, Nip01Event.fromJson(message[1]));
-      case 'REQ':
-        _onReq(client, message[1] as String, [
-          for (final filter in message.skip(2))
-            if (filter is Map<String, dynamic>) Filter.fromJson(filter),
-        ]);
-      case 'CLOSE':
-        client.subscriptions.remove(message[1]);
-      case 'AUTH':
-        _onAuth(client, Nip01Event.fromJson(message[1]));
-      case 'NEG-OPEN':
-        _onNegOpen(
-          client,
-          message[1] as String,
-          Filter.fromJson(message[2] as Map),
-          message[3] as String,
-        );
-      case 'NEG-MSG':
-        _onNegMsg(client, message[1] as String, message[2] as String);
-      case 'NEG-CLOSE':
-        client.negotiations.remove(message[1]);
+    if (handle == null) return _refuse(client, jsonEncode(message));
+    handle();
+  }
+
+  /// what the relay does with [message], null when it cannot read it
+  void Function()? _handler(MockRelayClient client, List<dynamic> message) {
+    switch (message) {
+      case ['EVENT', final json, ...]:
+        final event = Nip01Event.tryFromJson(json);
+        if (event != null) return () => _onEvent(client, event);
+      case ['REQ', final String id, ...final rest]:
+        final filters = rest.map(Filter.tryFromJson).nonNulls.toList();
+        if (filters.length == rest.length) {
+          return () => _onReq(client, id, filters);
+        }
+      case ['CLOSE', final String id, ...]:
+        return () => client.subscriptions.remove(id);
+      case ['AUTH', final json, ...]:
+        final event = Nip01Event.tryFromJson(json);
+        if (event != null) return () => _onAuth(client, event);
+      case ['NEG-OPEN', final String id, final json, final String payload, ...]:
+        final filter = Filter.tryFromJson(json);
+        if (filter != null) {
+          return () => _onNegOpen(client, id, filter, payload);
+        }
+      case ['NEG-MSG', final String id, final String payload, ...]:
+        return () => _onNegMsg(client, id, payload);
+      case ['NEG-CLOSE', final String id, ...]:
+        return () => client.negotiations.remove(id);
     }
+    return null;
   }
 
   void _challengeWithRefusal(MockRelayClient client) {
@@ -443,6 +424,11 @@ class MockRelay {
     }
     if (events.any((stored) => stored.id == event.id)) {
       client.send(['OK', event.id, true, 'duplicate: already have this event']);
+      return;
+    }
+    final outdated = _outdated(event);
+    if (outdated != null) {
+      client.send(['OK', event.id, false, outdated]);
       return;
     }
     if (answerEvents) client.send(['OK', event.id, true, '']);
@@ -489,7 +475,8 @@ class MockRelay {
         _invalid(event) ??
         (event.kind == 22242 &&
                 event.getFirstTag('challenge') == client.challenge &&
-                event.getFirstTag('relay') == url
+                event.getFirstTag('relay') == url &&
+                _isRecent(event)
             ? null
             : 'invalid: bad AUTH');
     if (invalid == null) {
@@ -497,6 +484,12 @@ class MockRelay {
       acceptedAuths++;
     }
     client.send(['OK', event.id, invalid == null, invalid ?? '']);
+  }
+
+  /// NIP-42: within about ten minutes of now
+  static bool _isRecent(Nip01Event event) {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    return (now - event.createdAt).abs() <= 600;
   }
 
   void _onNegOpen(
@@ -598,11 +591,6 @@ class MockRelayClient {
 
   List<List<dynamic>> receivedOfType(String type) =>
       received.where((message) => message[0] == type).toList();
-
-  /// ids of every REQ this socket sent, refused ones included
-  Set<String> get requestedIds => {
-    for (final message in receivedOfType('REQ')) message[1] as String,
-  };
 
   void send(List<dynamic> message) {
     if (closed) return;

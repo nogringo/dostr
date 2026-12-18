@@ -21,12 +21,15 @@ print(relay.connectionsAuthenticatedAs(pubkey));
 await relay.stop();
 ```
 
-It stores the events it accepts by the NIP-01 rules: ephemeral ones are only delivered, and a replaceable or addressable event replaces the older version.
-A kind 5 deletes the events of its author, and the gift wraps addressed to it (NIP-59).
+It stores the events it accepts by the NIP-01 rules: ephemeral ones are only delivered, and a replaceable or addressable event replaces the older version, or is refused when the stored one is newer.
+A kind 5 deletes the events of its author that its `e` and `a` tags name, and the gift wraps addressed to it (NIP-59).
+While it is stored, the relay refuses them when they are sent again.
 Every socket gets its own AUTH challenge.
 A NEG-OPEN reconciles against the stored events its filter matches.
 
 It refuses an EVENT or an AUTH whose id is not the hash of its payload, or whose signature is not its author's, as a relay does.
+It also refuses an AUTH whose `created_at` is more than ten minutes from now.
+A message it cannot read, such as a REQ without an id or a binary frame, gets a NOTICE.
 Pass `verifySignature` to replace the BIP-340 check, for tests that sign with a fake signature.
 The events a test gives it, through `start`, `publish` or `events`, are stored as they are, so it can serve a forged one.
 
@@ -36,8 +39,9 @@ Pass `port` to pick it.
 
 The flags of `MockRelay` make it refuse or leave unanswered what a real relay may: REQs, EVENTs and NEG-OPENs before AUTH, with the challenge sent on connect or with the refusal, every EVENT, REQs past a number per socket (`maxSubscriptions`, like strfry), messages past a number of bytes (`maxMessageLength`, by closing the socket with a 1009), both of which its NIP-11 document publishes, or AUTH, REQ and EVENT answers.
 `start` can also hold every message or handshake for a while.
-`onConnect`, `onMessage` and `onEvent` let a test answer in place of the relay, and `publish` and `sendToAll` push from the relay side.
+`onMessage` and `onEvent` let a test answer in place of the relay, and `publish` and `sendToAll` push from the relay side.
 
 `MockRemoteSigner` answers the NIP-46 requests that reach the relays it is given.
 It does so under a fixed signer key, for a user with another fixed key, so a client that takes one for the other fails.
+It ignores a request it cannot decrypt.
 It leaves `onEvent` to the test.

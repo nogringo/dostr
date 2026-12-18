@@ -13,6 +13,7 @@ resolution: workspace
 dependencies:
   dostr_bip340: ^0.1.0
   dostr_core: ^0.1.0
+  dostr_event_store: ^0.1.0
   dostr_nip44: ^0.1.0
   dostr_nip77: ^0.1.0
 

@@ -14,6 +14,8 @@ final String alice = Bip340.getPublicKey(alicePrivateKey);
 final String bobPrivateKey = 'b' * 64;
 final String bob = Bip340.getPublicKey(bobPrivateKey);
 
+int now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
 /// Signed by [alice], or by [bob] when [pubkey] is his.
 Nip01Event note({
   String? pubkey,
@@ -299,6 +301,51 @@ void main() {
       expect(await client.query(Filter(kinds: [1059])), isEmpty);
     });
 
+    test('a deleted event sent again is refused', () async {
+      final mine = note();
+      final relay = await startRelay(events: [mine]);
+      final client = await Client.connect(relay);
+      await client.publish(
+        note(
+          kind: 5,
+          tags: [
+            ['e', mine.id],
+          ],
+        ),
+      );
+
+      final ok = await client.publish(mine);
+
+      expect(ok.sublist(2), [false, 'deleted: user requested deletion']);
+      expect(await client.query(Filter(ids: [mine.id])), isEmpty);
+    });
+
+    test('an a tag deletes the versions up to the deletion', () async {
+      const tags = [
+        ['d', 'post'],
+      ];
+      final old = note(kind: 30023, tags: tags, createdAt: 1000);
+      final relay = await startRelay(events: [old]);
+      final client = await Client.connect(relay);
+      await client.publish(
+        note(
+          kind: 5,
+          tags: [
+            ['a', '30023:$alice:post'],
+          ],
+          createdAt: 2000,
+        ),
+      );
+      final articles = Filter(kinds: [30023]);
+
+      expect(await client.query(articles), isEmpty);
+      expect((await client.publish(old))[2], isFalse);
+
+      final rewritten = note(kind: 30023, tags: tags, createdAt: 3000);
+      expect((await client.publish(rewritten))[2], isTrue);
+      expect((await client.query(articles)).map((e) => e.id), [rewritten.id]);
+    });
+
     test('a duplicate EVENT is acknowledged and not delivered again', () async {
       final relay = await startRelay();
       final reader = await Client.connect(relay);
@@ -357,11 +404,43 @@ void main() {
 
       final ok = await client.authenticate(
         relay,
-        (tags) => note(kind: 22242, tags: tags),
+        (tags) => note(kind: 22242, tags: tags, createdAt: now()),
       );
 
       expect(ok[2], isTrue);
       expect(relay.connectionsAuthenticatedAs(alice), 1);
+    });
+
+    test('an AUTH dated an hour ago does not', () async {
+      final relay = MockRelay(requireAuthForRequests: true);
+      await relay.start();
+      addTearDown(relay.stop);
+      final client = await Client.connect(relay);
+
+      final ok = await client.authenticate(
+        relay,
+        (tags) => note(kind: 22242, tags: tags, createdAt: now() - 3600),
+      );
+
+      expect(ok.sublist(2), [false, 'invalid: bad AUTH']);
+      expect(relay.connectionsAuthenticatedAs(alice), 0);
+    });
+
+    test('a message the relay cannot read gets a NOTICE', () async {
+      final relay = await startRelay();
+      final client = await Client.connect(relay);
+
+      client.send(['REQ']);
+      client.send(['EVENT', <String, dynamic>{}]);
+      client.send(['REQ', 'sub', 'not a filter']);
+      client.send(['COUNT', 'sub', <String, dynamic>{}]);
+      client._socket.add('not json');
+      client._socket.add([1, 2, 3]);
+      await client.roundTrip();
+
+      expect(client.messages.where((m) => m[0] == 'NOTICE'), hasLength(6));
+      expect(relay.received('EVENT'), isEmpty);
+      expect(relay.received('REQ'), hasLength(1), reason: 'the round trip');
     });
 
     test('an AUTH signed by someone else does not', () async {
@@ -444,23 +523,24 @@ void main() {
       expect(await writer.query(Filter(kinds: [21133])), isEmpty);
     });
 
-    test(
-      'a replaceable event older than the stored one is not delivered',
-      () async {
-        final relay = await startRelay();
-        final reader = await Client.connect(relay);
-        final writer = await Client.connect(relay);
-        final id = await reader.subscribe(Filter(kinds: [10000]));
-        final current = note(kind: 10000, createdAt: 2000);
+    test('a replaceable event older than the stored one is refused', () async {
+      final relay = await startRelay();
+      final accepted = <String>[];
+      relay.onEvent = (event) => accepted.add(event.id);
+      final reader = await Client.connect(relay);
+      final writer = await Client.connect(relay);
+      final id = await reader.subscribe(Filter(kinds: [10000]));
+      final current = note(kind: 10000, createdAt: 2000);
 
-        await writer.publish(current);
-        await reader.waitFor((m) => m[0] == 'EVENT' && m[1] == id);
-        await writer.publish(note(kind: 10000, createdAt: 1000));
-        await reader.roundTrip();
+      await writer.publish(current);
+      await reader.waitFor((m) => m[0] == 'EVENT' && m[1] == id);
+      final ok = await writer.publish(note(kind: 10000, createdAt: 1000));
+      await reader.roundTrip();
 
-        expect(reader.eventsOf(id).map((e) => e.id), [current.id]);
-      },
-    );
+      expect(ok.sublist(2), [false, 'replaced: have newer event']);
+      expect(reader.eventsOf(id).map((e) => e.id), [current.id]);
+      expect(accepted, [current.id]);
+    });
   });
 
   group('maxMessageLength', () {
@@ -576,6 +656,25 @@ void main() {
       expect(response['result'], 'pong');
       expect(seen, [24133]);
     });
+
+    test('ignores a request it cannot decrypt', () async {
+      final relay = await startRelay();
+      MockRemoteSigner([relay]);
+      final client = await Client.connect(relay);
+
+      await client.publish(
+        note(
+          kind: 24133,
+          tags: [
+            ['p', MockRemoteSigner.signerPublicKey],
+          ],
+          content: 'not a ciphertext',
+        ),
+      );
+      final (_, response) = await client.askSigner('ping');
+
+      expect(response['result'], 'pong');
+    });
   });
 
   group('lifecycle', () {
@@ -588,6 +687,19 @@ void main() {
       await client._incoming.stream.drain<void>();
 
       expect(client.closed, isTrue);
+    });
+
+    test('stop during a delayed handshake refuses the socket', () async {
+      final relay = MockRelay();
+      await relay.start(delayConnection: Duration(milliseconds: 100));
+      final connecting = WebSocket.connect(relay.url);
+      await Future<void>.delayed(Duration(milliseconds: 20));
+
+      await relay.stop();
+
+      await expectLater(connecting, throwsA(anything));
+      await Future<void>.delayed(Duration(milliseconds: 150));
+      expect(relay.clients, isEmpty);
     });
 
     test('the url is known before start and kept across restarts', () async {
