@@ -1,13 +1,51 @@
 import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 import 'package:dostr_signer/dostr_signer.dart';
+import 'package:http/http.dart' show RequestAbortedException;
 
 import '../../entities/blob_upload_progress.dart';
 import '../../entities/blossom_blobs.dart';
 import '../../entities/blossom_file.dart';
+import '../../entities/blossom_hash_mismatch_exception.dart';
+import '../../entities/blossom_request_exception.dart';
 import '../../entities/blossom_strategies.dart';
+import '../../entities/blossom_uri.dart';
 import 'blossom.dart';
+import 'blossom_exceptions.dart';
 
-/// high level usecase to manage files on nostr
+/// The blob a url names, and where it says to look for it.
+class _Blob {
+  final String sha256;
+
+  /// the servers the url names, which a read tries first
+  final List<String> servers;
+
+  /// the users the url says uploaded the blob, whose server lists a read
+  /// tries next
+  final List<String> authors;
+
+  /// the url when it is a `blossom:` URI, null when it is an http one
+  final BlossomUri? uri;
+
+  const _Blob(
+    this.sha256, {
+    required this.servers,
+    this.authors = const [],
+    this.uri,
+  });
+}
+
+/// whether [error] says no server served the blob, rather than that the read
+/// was cancelled or could not be authorised
+bool _noServerServed(Object error) =>
+    error is BlossomRequestException ||
+    error is BlossomNoServerListException ||
+    error is BlossomHashMismatchException;
+
+/// Uploads, downloads and deletes files with a simpler API than [Blossom]: it
+/// takes any url, and goes through Blossom only when the url names a blob.
+///
+/// A url names a blob when it is a `blossom:` URI [BUD-10], or an http url
+/// whose path holds a sha256, such as `https://cdn.example.com/<sha256>.pdf`.
 ///
 /// Every method takes the `abortTrigger` of [Blossom].
 class Files {
@@ -15,21 +53,76 @@ class Files {
 
   Files(this._blossom);
 
-  /// the blob a blossom [url] names, and the server it names it on, which a
-  /// read tries first; null for any other url
-  static ({String sha256, String server})? _blobOf(String url) {
+  /// The blob [url] names, null when it names none. Throws a
+  /// [FormatException] for a `blossom:` URI that cannot be read.
+  static _Blob? _blobOf(String url) {
+    if (url.trimLeft().toLowerCase().startsWith('blossom:')) {
+      final uri = BlossomUri.parse(url);
+      return _Blob(
+        uri.sha256,
+        servers: uri.serverUrls,
+        authors: uri.authors,
+        uri: uri,
+      );
+    }
+
     final match = Blossom.sha256Regex.firstMatch(url);
     if (match == null) return null;
-    return (sha256: match.group(1)!, server: url.substring(0, match.start));
+    return _Blob(
+      match.group(1)!.toLowerCase(),
+      servers: [url.substring(0, match.start)],
+    );
   }
 
-  /// upload a file to the server(s) \
-  /// if [serverUrls] is null, the userServerList is fetched from nostr. \
-  /// if no serverUrls (param or nostr) are found, throws an error
-  /// [strategy] is the upload strategy, default is mirrorAfterSuccess \
-  /// [serverMediaOptimisation] is whether the server should optimise the media [BUD-05], IMPORTANT: the server hash will be different \
-  /// [auth] says which identity the upload may be attributed to, see
-  /// [AuthPolicy].
+  /// Runs [read] on the servers [blob] names, then on [serverUrls], then on
+  /// the server list of each of [blob]'s authors and of [pubkey], each list
+  /// being read only once what came before did not have the blob.
+  Future<T> _read<T>(
+    _Blob blob,
+    List<String>? serverUrls,
+    String? pubkey,
+    Future<T> Function(List<String> serverUrls, String? owner) read,
+  ) async {
+    final owners = {...blob.authors, ?pubkey}.toList();
+    final servers = [...blob.servers, ...?serverUrls];
+    final failures = <BlossomRequestException>[];
+
+    Object? first;
+    StackTrace? firstStackTrace;
+    for (var i = 0; i == 0 || i < owners.length; i++) {
+      try {
+        return await read(
+          i == 0 ? servers : const [],
+          owners.elementAtOrNull(i),
+        );
+      } catch (error, stackTrace) {
+        if (error is! BlossomRequestException &&
+            error is! BlossomNoServerListException) {
+          rethrow;
+        }
+        if (error is BlossomRequestException) failures.add(error);
+        first ??= error;
+        firstStackTrace ??= stackTrace;
+      }
+    }
+
+    if (failures.length < 2) {
+      Error.throwWithStackTrace(
+        failures.firstOrNull ?? first!,
+        firstStackTrace!,
+      );
+    }
+    throw BlossomRequestException(failures.first.operation, {
+      for (final failure in failures) ...failure.errors,
+    });
+  }
+
+  /// Uploads [file], and says how each server answered. The parameters are
+  /// those of [Blossom.uploadBlob].
+  ///
+  /// Without [serverUrls], it goes to the logged-in account's server list
+  /// (kind 10063), and throws a [BlossomNoServerListException] when there is
+  /// none.
   Future<List<BlobUploadResult>> upload({
     required BlossomFile file,
     List<String>? serverUrls,
@@ -50,15 +143,11 @@ class Files {
     );
   }
 
-  /// Upload a file from disk path
-  /// Native platforms only (Windows, macOS, Linux, Android, iOS), see
-  /// [Blossom.uploadBlobFromFile]. In a browser, use [uploadFromStream].
+  /// Uploads the file at [filePath], and reports the progress, see
+  /// [Blossom.uploadBlobFromFile].
   ///
-  /// if [serverUrls] is null, the userServerList is fetched from nostr. \
-  /// if no serverUrls (param or nostr) are found, throws an error
-  /// [serverMediaOptimisation] is whether the server should optimise the media [BUD-05], IMPORTANT: the server hash will be different \
-  /// [auth] says which identity the upload may be attributed to, see
-  /// [AuthPolicy].
+  /// Native platforms only (Windows, macOS, Linux, Android, iOS). In a
+  /// browser, use [uploadFromStream].
   Stream<BlobUploadProgress> uploadFromFile({
     required String filePath,
     List<String>? serverUrls,
@@ -81,10 +170,6 @@ class Files {
 
   /// Uploads the [contentLength] bytes [openRead] reads, on every platform,
   /// such as a file the app picked, see [Blossom.uploadBlobFromStream].
-  ///
-  /// if [serverUrls] is null, the userServerList is fetched from nostr. \
-  /// [auth] says which identity the upload may be attributed to, see
-  /// [AuthPolicy].
   Stream<BlobUploadProgress> uploadFromStream({
     required Stream<List<int>> Function() openRead,
     required int contentLength,
@@ -107,10 +192,9 @@ class Files {
     );
   }
 
-  /// deletes a file from the server(s) \
-  /// if [serverUrls] is null, the userServerList is fetched from nostr. \
-  /// [auth] says which identity the deletion may be attributed to, see
-  /// [AuthPolicy].
+  /// Deletes the blob from [serverUrls], or from the logged-in account's
+  /// server list (kind 10063), and says how each server answered, see
+  /// [Blossom.deleteBlob].
   Future<List<BlobDeleteResult>> delete({
     required String sha256,
     List<String>? serverUrls,
@@ -125,17 +209,22 @@ class Files {
     );
   }
 
-  /// download a file from the server(s) \
-  /// if its a blossom url (sha256 in url), blossom is used to download \
-  /// if its a public url, the file is downloaded directly \
-  /// \
-  /// A blossom url is read from its own server first, then from [serverUrls],
-  /// then from [pubkeyToFetchUserServerList]'s server list (kind 10063), which
-  /// is read only once none of the others had the blob. Bytes that do not
-  /// hash to the url's sha256 are refused, see [Blossom.getBlob].
+  /// Downloads [url].
+  ///
+  /// A url naming a blob is read from the servers it names first, then from
+  /// [serverUrls], then from the server lists (kind 10063) of the authors it
+  /// names and of [pubkeyToFetchUserServerList], each read only once the
+  /// others did not have the blob. Bytes that do not hash to the blob's
+  /// sha256 are refused, see [Blossom.getBlob].
+  ///
+  /// Any other url is fetched as it is. So is an http url that looks like a
+  /// blob's once no server served that blob, since it may name something
+  /// else, as a NIP-96 url holding the hash of the original file does. What
+  /// it serves is then not checked: use [Blossom.getBlob] when the bytes must
+  /// be those of the blob.
+  ///
   /// [auth] says which identity the download may be attributed to, see
-  /// [AuthPolicy]. It is ignored for a plain url, which is fetched directly
-  /// and never speaks blossom.
+  /// [AuthPolicy]. A url fetched as it is never gets it.
   Future<BlobResponse> download({
     required String url,
     List<String>? serverUrls,
@@ -151,26 +240,44 @@ class Files {
       );
     }
 
-    return _blossom.getBlob(
-      sha256: blob.sha256,
-      serverUrls: [blob.server, ...?serverUrls],
-      pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
-      auth: auth,
-      abortTrigger: abortTrigger,
-    );
+    try {
+      return await _read(
+        blob,
+        serverUrls,
+        pubkeyToFetchUserServerList,
+        (servers, owner) => _blossom.getBlob(
+          sha256: blob.sha256,
+          serverUrls: servers,
+          pubkeyToFetchUserServerList: owner,
+          auth: auth,
+          abortTrigger: abortTrigger,
+        ),
+      );
+    } catch (error, stackTrace) {
+      if (blob.uri != null || !_noServerServed(error)) rethrow;
+      try {
+        return await _blossom.directDownload(
+          url: Uri.parse(url),
+          abortTrigger: abortTrigger,
+        );
+      } on RequestAbortedException {
+        rethrow;
+      } catch (_) {
+        Error.throwWithStackTrace(error, stackTrace);
+      }
+    }
   }
 
-  /// Downloads a file directly to disk path (without loading whole file into memory)
-  /// For native platforms (Windows, macOS, Linux, Android, iOS): uses actual file system paths
-  /// For web: triggers browser download dialog to save the file, named [outputPath]
+  /// Downloads [url] to [outputPath] without holding it in memory. In a
+  /// browser it opens the download dialog, [outputPath] naming the file.
   ///
-  /// if its a blossom url (sha256 in url), blossom is used to download \
-  /// if its a public url, the file is downloaded directly \
-  /// \
-  /// Servers are tried as in [download].
+  /// Servers are tried as in [download], and a url that does not name a blob
+  /// is fetched as it is in the same cases. A server whose bytes do not hash
+  /// to the blob's sha256 ends the read of the blob, see
+  /// [Blossom.downloadBlobToFile].
+  ///
   /// [auth] says which identity the download may be attributed to, see
-  /// [AuthPolicy]. It is ignored for a plain url, which is fetched directly
-  /// and never speaks blossom.
+  /// [AuthPolicy]. A url fetched as it is never gets it.
   Future<void> downloadToFile({
     required String url,
     required String outputPath,
@@ -188,24 +295,46 @@ class Files {
       );
     }
 
-    return _blossom.downloadBlobToFile(
-      sha256: blob.sha256,
-      outputPath: outputPath,
-      auth: auth,
-      serverUrls: [blob.server, ...?serverUrls],
-      pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
-      abortTrigger: abortTrigger,
-    );
+    try {
+      return await _read(
+        blob,
+        serverUrls,
+        pubkeyToFetchUserServerList,
+        (servers, owner) => _blossom.downloadBlobToFile(
+          sha256: blob.sha256,
+          outputPath: outputPath,
+          auth: auth,
+          serverUrls: servers,
+          pubkeyToFetchUserServerList: owner,
+          abortTrigger: abortTrigger,
+        ),
+      );
+    } catch (error, stackTrace) {
+      if (blob.uri != null || !_noServerServed(error)) rethrow;
+      try {
+        return await _blossom.directDownloadToFile(
+          url: Uri.parse(url),
+          outputPath: outputPath,
+          abortTrigger: abortTrigger,
+        );
+      } on RequestAbortedException {
+        rethrow;
+      } catch (_) {
+        Error.throwWithStackTrace(error, stackTrace);
+      }
+    }
   }
 
-  /// checks if a url is a blossom url. \
-  /// it its not a blossom url, the url is returned. \
-  /// if its a blossom url, blossom is used to check if the blob exists on the server(s) \
-  /// Servers are tried as in [download]. Returns [url] itself when its own
-  /// server has the blob, else the url of another server that has it, and
-  /// throws a [BlossomRequestException] when none has it.
+  /// A url [url] can be read from, without downloading it.
+  ///
+  /// A url that names no blob is returned as it is, unchecked. For one that
+  /// does, servers are tried as in [download]: the answer is [url] itself
+  /// when its own server has the blob, else the url of another server that
+  /// has it, ending with the extension of a `blossom:` URI. Throws a
+  /// [BlossomRequestException] when no server has the blob.
+  ///
   /// [auth] says which identity the check may be attributed to, see
-  /// [AuthPolicy]. It is ignored for a plain url, which is returned as is.
+  /// [AuthPolicy].
   Future<String> checkUrl({
     required String url,
     List<String>? serverUrls,
@@ -216,15 +345,23 @@ class Files {
     final blob = _blobOf(url);
     if (blob == null) return url;
 
-    final alive = await _blossom.checkBlob(
-      sha256: blob.sha256,
-      serverUrls: [blob.server, ...?serverUrls],
-      pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
-      auth: auth,
-      abortTrigger: abortTrigger,
+    final alive = await _read(
+      blob,
+      serverUrls,
+      pubkeyToFetchUserServerList,
+      (servers, owner) => _blossom.checkBlob(
+        sha256: blob.sha256,
+        serverUrls: servers,
+        pubkeyToFetchUserServerList: owner,
+        auth: auth,
+        abortTrigger: abortTrigger,
+      ),
     );
+    final uri = blob.uri;
+    if (uri != null) return '$alive.${uri.extension}';
+
     // the url as given keeps its extension
-    final server = BlossomServerUrl.tryParse(blob.server);
+    final server = BlossomServerUrl.tryParse(blob.servers.single);
     return alive == '$server/${blob.sha256}' ? url : alive;
   }
 }

@@ -38,6 +38,7 @@ void main() {
 
     final done = await repo
         .uploadBlob(
+          sha256: _hash,
           dataStreamFactory: () => Stream.value(_blob),
           contentLength: _blob.length,
           authorization: const BlossomAuthorization.none(),

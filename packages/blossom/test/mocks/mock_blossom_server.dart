@@ -28,6 +28,9 @@ class MockBlossomRequest {
   /// value of the auth event's first `x` tag
   final String? authX;
 
+  /// values of the auth event's `server` tags
+  final List<String> authServers;
+
   MockBlossomRequest({
     required this.method,
     required this.path,
@@ -37,6 +40,7 @@ class MockBlossomRequest {
     this.authPubkey,
     this.authExpiration,
     this.authX,
+    this.authServers = const [],
   });
 
   @override
@@ -57,7 +61,7 @@ class MockBlossomServer {
   /// refusing.
   bool requireAuthForReads;
 
-  /// status a refusal answers with. BUD-01 says 401, some servers say 403
+  /// status a refusal answers with. BUD-11 says 401, some servers say 403
   final int authRefusalStatus;
 
   /// advertise `accept-ranges` so [getBlobStream] takes its chunked path
@@ -76,8 +80,20 @@ class MockBlossomServer {
   /// largest blob `/upload` takes, in bytes, null for no limit
   final int? maxUploadSize;
 
-  /// every request the server received, oldest first
+  /// take uploads on `PUT /<sha256>` and say so to `OPTIONS /<sha256>`
+  /// [BUD-13]. Without it the server is one from before BUD-13, which knows
+  /// `/upload` and `/mirror` alone.
+  final bool pathUploads;
+
+  /// with [pathUploads], take mirrors on `POST /<sha256>` too
+  final bool pathMirrors;
+
+  /// every request the server received, oldest first, less the OPTIONS a
+  /// client asks what the server supports with, which [discoveries] counts
   final List<MockBlossomRequest> requests = [];
+
+  /// how many OPTIONS requests the server received
+  int discoveries = 0;
 
   /// every kind 1984 event `/report` received, oldest first
   final List<Map<String, dynamic>> reports = [];
@@ -100,6 +116,8 @@ class MockBlossomServer {
     this.supportRangeRequests = false,
     this.responseDelay,
     this.maxUploadSize,
+    this.pathUploads = false,
+    this.pathMirrors = true,
   });
 
   /// forget every recorded request
@@ -117,13 +135,59 @@ class MockBlossomServer {
   Set<String> get signedEventIds =>
       requests.map((r) => r.authEventId).nonNulls.toSet();
 
+  /// the event of an `Authorization` header, null unless it is base64url
+  /// without padding [BUD-11]
   Map<String, dynamic>? _decodeAuthEvent(String? header) {
     if (header == null) return null;
     try {
-      return json.decode(utf8.decode(base64Decode(header.split(' ')[1])));
+      final token = header.split(' ')[1];
+      if (token.contains(RegExp('[+/=]'))) return null;
+      return json.decode(
+        utf8.decode(base64Url.decode(base64Url.normalize(token))),
+      );
     } catch (_) {
       return null;
     }
+  }
+
+  /// the values of every [name] tag of [event]
+  List<String> _tagValues(Map<String, dynamic>? event, String name) => [
+    if (event != null)
+      for (final tag in List<List<dynamic>>.from(event['tags']))
+        if (tag.length >= 2 && tag[0] == name) tag[1] as String,
+  ];
+
+  /// null when the request carries a valid [type] authorization, which names
+  /// [sha256] when one is given, a refusal otherwise
+  Response? _refuseWrite(Request request, String type, {String? sha256}) {
+    final authHeader = request.headers['authorization'];
+    if (authHeader == null) return Response.forbidden('Missing authorization');
+    final event = _decodeAuthEvent(authHeader);
+    if (event == null) {
+      return Response.forbidden('Invalid authorization format');
+    }
+    if (!_verifyAuthEvent(event, type)) {
+      return Response.forbidden('Invalid authorization event');
+    }
+    if (sha256 != null && !_tagValues(event, 'x').contains(sha256)) {
+      return Response.forbidden('The authorization does not name the blob');
+    }
+    return null;
+  }
+
+  Response _descriptor(String sha256, {int status = 200}) {
+    final entry = _blobs[sha256]!;
+    return Response(
+      status,
+      body: json.encode({
+        'url': 'http://localhost:$port/$sha256',
+        'sha256': sha256,
+        'size': entry.data.length,
+        'type': entry.contentType,
+        'uploaded': entry.uploadedAt.millisecondsSinceEpoch ~/ 1000,
+      }),
+      headers: {'Content-Type': 'application/json'},
+    );
   }
 
   String? _tagValue(Map<String, dynamic>? event, String name) {
@@ -137,6 +201,10 @@ class MockBlossomServer {
 
   Middleware _recordRequests() =>
       (innerHandler) => (request) async {
+        if (request.method == 'OPTIONS') {
+          discoveries++;
+          return innerHandler(request);
+        }
         final header = request.headers['authorization'];
         final event = _decodeAuthEvent(header);
         requests.add(
@@ -149,6 +217,7 @@ class MockBlossomServer {
             authPubkey: event?['pubkey'] as String?,
             authExpiration: int.tryParse(_tagValue(event, 'expiration') ?? ''),
             authX: _tagValue(event, 'x'),
+            authServers: _tagValues(event, 'server'),
           ),
         );
         if (responseDelay != null) {
@@ -279,23 +348,8 @@ class MockBlossomServer {
 
     // PUT /upload - Upload Blob
     router.put('/upload', (Request request) async {
-      // Check for authorization header
-      final authHeader = request.headers['authorization'];
-
-      if (authHeader == null) {
-        return Response.forbidden('Missing authorization');
-      }
-
-      try {
-        final authEvent = json.decode(
-          utf8.decode(base64Decode(authHeader.split(' ')[1])),
-        );
-        if (!_verifyAuthEvent(authEvent, 'upload')) {
-          return Response.forbidden('Invalid authorization event');
-        }
-      } catch (e) {
-        return Response.forbidden('Invalid authorization format');
-      }
+      final refusal = _refuseWrite(request, 'upload');
+      if (refusal != null) return refusal;
 
       // Read the request body
       final bytes = await request.read().expand((chunk) => chunk).toList();
@@ -330,23 +384,8 @@ class MockBlossomServer {
 
     // PUT /media - Upload Media Blob
     router.put('/media', (Request request) async {
-      // Check for authorization header
-      final authHeader = request.headers['authorization'];
-
-      if (authHeader == null) {
-        return Response.forbidden('Missing authorization');
-      }
-
-      try {
-        final authEvent = json.decode(
-          utf8.decode(base64Decode(authHeader.split(' ')[1])),
-        );
-        if (!_verifyAuthEvent(authEvent, 'media')) {
-          return Response.forbidden('Invalid authorization event');
-        }
-      } catch (e) {
-        return Response.forbidden('Invalid authorization format');
-      }
+      final refusal = _refuseWrite(request, 'media');
+      if (refusal != null) return refusal;
 
       // optimising changes the blob, and so its hash, as a real server does
       final bytes = await request.read().expand((chunk) => chunk).toList();
@@ -377,22 +416,8 @@ class MockBlossomServer {
 
     // GET /list/<pubkey> - List Blobs
     router.get('/list/<pubkey>', (Request request, String pubkey) {
-      final authHeader = request.headers['authorization'];
-
-      if (authHeader == null) {
-        return Response.forbidden('Missing authorization');
-      }
-
-      try {
-        final authEvent = json.decode(
-          utf8.decode(base64Decode(authHeader.split(' ')[1])),
-        );
-        if (!_verifyAuthEvent(authEvent, 'list')) {
-          return Response.forbidden('Invalid authorization event');
-        }
-      } catch (e) {
-        return Response.forbidden('Invalid authorization format');
-      }
+      final refusal = _refuseWrite(request, 'list');
+      if (refusal != null) return refusal;
 
       final since = int.tryParse(request.url.queryParameters['since'] ?? '');
       final until = int.tryParse(request.url.queryParameters['until'] ?? '');
@@ -425,22 +450,8 @@ class MockBlossomServer {
 
     // DELETE /<sha256> - Delete Blob
     router.delete('/<sha256>', (Request request, String sha256) {
-      final authHeader = request.headers['authorization'];
-      if (authHeader == null) {
-        return Response.forbidden('Missing authorization');
-      }
-
-      try {
-        final authEvent = json.decode(
-          utf8.decode(base64Decode(authHeader.split(' ')[1])),
-        );
-
-        if (!_verifyAuthEvent(authEvent, 'delete')) {
-          return Response.forbidden('Invalid authorization event');
-        }
-      } catch (e) {
-        return Response.forbidden('Invalid authorization format');
-      }
+      final refusal = _refuseWrite(request, 'delete');
+      if (refusal != null) return refusal;
 
       if (!_blobs.containsKey(sha256)) {
         return Response.notFound('Blob not found');
@@ -451,28 +462,12 @@ class MockBlossomServer {
     });
 
     router.put('/mirror', (Request request) async {
-      // Check for authorization header
-      final authHeader = request.headers['authorization'];
-
-      if (authHeader == null) {
-        return Response.forbidden('Missing authorization');
-      }
-
-      final List<String> authorizedHashes;
-      try {
-        final authEvent = json.decode(
-          utf8.decode(base64Decode(authHeader.split(' ')[1])),
-        );
-        if (!_verifyAuthEvent(authEvent, 'upload')) {
-          return Response.forbidden('Invalid authorization event');
-        }
-        authorizedHashes = [
-          for (final tag in List<List<dynamic>>.from(authEvent['tags']))
-            if (tag.length >= 2 && tag[0] == 'x') tag[1] as String,
-        ];
-      } catch (e) {
-        return Response.forbidden('Invalid authorization format');
-      }
+      final refusal = _refuseWrite(request, 'upload');
+      if (refusal != null) return refusal;
+      final authorizedHashes = _tagValues(
+        _decodeAuthEvent(request.headers['authorization']),
+        'x',
+      );
 
       // Parse the request body to get the URL
       final String body = await request.readAsString();
@@ -565,6 +560,96 @@ class MockBlossomServer {
       );
     });
 
+    if (pathUploads) {
+      final methods = [
+        'GET',
+        'HEAD',
+        'PUT',
+        if (pathMirrors) 'POST',
+        'DELETE',
+        'OPTIONS',
+      ].join(', ');
+
+      // OPTIONS /<sha256> - feature discovery [BUD-01]
+      router.add('OPTIONS', '/<name>', (Request request, String name) {
+        return Response(
+          204,
+          headers: {
+            'Allow': methods,
+            'Access-Control-Allow-Methods': methods,
+            'Access-Control-Expose-Headers': 'Allow',
+          },
+        );
+      });
+
+      // PUT /<sha256> - Upload Blob [BUD-13]
+      router.put('/<sha256>', (Request request, String sha256) async {
+        final refusal = _refuseWrite(request, 'upload', sha256: sha256);
+        if (refusal != null) return refusal;
+
+        final bytes = await request.read().expand((chunk) => chunk).toList();
+        final data = Uint8List.fromList(bytes);
+        final tooLarge = _refuseSize(data.length);
+        if (tooLarge != null) return tooLarge;
+        if (_computeSha256(data) != sha256) {
+          return Response(409, body: 'The body is not the blob of the path');
+        }
+
+        final known = _blobs.containsKey(sha256);
+        _blobs[sha256] ??= _BlobEntry(
+          data: data,
+          contentType:
+              request.headers['content-type'] ?? 'application/octet-stream',
+          uploader: 'test_pubkey',
+          uploadedAt: DateTime.now(),
+        );
+        return _descriptor(sha256, status: known ? 200 : 201);
+      });
+    }
+
+    if (pathUploads && pathMirrors) {
+      // POST /<sha256> - Mirror Blob [BUD-13]
+      router.post('/<sha256>', (Request request, String sha256) async {
+        final refusal = _refuseWrite(request, 'upload', sha256: sha256);
+        if (refusal != null) return refusal;
+
+        final sources = [
+          for (final line in (await request.readAsString()).split('\n'))
+            if (line.trim().isNotEmpty) line.trim(),
+        ];
+        if (sources.isEmpty) return Response.badRequest(body: 'No source');
+
+        final httpClient = HttpClient();
+        try {
+          for (final source in sources) {
+            final response = await (await httpClient.getUrl(
+              Uri.parse(source),
+            )).close();
+            final data = Uint8List.fromList(
+              await response.expand((chunk) => chunk).toList(),
+            );
+            if (response.statusCode != 200) continue;
+            if (_computeSha256(data) != sha256) {
+              return Response(409, body: 'The source is not that blob');
+            }
+            final known = _blobs.containsKey(sha256);
+            _blobs[sha256] ??= _BlobEntry(
+              data: data,
+              contentType:
+                  response.headers.contentType?.toString() ??
+                  'application/octet-stream',
+              uploader: 'test_pubkey',
+              uploadedAt: DateTime.now(),
+            );
+            return _descriptor(sha256, status: known ? 200 : 201);
+          }
+          return Response(502, body: 'No source served the blob');
+        } finally {
+          httpClient.close();
+        }
+      });
+    }
+
     return router;
   }
 
@@ -606,12 +691,11 @@ class MockBlossomServer {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     if (expiration != null && expiration <= now) return false;
 
-    final tags = List<List<dynamic>>.from(event['tags']);
-    final hasTypeTag = tags.any(
-      (tag) => tag.length >= 2 && tag[0] == 't' && tag[1] == type,
-    );
+    // a token scoped to other servers is not for this one [BUD-11]
+    final servers = _tagValues(event, 'server');
+    if (servers.isNotEmpty && !servers.contains('localhost')) return false;
 
-    return hasTypeTag;
+    return _tagValues(event, 't').contains(type);
   }
 }
 

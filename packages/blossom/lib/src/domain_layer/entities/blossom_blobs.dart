@@ -19,9 +19,10 @@ List<String>? _strings(Object? value) => switch (value) {
   _ => null,
 };
 
-/// Descriptor of a blob - when getting a blob from a server
+/// What a server says of a blob it holds [BUD-02].
 class BlobDescriptor {
-  /// server url e.g. https://example.com/&lt;sha256&gt;
+  /// the url of the blob on the server, such as
+  /// `https://cdn.example.com/<sha256>.pdf`
   final String url;
 
   /// SHA-256 hexencoded string of the file
@@ -48,7 +49,7 @@ class BlobDescriptor {
     this.nip94,
   });
 
-  /// converts json response to BlobDescriptor
+  /// Reads the descriptor a server answered with.
   factory BlobDescriptor.fromJson(Map<String, dynamic> json) {
     final uploaded = _parseInt(json['uploaded']);
     return BlobDescriptor(
@@ -145,12 +146,11 @@ class BlobResponse {
   });
 }
 
-/// BUD-08 \
-/// is BlobNip94 because fromJson does not work with nostr events, only blobDescriptor!
+/// The NIP-94 metadata a server gives with a blob descriptor [BUD-08]. It is
+/// read from a descriptor, not from a kind 1063 event, and a required field
+/// the server left out is an empty string.
 class BlobNip94 {
-  ///? required fields can be empty!
-
-  /// the content of nostr event
+  /// the content of the nostr event
   final String content;
 
   /// the url to download the file
@@ -165,7 +165,7 @@ class BlobNip94 {
   /// size of file in bytes
   final int? size;
 
-  /// size of file in pixels as String in the form &lt;width&gt;x&lt;height&gt;
+  /// size of the file in pixels, as `<width>x<height>`
   final String? dimensions;
 
   /// URI to torrent magnet
@@ -213,8 +213,8 @@ class BlobNip94 {
     this.dimensions,
   });
 
-  /// converts json response to BlobNip94, \
-  ///  does not work with nostr events! (tags)
+  /// Reads the `nip94` field of a descriptor written as a JSON object. One
+  /// written as an array of tags goes through [BlobNip94.fromTags].
   factory BlobNip94.fromJson(Map<String, dynamic> json) {
     // servers can't be trusted to send the types they should
     return BlobNip94(

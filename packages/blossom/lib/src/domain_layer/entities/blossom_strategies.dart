@@ -1,10 +1,11 @@
 enum UploadStrategy {
-  /// Upload to first server, then mirror to others
+  /// uploads to the first server that takes the blob, then has the others
+  /// mirror it
   mirrorAfterSuccess,
 
-  /// Upload to all servers simultaneously
+  /// uploads to every server at once
   allSimultaneous,
 
-  /// Upload to first successful server only
+  /// uploads to the first server that takes the blob, and to no other
   firstSuccess,
 }

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:dostr_blossom/dostr_blossom.dart';
 import 'package:dostr_blossom/src/data_layer/io/file_io_platform.dart';
 import 'package:dostr_blossom/src/data_layer/repositories/blossom/http_blossom_repository.dart';
@@ -36,6 +37,7 @@ void main() {
   Future<String> seed(MockBlossomServer server, Uint8List data) async {
     final uploaded = await repo
         .uploadBlob(
+          sha256: crypto.sha256.convert(data).toString(),
           dataStreamFactory: () => Stream.value(data),
           contentLength: data.length,
           authorization: BlossomAuthorization.upfront(_authEvent('upload')),
@@ -334,6 +336,7 @@ void main() {
 
       final done = await repo
           .uploadBlob(
+            sha256: crypto.sha256.convert(data).toString(),
             dataStreamFactory: () => Stream.value(data),
             contentLength: data.length,
             authorization: BlossomAuthorization.upfront(_authEvent('upload')),
@@ -367,6 +370,7 @@ void main() {
 
       final uploaded = await repo
           .uploadBlob(
+            sha256: crypto.sha256.convert(data).toString(),
             dataStreamFactory: () => Stream.value(data),
             contentLength: data.length,
             serverUrls: [

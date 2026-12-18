@@ -37,6 +37,8 @@ void main() {
       blossomRepository: HttpBlossomRepository(
         client: MockClient((request) async {
           final url = request.url;
+          // servers from before BUD-13
+          if (request.method == 'OPTIONS') return http.Response('', 404);
           requests.add('${request.method} ${url.host}${url.path}');
           if (url.path.startsWith('/list/')) {
             // a listing stops at the first server that answers

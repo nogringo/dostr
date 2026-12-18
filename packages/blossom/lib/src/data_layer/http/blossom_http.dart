@@ -185,11 +185,29 @@ class BlossomHttp {
     abortTrigger: abortTrigger,
   );
 
+  Future<http.Response> post({
+    required Uri url,
+    required String body,
+    Map<String, String> headers = const {},
+    Future<void>? abortTrigger,
+  }) => _send(
+    'POST',
+    url,
+    headers: headers,
+    body: body,
+    abortTrigger: abortTrigger,
+  );
+
   Future<http.Response> head({
     required Uri url,
     Map<String, String> headers = const {},
     Future<void>? abortTrigger,
   }) => _send('HEAD', url, headers: headers, abortTrigger: abortTrigger);
+
+  Future<http.Response> options({
+    required Uri url,
+    Future<void>? abortTrigger,
+  }) => _send('OPTIONS', url, abortTrigger: abortTrigger);
 
   Future<http.Response> get({
     required Uri url,

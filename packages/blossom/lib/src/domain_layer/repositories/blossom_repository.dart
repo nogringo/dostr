@@ -18,19 +18,24 @@ typedef BlossomMirrorAuthorization =
 /// `abortTrigger` completes, with a value or an error, as [abortPending] ends
 /// them all: the request it waits on is aborted, and no other server is tried.
 abstract class BlossomRepository {
-  /// Uploads a blob using the specified strategy
-  /// Returns a stream of progress updates
+  /// Uploads the blob [sha256] with [strategy], and reports the progress.
   ///
   /// [dataStreamFactory] must be able to produce the body more than once: it
-  /// is called once per server, and once more when a server asks the upload to
-  /// authorise itself.
+  /// is called once per server, and once more each time a server asks the
+  /// upload to authorise or to pay for itself.
+  ///
+  /// A server that takes `PUT /<sha256>` [BUD-13] is sent the blob there, and
+  /// any other on `PUT /upload` [BUD-02]. With [serverMediaOptimisation] the
+  /// blob goes to `PUT /media` [BUD-05], and the server answers with another
+  /// blob.
   ///
   /// [mirrorAuthorization], when given, authorises the mirrors of
   /// [UploadStrategy.mirrorAfterSuccess] instead of [authorization]. A
-  /// [serverMediaOptimisation] upload needs it: `/mirror` wants an `upload`
-  /// event naming the hash the server answered with [BUD-04], not the `media`
-  /// one naming the hash that was sent.
+  /// [serverMediaOptimisation] upload needs it: a mirror wants an `upload`
+  /// event naming the hash the server answered with, not the `media` one
+  /// naming the hash that was sent.
   Stream<BlobUploadProgress> uploadBlob({
+    required String sha256,
     required Stream<List<int>> Function() dataStreamFactory,
     required int contentLength,
     required BlossomAuthorization authorization,
@@ -54,13 +59,14 @@ abstract class BlossomRepository {
     Future<void>? abortTrigger,
   });
 
-  /// Uploads the file at [filePath] using the specified strategy, reading it
-  /// in chunks to minimize memory usage. Returns a stream of progress
-  /// updates, see [uploadBlob] for [mirrorAuthorization].
+  /// Uploads the file at [filePath], whose hash is [sha256], reading it in
+  /// chunks so it is never held whole in memory. See [uploadBlob] for the
+  /// other parameters.
   ///
   /// Native platforms only: a browser has no file paths, so there it fails
   /// with an [UnsupportedError]. Upload with [uploadBlob] instead.
   Stream<BlobUploadProgress> uploadBlobFromFile({
+    required String sha256,
     required String filePath,
     required BlossomAuthorization authorization,
     String? contentType,
@@ -71,14 +77,13 @@ abstract class BlossomRepository {
     Future<void>? abortTrigger,
   });
 
-  /// Gets a blob by trying servers sequentially until success, or throws a
-  /// [BlossomRequestException]
-  /// With [BlossomAuthorization.none] the server must be public
-  /// If [start] and [end] are null, the entire blob is returned, and a server
-  /// whose bytes do not hash to [sha256] fails with a
-  /// [BlossomHashMismatchException]
-  /// [start] and [end] are used to download a range of bytes, which is not
-  /// checked, @see MDN HTTP range requests
+  /// Gets the blob from the first server that serves it, or throws a
+  /// [BlossomRequestException].
+  ///
+  /// A server whose bytes do not hash to [sha256] fails with a
+  /// [BlossomHashMismatchException]. With [start], only the bytes from
+  /// [start] to [end] are asked for, as an HTTP range request, and they are
+  /// not checked.
   Future<BlobResponse> getBlob({
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
@@ -88,11 +93,11 @@ abstract class BlossomRepository {
     Future<void>? abortTrigger,
   });
 
-  /// Downloads a blob directly to a file path
-  /// For web: triggers browser download dialog, [outputPath] naming the file
-  /// For native: saves to the file system at the given path
+  /// Downloads the blob to [outputPath]. In a browser it opens the download
+  /// dialog, [outputPath] naming the file.
+  ///
   /// Fails with a [BlossomHashMismatchException], and saves nothing, when the
-  /// bytes do not hash to [sha256]
+  /// bytes do not hash to [sha256].
   Future<void> downloadBlobToFile({
     required String sha256,
     required String outputPath,
@@ -101,11 +106,8 @@ abstract class BlossomRepository {
     Future<void>? abortTrigger,
   });
 
-  /// Checks if the blob exists on the server
-  /// With [BlossomAuthorization.none] the server must be public
-  ///
-  /// returns the url of the blob on one server that has it, or throws a
-  /// [BlossomRequestException]
+  /// The url of the blob on the first server that has it, or a
+  /// [BlossomRequestException] when none has it.
   Future<String> checkBlob({
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
@@ -113,34 +115,34 @@ abstract class BlossomRepository {
     Future<void>? abortTrigger,
   });
 
-  /// Directly downloads a blob from the url, without blossom
+  /// Downloads [url] as it is, without Blossom.
   Future<BlobResponse> directDownload({
     required Uri url,
     Future<void>? abortTrigger,
   });
 
-  /// Directly downloads a blob from the url to a file, without blossom
+  /// Downloads [url] to [outputPath] as it is, without Blossom.
   Future<void> directDownloadToFile({
     required Uri url,
     required String outputPath,
     Future<void>? abortTrigger,
   });
 
-  /// fetches the blob in ranges of [chunkSize] from a server that supports range
-  /// requests, otherwise streams it whole from the first server that has it.
+  /// Streams the blob in ranges of [chunkSize] bytes from a server that
+  /// supports range requests, or whole from the first server that has it.
+  ///
   /// The stream ends with a [BlossomHashMismatchException] when the bytes do
   /// not hash to [sha256].
-  /// @see MDN HTTP range requests
   Future<Stream<BlobResponse>> getBlobStream({
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
-    int chunkSize = 1024 * 1024, // 1MB chunks
+    int chunkSize = 1024 * 1024,
     Future<void>? abortTrigger,
   });
 
-  /// Whether the server supports range requests for the blob, and the blob's
-  /// content length in bytes when the server gives it
+  /// Whether [serverUrl] supports range requests for the blob, and the blob's
+  /// length in bytes when the server gives it.
   Future<({bool supported, int? contentLength})> supportsRangeRequests({
     required String sha256,
     required BlossomServerUrl serverUrl,
@@ -148,18 +150,23 @@ abstract class BlossomRepository {
     Future<void>? abortTrigger,
   });
 
-  /// Lists blobs from the first successful server, or throws a
-  /// [BlossomRequestException]
+  /// Lists the blobs [pubkey] uploaded, as the first server that answers
+  /// knows them, or throws a [BlossomRequestException] [BUD-12].
+  ///
+  /// A page holds at most [limit] blobs, the latest upload first, and starts
+  /// after the blob whose sha256 is [cursor].
   Future<List<BlobDescriptor>> listBlobs({
     required String pubkey,
     required List<BlossomServerUrl> serverUrls,
+    String? cursor,
+    int? limit,
     DateTime? since,
     DateTime? until,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
     Future<void>? abortTrigger,
   });
 
-  /// Attempts to delete blob from all servers
+  /// Deletes the blob from every server, and says how each one answered.
   Future<List<BlobDeleteResult>> deleteBlob({
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
@@ -167,11 +174,8 @@ abstract class BlossomRepository {
     Future<void>? abortTrigger,
   });
 
-  /// Reports a blob to the server \
-  /// [sha256] is the hash of the blob \
-  /// [reportEvent] is the report event
-  ///
-  /// returns the http status code of the server
+  /// Sends [reportEvent], a signed NIP-56 report of the blob [sha256], to
+  /// [serverUrl], and returns the HTTP status it answered with [BUD-09].
   Future<int> report({
     required String sha256,
     required Nip01Event reportEvent,
@@ -179,11 +183,9 @@ abstract class BlossomRepository {
     Future<void>? abortTrigger,
   });
 
-  /// Mirrors a blob from one server to another using the /mirror endpoint
-  /// [fileUrl] is the source URL where the blob exists
-  /// [serverUrl] is the target server to mirror to
-  /// [sha256] is the hash of the blob
-  /// [authorization] is the signed authorization event
+  /// Asks [serverUrl] to fetch the blob [sha256] from [fileUrl] instead of
+  /// being sent it: with `POST /<sha256>` when the server takes it [BUD-13],
+  /// with `PUT /mirror` otherwise [BUD-04].
   Future<BlobUploadResult> mirrorToServer({
     required String fileUrl,
     required BlossomServerUrl serverUrl,
@@ -192,8 +194,9 @@ abstract class BlossomRepository {
     Future<void>? abortTrigger,
   });
 
-  /// Computes SHA256 hash of a file by reading it in chunks
-  /// Returns stream updates with progress and a final event containing [FileHashProgress.hash]
+  /// Hashes the file at [filePath], reading it in chunks, and reports the
+  /// progress. The last event carries [FileHashProgress.hash].
+  ///
   /// Native platforms only, as [uploadBlobFromFile].
   Stream<FileHashProgress> computeFileHash(String filePath);
 

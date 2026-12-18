@@ -14,6 +14,7 @@ import '../../entities/blob_upload_progress.dart';
 import '../../entities/blossom_authorization.dart';
 import '../../entities/blossom_blobs.dart';
 import '../../entities/blossom_hash_mismatch_exception.dart';
+import '../../entities/blossom_payment.dart';
 import '../../entities/blossom_request_exception.dart';
 import '../../entities/blossom_strategies.dart';
 import '../../entities/file_hash_progress.dart';
@@ -26,8 +27,16 @@ typedef BlossomServerListResolver =
     Future<List<String>?> Function(String pubkey);
 
 /// Builds the kind 24242 event an operation authorises itself with as
-/// [pubkey].
-typedef _AuthEventBuilder = Nip01Event Function(String pubkey);
+/// [pubkey], on [servers] alone.
+typedef _AuthEventBuilder =
+    Nip01Event Function(String pubkey, List<BlossomServerUrl> servers);
+
+/// Authorises [buildEvent] on [servers] as the identity of a plan.
+typedef _Authorize =
+    Future<BlossomAuthorization> Function(
+      _AuthEventBuilder buildEvent,
+      List<BlossomServerUrl> servers,
+    );
 
 /// [servers] less those an [AuthHandler] keeps an upfront authorization from
 typedef _ServerFilter =
@@ -96,6 +105,7 @@ Stream<FileHashProgress> _hashOf(
 /// What one blossom operation does about its authorization, and the servers
 /// it may talk to.
 class _BlossomAuthPlan {
+  /// what [servers] are sent, scoped to them
   final BlossomAuthorization authorization;
 
   /// the resolved servers, less those an [AuthHandler] kept an upfront
@@ -106,21 +116,25 @@ class _BlossomAuthPlan {
   /// only then and filtered the same way, null when there are none
   final Future<List<BlossomServerUrl>> Function()? nextServers;
 
-  /// the same identity authorising another event, for the same [servers],
-  /// without asking the [AuthHandler] again
-  final Future<BlossomAuthorization> Function(_AuthEventBuilder buildEvent)
-  authorize;
+  /// the event [authorization] carries
+  final _AuthEventBuilder buildEvent;
+
+  /// the same identity authorising another event, or other servers, without
+  /// asking the [AuthHandler] again
+  final _Authorize authorize;
 
   const _BlossomAuthPlan(
     this.authorization,
     this.servers,
+    this.buildEvent,
     this.authorize, {
     this.nextServers,
   });
 }
 
-/// direct access usecase to blossom \
-/// use files usecase for a more convenient way to manage files
+/// Every Blossom operation, on the servers the caller names or on a user's
+/// server list (kind 10063). `Files` wraps it in a simpler API that takes
+/// urls.
 ///
 /// Every operation takes an `abortTrigger`. Once it completes, with a value
 /// or an error, that operation ends with a `RequestAbortedException` (from
@@ -129,10 +143,10 @@ class Blossom {
   /// kind of the authorization events [BUD-11]
   static const kBlossomAuthorization = 24242;
 
-  /// kind for reports NIP56
+  /// kind of the reports [NIP-56]
   static const int kReport = 1984;
 
-  /// kind for blossom user server list
+  /// kind of a user's server list [BUD-03]
   static const kBlossomUserServerList = 10063;
 
   /// Matches the sha256 in a blob url, which may end with a file extension
@@ -160,8 +174,10 @@ class Blossom {
   /// with a throwaway key throws a [StateError] without [signerFactory].
   ///
   /// It talks to the servers over HTTP with [httpClient], or with a client of
-  /// its own that [close] closes. [blossomRepository] replaces that HTTP
-  /// layer, and the two cannot be given together.
+  /// its own that [close] closes. [paymentHandler] pays a server that asks
+  /// for it [BUD-07]: without one, such a server refused the request.
+  /// [blossomRepository] replaces that HTTP layer, and can be given with
+  /// neither.
   ///
   /// [authExpiration] is how long a signed kind 24242 event stays valid. An
   /// operation that outlives it signs a new one when a server refuses the
@@ -172,12 +188,15 @@ class Blossom {
     BlossomServerListResolver? getUserServerList,
     AuthHandler? authHandler,
     http.Client? httpClient,
+    BlossomPaymentHandler? paymentHandler,
     BlossomRepository? blossomRepository,
     Duration authExpiration = defaultAuthExpiration,
   }) {
-    if (httpClient != null && blossomRepository != null) {
+    if (blossomRepository != null &&
+        (httpClient != null || paymentHandler != null)) {
       throw ArgumentError(
-        'Blossom takes an httpClient or a blossomRepository, not both',
+        'Blossom takes a blossomRepository, or an httpClient and a '
+        'paymentHandler, not both',
       );
     }
     final ownedClient = httpClient == null && blossomRepository == null
@@ -193,6 +212,7 @@ class Blossom {
           HttpBlossomRepository(
             client: httpClient ?? ownedClient!,
             fileIO: createFileIO(),
+            paymentHandler: paymentHandler,
           ),
       ownedClient: ownedClient,
       authExpiration: authExpiration,
@@ -243,13 +263,19 @@ class Blossom {
   /// The kind 24242 event an operation authorises itself with. Built when it
   /// is needed rather than when the call is made, so an event signed after a
   /// refusal is not already ageing.
+  ///
+  /// It names the domain of each of [servers] in a `server` tag, so one that
+  /// receives it cannot use it on a server the operation never meant
+  /// [BUD-11].
   Nip01Event _blossomAuthEvent({
     required String content,
     required String pubkey,
     required String type,
+    required List<BlossomServerUrl> servers,
     String? blobSha256,
   }) {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final domains = {for (final server in servers) Uri.parse(server).host};
 
     return Nip01Event(
       content: content,
@@ -260,6 +286,7 @@ class Blossom {
         ["t", type],
         if (blobSha256 != null) ["x", blobSha256],
         ["expiration", "${now + _authExpiration.inSeconds}"],
+        for (final domain in domains) ["server", domain],
       ],
     );
   }
@@ -318,11 +345,11 @@ class Blossom {
     var resolveNext = resolveNextServers;
     _ServerFilter admit = (servers) async => servers;
     final List<BlossomServerUrl> servers;
-    final Future<BlossomAuthorization> Function(_AuthEventBuilder) authorize;
+    final _Authorize authorize;
     switch (policy) {
       case AuthPolicyNever():
         servers = await resolveServers();
-        authorize = (_) async => const BlossomAuthorization.none();
+        authorize = (_, _) async => const BlossomAuthorization.none();
 
       case AuthPolicyRequire(signer: final account):
         if (!account.canSign) {
@@ -341,32 +368,50 @@ class Blossom {
           throw BlossomAuthUnavailableException(account.publicKey, operation);
         }
         servers = admitted;
-        Future<Nip01Event> sign(_AuthEventBuilder build) =>
-            account.sign(build(account.publicKey));
-        authorize = (build) async => BlossomAuthorization.upfront(
-          await sign(build),
-          renew: () => sign(build),
+        Future<Nip01Event> sign(
+          _AuthEventBuilder build,
+          List<BlossomServerUrl> scope,
+        ) => account.sign(build(account.publicKey, scope));
+        authorize = (build, scope) async => BlossomAuthorization.upfront(
+          await sign(build, scope),
+          renew: () => sign(build, scope),
         );
 
       case AuthPolicyAllow(signer: final account):
         servers = await resolveServers();
+        // declining to sign is a decision about the operation, so the servers
+        // tried next do not prompt again
+        SignerRequestCancelledException? declined;
+        Future<Nip01Event> sign(
+          _AuthEventBuilder build,
+          List<BlossomServerUrl> scope,
+        ) async {
+          if (declined case final cancelled?) throw cancelled;
+          try {
+            return await account.sign(build(account.publicKey, scope));
+          } on SignerRequestCancelledException catch (cancelled) {
+            declined = cancelled;
+            rethrow;
+          }
+        }
         // allow never promised a signature, so an account that cannot give one
         // behaves as never() rather than failing the operation
-        authorize = (build) async => account.canSign
+        authorize = (build, scope) async => account.canSign
             ? BlossomAuthorization.onRefusal(
-                () => account.sign(build(account.publicKey)),
+                () => sign(build, scope),
                 consent: _authHandler == null
                     ? null
                     : (serverUrl) => _consent(serverUrl, account.publicKey),
               )
             : const BlossomAuthorization.none();
     }
-    final authorization = await authorize(buildEvent);
+    final authorization = await authorize(buildEvent, servers);
     abort.throwIfAborted();
     final next = resolveNext;
     return _BlossomAuthPlan(
       authorization,
       servers,
+      buildEvent,
       authorize,
       nextServers: next == null ? null : () async => admit(await next()),
     );
@@ -408,11 +453,12 @@ class Blossom {
       auth: auth,
       authorisesByDefault: false,
       operation: "get",
-      buildEvent: (pubkey) => _blossomAuthEvent(
+      buildEvent: (pubkey, servers) => _blossomAuthEvent(
         content: "get",
         pubkey: pubkey,
         type: "get",
         blobSha256: sha256,
+        servers: servers,
       ),
       resolveServers: () async {
         final given = _distinctServers(serverUrls ?? const [], tried);
@@ -431,7 +477,9 @@ class Blossom {
   }
 
   /// Runs [read] on the servers [plan] starts with, then on its next ones if
-  /// none of the first served the blob.
+  /// none of the first served the blob. An authorization names the servers it
+  /// is for, so the next ones get one of their own: under
+  /// [AuthPolicy.require], that is a second signature.
   Future<T> _read<T>(
     _BlossomAuthPlan plan,
     OperationAbort abort,
@@ -449,8 +497,10 @@ class Blossom {
       final servers = await nextServers();
       abort.throwIfAborted();
       if (servers.isEmpty) rethrow;
+      final authorization = await plan.authorize(plan.buildEvent, servers);
+      abort.throwIfAborted();
       try {
-        return await read(plan.authorization, servers);
+        return await read(authorization, servers);
       } on BlossomRequestException catch (next) {
         throw BlossomRequestException(first.operation, {
           ...first.errors,
@@ -463,11 +513,12 @@ class Blossom {
   /// An event authorising a [type] write of the blob [sha256], such as an
   /// `upload` or a `media` one
   _AuthEventBuilder _writeEvent(String type, String sha256) =>
-      (pubkey) => _blossomAuthEvent(
+      (pubkey, servers) => _blossomAuthEvent(
         content: type,
         pubkey: pubkey,
         type: type,
         blobSha256: sha256,
+        servers: servers,
       );
 
   /// Uploads, and the checks before them, authorise the same way: an `upload`
@@ -495,14 +546,15 @@ class Blossom {
     );
   }
 
-  /// What the mirrors of a [media] upload go out with: `/mirror` wants an
-  /// `upload` event naming the hash the server answered with [BUD-04], which
+  /// What the mirrors of a [media] upload go out with: a mirror wants an
+  /// `upload` event naming the hash the server answered with [BUD-11], which
   /// the `media` event the upload signed is not.
   BlossomMirrorAuthorization? _mirrorAuthorization(
     _BlossomAuthPlan plan, {
     required bool media,
-  }) =>
-      media ? (sha256) => plan.authorize(_writeEvent("upload", sha256)) : null;
+  }) => media
+      ? (sha256) => plan.authorize(_writeEvent("upload", sha256), plan.servers)
+      : null;
 
   /// The servers a write talks to, each once: an explicit list, else an
   /// explicit pubkey's kind 10063 list, else the identity the policy names,
@@ -554,7 +606,8 @@ class Blossom {
   /// [uploadBlob], so the answer is about the identity the upload will use.
   ///
   /// Only a hint: BUD-06 is optional, so a server without it answers something
-  /// like 404, and an accepted check does not promise the upload.
+  /// like 404, and an accepted check does not promise the upload. A server
+  /// that wants the upload paid answers 402 [BUD-07].
   Future<List<BlobUploadCheck>> checkUpload({
     required String sha256,
     required int contentLength,
@@ -565,9 +618,10 @@ class Blossom {
     String? pubkeyToFetchUserServerList,
     Future<void>? abortTrigger,
   }) async {
+    final hash = sha256.toLowerCase();
     final plan = await _uploadAuthPlan(
       auth: auth,
-      sha256: sha256,
+      sha256: hash,
       media: serverMediaOptimisation,
       serverUrls: serverUrls,
       pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
@@ -575,7 +629,7 @@ class Blossom {
     );
 
     return _blossomImpl.checkUpload(
-      sha256: sha256,
+      sha256: hash,
       contentLength: contentLength,
       serverUrls: plan.servers,
       authorization: plan.authorization,
@@ -585,13 +639,21 @@ class Blossom {
     );
   }
 
-  /// upload a blob to the server
-  /// if [serverUrls] is null, the userServerList is fetched from nostr. \
-  /// if it has none, or an empty one, throws a [BlossomNoServerListException] \
-  /// [strategy] is the upload strategy, default is mirrorAfterSuccess \
-  /// [serverMediaOptimisation] is whether the server should optimise the media [BUD-05], IMPORTANT: the server hash will be different \
-  /// [precomputedSha256] optional hex sha256 of [data]; if provided, skips local hashing. \
-  /// Caller is responsible for correctness: a mismatched hash will cause the server to reject the upload.
+  /// Uploads [data] with [strategy], and says how each server answered.
+  ///
+  /// Without [serverUrls], it goes to the server list (kind 10063) of
+  /// [pubkeyToFetchUserServerList], else of the identity [auth] names, else
+  /// of the logged-in account. Throws a [BlossomNoServerListException] when
+  /// there is no server to send it to.
+  ///
+  /// A server that takes `PUT /<sha256>` is sent the blob there [BUD-13], and
+  /// any other on `PUT /upload` [BUD-02]. With [serverMediaOptimisation] the
+  /// server optimises the media [BUD-05], and answers with another blob,
+  /// whose hash is not that of [data].
+  ///
+  /// [precomputedSha256] is the hex sha256 of [data], which is then not
+  /// hashed here. A server refuses an upload whose hash is wrong.
+  ///
   /// [auth] says which identity the upload may be attributed to, see
   /// [AuthPolicy]. Without it the upload authorises as the logged-in account
   /// on the servers an [AuthHandler] agrees to, or as a throwaway key when
@@ -610,12 +672,12 @@ class Blossom {
     String? precomputedSha256,
     Future<void>? abortTrigger,
   }) async {
-    /// sha256 of the data
-    final dataSha256 = precomputedSha256 ?? sha256.convert(data).toString();
+    final hash =
+        precomputedSha256?.toLowerCase() ?? sha256.convert(data).toString();
 
     final plan = await _uploadAuthPlan(
       auth: auth,
-      sha256: dataSha256,
+      sha256: hash,
       media: serverMediaOptimisation,
       serverUrls: serverUrls,
       pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
@@ -623,6 +685,7 @@ class Blossom {
     );
 
     final stream = _blossomImpl.uploadBlob(
+      sha256: hash,
       dataStreamFactory: () => Stream.value(data),
       contentLength: data.length,
       serverUrls: plan.servers,
@@ -642,22 +705,16 @@ class Blossom {
     return done.completedUploads;
   }
 
-  /// Upload a blob from a file path, read in chunks so a large file is never
-  /// held whole in memory.
+  /// Uploads the file at [filePath], read in chunks so a large file is never
+  /// held whole in memory, and reports the progress.
+  ///
   /// Native platforms only (Windows, macOS, Linux, Android, iOS): a browser
   /// has no file paths, so there the stream fails with an [UnsupportedError].
   /// Upload the file the app picked with [uploadBlobFromStream] instead.
   ///
-  /// if [serverUrls] is null, the userServerList is fetched from nostr. \
-  /// if it has none, or an empty one, throws a [BlossomNoServerListException] \
-  /// [strategy] is the upload strategy, default is mirrorAfterSuccess \
-  /// [serverMediaOptimisation] is whether the server should optimise the media [BUD-05], IMPORTANT: the server hash will be different \
-  /// [precomputedSha256] optional hex sha256 of the file; if provided, skips the [UploadPhase.hashing] phase entirely. \
-  /// Caller is responsible for correctness: a mismatched hash will cause the server to reject the upload.
-  /// [auth] says which identity the upload may be attributed to, see
-  /// [AuthPolicy]. Without it the upload authorises as the logged-in account
-  /// on the servers an [AuthHandler] agrees to, or as a throwaway key when
-  /// there is no handler or no account.
+  /// [precomputedSha256] is the hex sha256 of the file, which skips the
+  /// [UploadPhase.hashing] phase. The other parameters are those of
+  /// [uploadBlob].
   Stream<BlobUploadProgress> uploadBlobFromFile({
     required String filePath,
     List<String>? serverUrls,
@@ -670,7 +727,8 @@ class Blossom {
     Future<void>? abortTrigger,
   }) => _uploadWithProgress(
     hash: () => _blossomImpl.computeFileHash(filePath),
-    upload: (plan) => _blossomImpl.uploadBlobFromFile(
+    upload: (plan, hash) => _blossomImpl.uploadBlobFromFile(
+      sha256: hash,
       filePath: filePath,
       serverUrls: plan.servers,
       authorization: plan.authorization,
@@ -698,9 +756,9 @@ class Blossom {
   ///
   /// [openRead] must read the same bytes from the start on every call: it is
   /// called once to hash them, unless [precomputedSha256] is given, then once
-  /// per server, and once more when a server asks the upload to authorise
-  /// itself. Hashing fails with an [ArgumentError] when it reads another
-  /// length than [contentLength].
+  /// per server, and once more each time a server asks the upload to
+  /// authorise or to pay for itself. Hashing fails with an [ArgumentError]
+  /// when it reads another length than [contentLength].
   ///
   /// The other parameters and the progress are those of
   /// [uploadBlobFromFile].
@@ -717,7 +775,8 @@ class Blossom {
     Future<void>? abortTrigger,
   }) => _uploadWithProgress(
     hash: () => _hashOf(openRead(), contentLength),
-    upload: (plan) => _blossomImpl.uploadBlob(
+    upload: (plan, hash) => _blossomImpl.uploadBlob(
+      sha256: hash,
       dataStreamFactory: openRead,
       contentLength: contentLength,
       serverUrls: plan.servers,
@@ -745,7 +804,11 @@ class Blossom {
   /// taking the first share of the progress.
   Stream<BlobUploadProgress> _uploadWithProgress({
     required Stream<FileHashProgress> Function() hash,
-    required Stream<BlobUploadProgress> Function(_BlossomAuthPlan plan) upload,
+    required Stream<BlobUploadProgress> Function(
+      _BlossomAuthPlan plan,
+      String sha256,
+    )
+    upload,
     required List<String>? serverUrls,
     required UploadStrategy strategy,
     required bool serverMediaOptimisation,
@@ -755,7 +818,7 @@ class Blossom {
     required Future<void>? abortTrigger,
   }) async* {
     final abort = _abortFor(abortTrigger);
-    String? blobHash = precomputedSha256;
+    String? blobHash = precomputedSha256?.toLowerCase();
     final hashes = blobHash == null;
 
     if (hashes) {
@@ -799,7 +862,7 @@ class Blossom {
       abort: abort,
     );
 
-    final uploading = upload(plan);
+    final uploading = upload(plan, blobHash);
     yield* hashes
         ? uploading.map(
             (progress) =>
@@ -808,18 +871,21 @@ class Blossom {
         : uploading;
   }
 
-  /// Mirror a blob from a blossom URL to specified servers using the blossom /mirror endpoint
+  /// Asks each of [targetServerUrls] to fetch the blob [blossomUrl] names
+  /// instead of being sent it, and says how each one answered.
   ///
-  /// [blossomUrl] is the source URL of the blob to mirror (e.g., https://cdn.example.com/[sha256].jpg)
-  ///   The URL must contain a 64-character SHA256 hash
-  /// [targetServerUrls] is the list of servers to mirror the blob to
+  /// [blossomUrl] is the url of the blob on a server that has it, such as
+  /// `https://cdn.example.com/<sha256>.pdf`. A server that takes
+  /// `POST /<sha256>` is asked there [BUD-13], and any other on
+  /// `PUT /mirror` [BUD-04].
+  ///
   /// [auth] says which identity the mirror may be attributed to, see
   /// [AuthPolicy]. Without it the mirror authorises as the logged-in account
   /// on the servers an [AuthHandler] agrees to, or as a throwaway key when
   /// there is no handler or no account.
   ///
-  /// Throws a [FormatException] if no SHA256 hash is detected in the URL, and
-  /// a [BlossomNoServerListException] if [targetServerUrls] names no server
+  /// Throws a [FormatException] if [blossomUrl] names no sha256, and a
+  /// [BlossomNoServerListException] if [targetServerUrls] names no server
   /// [BlossomServerUrl.tryParse] accepts.
   Future<List<BlobUploadResult>> mirrorToServers({
     required Uri blossomUrl,
@@ -832,36 +898,33 @@ class Blossom {
       throw FormatException('No sha256 in the blob url', blossomUrl.toString());
     }
 
-    final sha256 = sha256Match.group(1)!;
+    final hash = sha256Match.group(1)!.toLowerCase();
 
     final plan = await _planAuth(
       auth: auth,
       authorisesByDefault: true,
       operation: "upload",
-      buildEvent: _writeEvent("upload", sha256),
+      buildEvent: _writeEvent("upload", hash),
       resolveServers: () async => _givenServers(targetServerUrls),
       abort: _abortFor(abortTrigger),
     );
 
-    // Mirror to all target servers
-    final results = await Future.wait(
+    return Future.wait(
       plan.servers.map(
         (serverUrl) => _blossomImpl.mirrorToServer(
           fileUrl: blossomUrl.toString(),
           serverUrl: serverUrl,
-          sha256: sha256,
+          sha256: hash,
           authorization: plan.authorization,
           abortTrigger: abortTrigger,
         ),
       ),
     );
-
-    return results;
   }
 
-  /// Gets a blob by trying servers sequentially until success (fallback), or
-  /// throws a [BlossomRequestException] when none served it. A server whose
-  /// bytes do not hash to [sha256] fails with a [BlossomHashMismatchException].
+  /// Gets the blob from the first server that serves it, or throws a
+  /// [BlossomRequestException] when none did. A server whose bytes do not
+  /// hash to [sha256] fails with a [BlossomHashMismatchException].
   ///
   /// [serverUrls] are tried first. [pubkeyToFetchUserServerList]'s server
   /// list (kind 10063) is read when [serverUrls] names no server, or once none
@@ -877,10 +940,11 @@ class Blossom {
     String? pubkeyToFetchUserServerList,
     Future<void>? abortTrigger,
   }) async {
+    final hash = sha256.toLowerCase();
     final abort = _abortFor(abortTrigger);
     final plan = await _readAuthPlan(
       auth: auth,
-      sha256: sha256,
+      sha256: hash,
       serverUrls: serverUrls,
       pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
       abort: abort,
@@ -890,7 +954,7 @@ class Blossom {
       plan,
       abort,
       (authorization, servers) => _blossomImpl.getBlob(
-        sha256: sha256,
+        sha256: hash,
         authorization: authorization,
         serverUrls: servers,
         abortTrigger: abortTrigger,
@@ -898,12 +962,12 @@ class Blossom {
     );
   }
 
-  /// Downloads a blob directly to a file path (without loading into memory)
-  /// For native platforms (Windows, macOS, Linux, Android, iOS): uses actual file system paths
-  /// For web: triggers browser download dialog to save the file, named [outputPath]
+  /// Downloads the blob to [outputPath] without holding it in memory. In a
+  /// browser it opens the download dialog, [outputPath] naming the file.
   ///
   /// Servers resolve as in [getBlob]. Bytes that do not hash to [sha256] fail
   /// with a [BlossomHashMismatchException] and are not saved.
+  ///
   /// [auth] says which identity the download may be attributed to, see
   /// [AuthPolicy]. Without it the download stays anonymous.
   Future<void> downloadBlobToFile({
@@ -914,10 +978,11 @@ class Blossom {
     String? pubkeyToFetchUserServerList,
     Future<void>? abortTrigger,
   }) async {
+    final hash = sha256.toLowerCase();
     final abort = _abortFor(abortTrigger);
     final plan = await _readAuthPlan(
       auth: auth,
-      sha256: sha256,
+      sha256: hash,
       serverUrls: serverUrls,
       pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
       abort: abort,
@@ -927,7 +992,7 @@ class Blossom {
       plan,
       abort,
       (authorization, servers) => _blossomImpl.downloadBlobToFile(
-        sha256: sha256,
+        sha256: hash,
         outputPath: outputPath,
         authorization: authorization,
         serverUrls: servers,
@@ -936,11 +1001,13 @@ class Blossom {
     );
   }
 
-  /// checks if the blob exists on the server without downloading, useful to check before streaming a video via url \
+  /// The url of the blob on the first server that has it, such as
+  /// `https://cdn.example.com/<sha256>`, without downloading it, or a
+  /// [BlossomRequestException] when none has it. A video player that takes a
+  /// url can be given it.
+  ///
   /// Servers resolve as in [getBlob].
   ///
-  /// returns the url of one server that has the blob e.g. https://myserver.com/hash \
-  /// otherwise throws a [BlossomRequestException]
   /// [auth] says which identity the check may be attributed to, see
   /// [AuthPolicy]. Without it the check stays anonymous.
   Future<String> checkBlob({
@@ -950,10 +1017,11 @@ class Blossom {
     String? pubkeyToFetchUserServerList,
     Future<void>? abortTrigger,
   }) async {
+    final hash = sha256.toLowerCase();
     final abort = _abortFor(abortTrigger);
     final plan = await _readAuthPlan(
       auth: auth,
-      sha256: sha256,
+      sha256: hash,
       serverUrls: serverUrls,
       pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
       abort: abort,
@@ -963,7 +1031,7 @@ class Blossom {
       plan,
       abort,
       (authorization, servers) => _blossomImpl.checkBlob(
-        sha256: sha256,
+        sha256: hash,
         authorization: authorization,
         serverUrls: servers,
         abortTrigger: abortTrigger,
@@ -971,9 +1039,12 @@ class Blossom {
     );
   }
 
-  /// downloads a blob as a stream, useful for large files like videos \
+  /// Streams the blob in chunks of [chunkSize] bytes, which helps with large
+  /// files such as videos.
+  ///
   /// Servers resolve as in [getBlob]. The stream ends with a
   /// [BlossomHashMismatchException] when the bytes do not hash to [sha256].
+  ///
   /// [auth] says which identity the download may be attributed to, see
   /// [AuthPolicy]. Without it the download stays anonymous.
   Future<Stream<BlobResponse>> getBlobStream({
@@ -981,13 +1052,14 @@ class Blossom {
     AuthPolicy? auth,
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
-    int chunkSize = 1024 * 1024, // 1MB chunks,
+    int chunkSize = 1024 * 1024,
     Future<void>? abortTrigger,
   }) async {
+    final hash = sha256.toLowerCase();
     final abort = _abortFor(abortTrigger);
     final plan = await _readAuthPlan(
       auth: auth,
-      sha256: sha256,
+      sha256: hash,
       serverUrls: serverUrls,
       pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
       abort: abort,
@@ -997,7 +1069,7 @@ class Blossom {
       plan,
       abort,
       (authorization, servers) => _blossomImpl.getBlobStream(
-        sha256: sha256,
+        sha256: hash,
         authorization: authorization,
         serverUrls: servers,
         chunkSize: chunkSize,
@@ -1006,9 +1078,18 @@ class Blossom {
     );
   }
 
-  /// list the [pubkey] blobs \
-  /// if [serverUrls] is null, the userServerList is fetched from nostr. \
-  /// if it has none, or an empty one, throws a [BlossomNoServerListException]
+  /// Lists the blobs [pubkey] uploaded, as the first server that answers
+  /// knows them [BUD-12]. The endpoint is optional and unrecommended, so many
+  /// servers do not have it.
+  ///
+  /// A page holds at most [limit] blobs, the latest upload first. For the
+  /// next page, give the sha256 of the last blob of this one as [cursor], and
+  /// the server that answered as [serverUrls], since another one would not
+  /// know that blob. [since] and [until] narrow the upload dates, where the
+  /// server supports them.
+  ///
+  /// Without [serverUrls], it asks the servers of [pubkey]'s list (kind
+  /// 10063), and throws a [BlossomNoServerListException] when there is none.
   ///
   /// [auth] says which identity the listing may be attributed to, see
   /// [AuthPolicy]. Without it the listing authorises as the logged-in account
@@ -1019,6 +1100,8 @@ class Blossom {
     required String pubkey,
     List<String>? serverUrls,
     AuthPolicy? auth,
+    String? cursor,
+    int? limit,
     DateTime? since,
     DateTime? until,
     Future<void>? abortTrigger,
@@ -1027,8 +1110,12 @@ class Blossom {
       auth: auth,
       authorisesByDefault: true,
       operation: "list",
-      buildEvent: (owner) =>
-          _blossomAuthEvent(content: "List Blobs", pubkey: owner, type: "list"),
+      buildEvent: (owner, servers) => _blossomAuthEvent(
+        content: "List Blobs",
+        pubkey: owner,
+        type: "list",
+        servers: servers,
+      ),
       resolveServers: () async => serverUrls == null
           ? await _userServerList(pubkey)
           : _givenServers(serverUrls),
@@ -1037,6 +1124,8 @@ class Blossom {
 
     return _blossomImpl.listBlobs(
       pubkey: pubkey,
+      cursor: cursor,
+      limit: limit,
       since: since,
       until: until,
       serverUrls: plan.servers,
@@ -1045,9 +1134,10 @@ class Blossom {
     );
   }
 
-  /// delete a blob
-  /// if [serverUrls] is null, the userServerList is fetched from nostr. \
-  /// if it has none, or an empty one, throws a [BlossomNoServerListException]
+  /// Deletes the blob from every server, and says how each one answered.
+  ///
+  /// Servers resolve as in [uploadBlob].
+  ///
   /// [auth] says which identity the deletion may be attributed to, see
   /// [AuthPolicy]. Without it the deletion authorises as the logged-in
   /// account on the servers an [AuthHandler] agrees to, or as a throwaway key
@@ -1059,15 +1149,17 @@ class Blossom {
     String? pubkeyToFetchUserServerList,
     Future<void>? abortTrigger,
   }) async {
+    final hash = sha256.toLowerCase();
     final plan = await _planAuth(
       auth: auth,
       authorisesByDefault: true,
       operation: "delete",
-      buildEvent: (pubkey) => _blossomAuthEvent(
+      buildEvent: (pubkey, servers) => _blossomAuthEvent(
         content: "delete",
         pubkey: pubkey,
         type: "delete",
-        blobSha256: sha256,
+        blobSha256: hash,
+        servers: servers,
       ),
       resolveServers: () => _resolveWriteServers(
         serverUrls: serverUrls,
@@ -1078,14 +1170,14 @@ class Blossom {
     );
 
     return _blossomImpl.deleteBlob(
-      sha256: sha256,
+      sha256: hash,
       authorization: plan.authorization,
       serverUrls: plan.servers,
       abortTrigger: abortTrigger,
     );
   }
 
-  /// Directly downloads a blob from the url, without blossom
+  /// Downloads [url] as it is, without Blossom.
   Future<BlobResponse> directDownload({
     required Uri url,
     Future<void>? abortTrigger,
@@ -1093,7 +1185,7 @@ class Blossom {
     return _blossomImpl.directDownload(url: url, abortTrigger: abortTrigger);
   }
 
-  /// Directly downloads a blob from the url to a file, without blossom
+  /// Downloads [url] to [outputPath] as it is, without Blossom.
   Future<void> directDownloadToFile({
     required Uri url,
     required String outputPath,
@@ -1106,14 +1198,13 @@ class Blossom {
     );
   }
 
-  /// Reports a blob to the server
-  /// [sha256] is the hash of the blob
-  /// [eventId] is the event id where the blob was mentioned
-  /// [reportType] is the type of report, e.g. malware @see nip56
-  /// [reportMsg] is the message to send to the server
-  /// [serverUrl] server url to report to
+  /// Reports the blob [sha256] to [serverUrl], and returns the HTTP status it
+  /// answered with [BUD-09].
   ///
-  /// returns the http status code of the server
+  /// [eventId] is the event the blob was seen in, [reportType] a NIP-56
+  /// report type such as `malware`, and [reportMsg] what the server's
+  /// operator reads.
+  ///
   /// [auth] says which identity signs the report, see [AuthPolicy]. The
   /// endpoint takes a signed event as its body, so there is nothing to
   /// withhold: [AuthPolicy.never] signs with a throwaway key, which is what an
@@ -1134,6 +1225,7 @@ class Blossom {
     AuthPolicy? auth,
     Future<void>? abortTrigger,
   }) async {
+    final hash = sha256.toLowerCase();
     final server = BlossomServerUrl.parse(serverUrl);
     final abort = _abortFor(abortTrigger);
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -1173,7 +1265,7 @@ class Blossom {
       kind: kReport,
       createdAt: now,
       tags: [
-        ["x", sha256, reportType.toLowerCase()],
+        ["x", hash, reportType.toLowerCase()],
         ["e", eventId, reportType.toLowerCase()],
         ["server", server],
       ],
@@ -1183,7 +1275,7 @@ class Blossom {
     abort.throwIfAborted();
 
     return _blossomImpl.report(
-      sha256: sha256,
+      sha256: hash,
       reportEvent: signedReport,
       serverUrl: server,
       abortTrigger: abortTrigger,

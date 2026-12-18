@@ -12,6 +12,7 @@ import '../../../domain_layer/entities/blob_upload_progress.dart';
 import '../../../domain_layer/entities/blossom_authorization.dart';
 import '../../../domain_layer/entities/blossom_blobs.dart';
 import '../../../domain_layer/entities/blossom_hash_mismatch_exception.dart';
+import '../../../domain_layer/entities/blossom_payment.dart';
 import '../../../domain_layer/entities/blossom_request_exception.dart';
 import '../../../domain_layer/entities/blossom_strategies.dart';
 import '../../../domain_layer/entities/file_hash_progress.dart';
@@ -23,11 +24,27 @@ import '../../io/file_io.dart';
 Uint8List _bytes(List<int> chunk) =>
     chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
 
+/// base64url without padding [BUD-11]
 String _authHeader(Nip01Event event) =>
-    "Nostr ${base64Encode(utf8.encode(event.toJsonString()))}";
+    'Nostr ${base64Url.encode(utf8.encode(event.toJsonString())).replaceAll('=', '')}';
 
 Uri _endpoint(BlossomServerUrl serverUrl, String path) =>
     Uri.parse('$serverUrl/$path');
+
+/// `/<sha256>` on [serverUrl], the hash in lowercase as the paths want it
+Uri _blobEndpoint(BlossomServerUrl serverUrl, String sha256) =>
+    _endpoint(serverUrl, sha256.toLowerCase());
+
+const _isWeb = bool.fromEnvironment('dart.library.js_interop');
+
+/// how long what a server said it supports is believed
+const _featuresLifetime = Duration(hours: 1);
+
+/// the HTTP methods a comma separated [header] lists, in uppercase
+Set<String> _methods(String? header) => {
+  for (final method in (header ?? '').split(','))
+    if (method.trim().isNotEmpty) method.trim().toUpperCase(),
+};
 
 /// the error for [serverUrl] serving bytes that hash to [actual] when asked for
 /// the blob [sha256], null when they are that blob
@@ -136,7 +153,7 @@ class _Caught {
 }
 
 /// Whether a server refused the request's authorization, or the lack of one.
-/// BUD-01 says 401 and some servers say 403. Whether a replay could change
+/// BUD-11 says 401 and some servers say 403. Whether a replay could change
 /// anything is for [BlossomAuthorization.onRefusal] to say.
 bool _isAuthRefusal(Object error) =>
     error is HttpRequestException &&
@@ -147,15 +164,85 @@ bool _isAuthRefusal(Object error) =>
 Nip01Event? _initial(BlossomAuthorization authorization, String serverUrl) =>
     authorization.upfront ?? authorization.resolvedFor(serverUrl);
 
+/// What one request to one server proves itself with: its authorization, and
+/// the proof of a payment once the server asked for one.
+class _Credentials {
+  final BlossomAuthorization _authorization;
+  final BlossomServerUrl _serverUrl;
+
+  /// null when a refusal for want of payment is final
+  final BlossomPaymentHandler? _paymentHandler;
+
+  Nip01Event? _authEvent;
+  BlossomPayment? _payment;
+  bool _authorizedAgain = false;
+
+  _Credentials(this._authorization, this._serverUrl, this._paymentHandler)
+    : _authEvent = _initial(_authorization, _serverUrl);
+
+  Map<String, String> get headers => {
+    if (_authEvent case final event?) 'Authorization': _authHeader(event),
+    if (_payment case final payment?) payment.header: payment.proof,
+  };
+
+  /// Whether the request [error] refused may be sent again, with another
+  /// authorization or with a payment. Each is tried once.
+  Future<bool> renewAfter(Object error) async {
+    if (error is! HttpRequestException) return false;
+
+    if (_isAuthRefusal(error)) {
+      if (_authorizedAgain) return false;
+      final signed = await _authorization.onRefusal(
+        _serverUrl,
+        refused: _authEvent,
+      );
+      if (signed == null) return false;
+      _authorizedAgain = true;
+      _authEvent = signed;
+      return true;
+    }
+
+    final handler = _paymentHandler;
+    if (error.statusCode != 402 || handler == null || _payment != null) {
+      return false;
+    }
+    final cashu = error.headers['x-cashu'];
+    final lightning = error.headers['x-lightning'];
+    if (cashu == null && lightning == null) return false;
+    _payment = await handler(
+      BlossomPaymentRequest(
+        serverUrl: _serverUrl,
+        method: error.method,
+        url: error.uri,
+        cashu: cashu,
+        lightning: lightning,
+        reason: error.headers['x-reason'],
+      ),
+    );
+    return _payment != null;
+  }
+}
+
 class HttpBlossomRepository implements BlossomRepository {
   final BlossomHttp _http;
   final FileIO fileIO;
+  final BlossomPaymentHandler? _paymentHandler;
 
   /// how many times [abortPending] ran
   int _aborts = 0;
 
-  HttpBlossomRepository({required http.Client client, required this.fileIO})
-    : _http = BlossomHttp(client);
+  /// the methods each server said it supports on `/<sha256>`, and when
+  final Map<BlossomServerUrl, ({DateTime asked, Set<String> methods})>
+  _blobMethods = {};
+
+  /// [paymentHandler] pays a server that answers 402 [BUD-07]. Without one,
+  /// such a server refused the request.
+  HttpBlossomRepository({
+    required http.Client client,
+    required this.fileIO,
+    BlossomPaymentHandler? paymentHandler,
+  }) : _http = BlossomHttp(client),
+       _paymentHandler = paymentHandler;
 
   @override
   void abortPending() {
@@ -168,29 +255,77 @@ class HttpBlossomRepository implements BlossomRepository {
   OperationAbort _abortFor(Future<void>? trigger) =>
       OperationAbort(() => _aborts, trigger);
 
-  /// Sends, and sends once more with another event if the server refused the
-  /// first try and the authorization has one to offer.
-  Future<T> _withAuthRetry<T>(
+  /// Sends, and sends again when the server refused the request and the
+  /// authorization has another event to offer, or the payment handler paid.
+  ///
+  /// [pays] is false for a request that only asks, such as a HEAD: a 402
+  /// there says the request that follows wants paying [BUD-07].
+  Future<T> _withRetries<T>(
     BlossomAuthorization authorization,
-    String serverUrl,
+    BlossomServerUrl serverUrl,
     OperationAbort abort,
-    Future<T> Function(Nip01Event? authEvent) send,
-  ) async {
+    Future<T> Function(Map<String, String> credentials) send, {
+    bool pays = true,
+  }) async {
     abort.throwIfAborted();
-    final initial = _initial(authorization, serverUrl);
-    try {
-      return await send(initial);
-    } catch (e) {
-      if (!_isAuthRefusal(e)) rethrow;
-      final signed = await authorization.onRefusal(serverUrl, refused: initial);
-      if (signed == null) rethrow;
-      abort.throwIfAborted();
-      return await send(signed);
+    final credentials = _Credentials(
+      authorization,
+      serverUrl,
+      pays ? _paymentHandler : null,
+    );
+    while (true) {
+      try {
+        return await send(credentials.headers);
+      } catch (e) {
+        if (!await credentials.renewAfter(e)) rethrow;
+        abort.throwIfAborted();
+      }
     }
+  }
+
+  /// The HTTP methods [serverUrl] says it supports on `/<sha256>` [BUD-01],
+  /// none when it does not answer the question, as a server older than
+  /// BUD-13 does not.
+  Future<Set<String>> _blobMethodsOf(
+    BlossomServerUrl serverUrl,
+    String sha256,
+    OperationAbort abort,
+  ) async {
+    final known = _blobMethods[serverUrl];
+    if (known != null &&
+        DateTime.now().difference(known.asked) < _featuresLifetime) {
+      return known.methods;
+    }
+
+    abort.throwIfAborted();
+    Set<String> methods;
+    try {
+      final response = await _http.options(
+        url: _blobEndpoint(serverUrl, sha256),
+        abortTrigger: abort.trigger,
+      );
+      final allow = _methods(response.headers['allow']);
+      final cors = response.headers['access-control-allow-methods'];
+      // a browser shows a page the Allow header alone, and enforces the other
+      // list itself
+      methods = cors == null && _isWeb
+          ? allow
+          : allow.intersection(_methods(cors));
+    } on http.RequestAbortedException {
+      rethrow;
+    } on HttpRequestException {
+      methods = const {};
+    } catch (_) {
+      // no answer says nothing about the server, so it is asked again
+      return const {};
+    }
+    _blobMethods[serverUrl] = (asked: DateTime.now(), methods: methods);
+    return methods;
   }
 
   @override
   Stream<BlobUploadProgress> uploadBlob({
+    required String sha256,
     required Stream<List<int>> Function() dataStreamFactory,
     required int contentLength,
     required BlossomAuthorization authorization,
@@ -205,6 +340,7 @@ class HttpBlossomRepository implements BlossomRepository {
     switch (strategy) {
       case UploadStrategy.mirrorAfterSuccess:
         yield* _uploadWithMirroring(
+          sha256: sha256,
           dataStreamFactory: dataStreamFactory,
           contentLength: contentLength,
           serverUrls: serverUrls,
@@ -216,6 +352,7 @@ class HttpBlossomRepository implements BlossomRepository {
         );
       case UploadStrategy.allSimultaneous:
         yield* _uploadToAllServers(
+          sha256: sha256,
           dataStreamFactory: dataStreamFactory,
           contentLength: contentLength,
           serverUrls: serverUrls,
@@ -226,6 +363,7 @@ class HttpBlossomRepository implements BlossomRepository {
         );
       case UploadStrategy.firstSuccess:
         yield* _uploadToFirstSuccess(
+          sha256: sha256,
           dataStreamFactory: dataStreamFactory,
           contentLength: contentLength,
           serverUrls: serverUrls,
@@ -239,6 +377,7 @@ class HttpBlossomRepository implements BlossomRepository {
 
   @override
   Stream<BlobUploadProgress> uploadBlobFromFile({
+    required String sha256,
     required String filePath,
     required BlossomAuthorization authorization,
     String? contentType,
@@ -251,6 +390,7 @@ class HttpBlossomRepository implements BlossomRepository {
     final totalSize = await fileIO.getFileSize(filePath);
 
     yield* uploadBlob(
+      sha256: sha256,
       dataStreamFactory: () =>
           fileIO.readFileAsStream(filePath, chunkSize: 1024 * 1024),
       contentLength: totalSize,
@@ -265,6 +405,7 @@ class HttpBlossomRepository implements BlossomRepository {
   }
 
   Stream<BlobUploadProgress> _uploadWithMirroring({
+    required String sha256,
     required Stream<List<int>> Function() dataStreamFactory,
     required int contentLength,
     required BlossomAuthorization authorization,
@@ -287,6 +428,7 @@ class HttpBlossomRepository implements BlossomRepository {
       yield* caught.from(
         _uploadAttempt(
           serverUrl: serverUrl,
+          sha256: sha256,
           results: results,
           onSuccess: (result) => successfulUpload = result,
           dataStreamFactory: dataStreamFactory,
@@ -387,6 +529,7 @@ class HttpBlossomRepository implements BlossomRepository {
   }
 
   Stream<BlobUploadProgress> _uploadToAllServers({
+    required String sha256,
     required Stream<List<int>> Function() dataStreamFactory,
     required int contentLength,
     required List<BlossomServerUrl> serverUrls,
@@ -403,6 +546,7 @@ class HttpBlossomRepository implements BlossomRepository {
       yield* caught.from(
         _uploadToServer(
           serverUrl: serverUrl,
+          sha256: sha256,
           dataStreamFactory: dataStreamFactory,
           contentLength: contentLength,
           contentType: contentType,
@@ -464,6 +608,7 @@ class HttpBlossomRepository implements BlossomRepository {
   }
 
   Stream<BlobUploadProgress> _uploadToFirstSuccess({
+    required String sha256,
     required Stream<List<int>> Function() dataStreamFactory,
     required int contentLength,
     required List<BlossomServerUrl> serverUrls,
@@ -481,6 +626,7 @@ class HttpBlossomRepository implements BlossomRepository {
       yield* caught.from(
         _uploadAttempt(
           serverUrl: url,
+          sha256: sha256,
           results: results,
           onSuccess: (result) => success = result,
           dataStreamFactory: dataStreamFactory,
@@ -526,6 +672,7 @@ class HttpBlossomRepository implements BlossomRepository {
   /// and to [onSuccess] when the server took the blob.
   Stream<BlobUploadProgress> _uploadAttempt({
     required BlossomServerUrl serverUrl,
+    required String sha256,
     required List<BlobUploadResult> results,
     required void Function(BlobUploadResult result) onSuccess,
     required Stream<List<int>> Function() dataStreamFactory,
@@ -538,6 +685,7 @@ class HttpBlossomRepository implements BlossomRepository {
   }) =>
       _uploadToServer(
         serverUrl: serverUrl,
+        sha256: sha256,
         dataStreamFactory: dataStreamFactory,
         contentLength: contentLength,
         contentType: contentType,
@@ -562,10 +710,12 @@ class HttpBlossomRepository implements BlossomRepository {
         return update;
       });
 
-  /// Upload a file to a server \
-  /// If [serverMediaOptimisation] is true, the server will optimise the file for media streaming using the /media endpoint [BUD-05]
+  /// Sends the blob [sha256] to [serverUrl]: to `/media` with
+  /// [serverMediaOptimisation] [BUD-05], else to `/<sha256>` when the server
+  /// takes it there [BUD-13], else to `/upload` [BUD-02].
   Stream<UploadProgress> _uploadToServer({
     required BlossomServerUrl serverUrl,
+    required String sha256,
     required Stream<List<int>> Function() dataStreamFactory,
     required int contentLength,
     required OperationAbort abort,
@@ -573,37 +723,39 @@ class HttpBlossomRepository implements BlossomRepository {
     String? contentType,
     bool serverMediaOptimisation = false,
   }) async* {
-    final endpoint = _endpoint(
-      serverUrl,
-      serverMediaOptimisation ? 'media' : 'upload',
-    );
+    final byPath =
+        !serverMediaOptimisation &&
+        (await _blobMethodsOf(serverUrl, sha256, abort)).contains('PUT');
+    final endpoint = byPath
+        ? _blobEndpoint(serverUrl, sha256)
+        : _endpoint(serverUrl, serverMediaOptimisation ? 'media' : 'upload');
 
-    Map<String, String> headersFor(Nip01Event? authEvent) => {
-      'Content-Type': ?contentType,
-      if (authEvent != null) 'Authorization': _authHeader(authEvent),
-      'Content-Length': '$contentLength',
-    };
-
-    Stream<UploadProgress> send(Nip01Event? authEvent) => _http.putStream(
-      url: endpoint,
-      body: dataStreamFactory(),
-      headers: headersFor(authEvent),
-      contentLength: contentLength,
-      abortTrigger: abort.trigger,
-    );
+    Stream<UploadProgress> send(Map<String, String> credentials) =>
+        _http.putStream(
+          url: endpoint,
+          body: dataStreamFactory(),
+          headers: {
+            'Content-Type': ?contentType,
+            ...credentials,
+            'Content-Length': '$contentLength',
+            // where the path does not name the blob, this header does
+            if (!byPath) 'X-SHA-256': sha256.toLowerCase(),
+          },
+          contentLength: contentLength,
+          abortTrigger: abort.trigger,
+        );
 
     abort.throwIfAborted();
-    final initial = _initial(authorization, serverUrl);
-    final caught = _Caught();
-    yield* caught.from(send(initial));
-    final error = caught.error;
-    if (error == null) return;
-    if (!_isAuthRefusal(error)) caught.raise();
-    final signed = await authorization.onRefusal(serverUrl, refused: initial);
-    if (signed == null) caught.raise();
-    abort.throwIfAborted();
-    // the body is read from scratch, so progress starts over
-    yield* send(signed);
+    final credentials = _Credentials(authorization, serverUrl, _paymentHandler);
+    while (true) {
+      final caught = _Caught();
+      // the body is read from scratch each time, so progress starts over
+      yield* caught.from(send(credentials.headers));
+      final error = caught.error;
+      if (error == null) return;
+      if (!await credentials.renewAfter(error)) caught.raise();
+      abort.throwIfAborted();
+    }
   }
 
   @override
@@ -643,17 +795,18 @@ class HttpBlossomRepository implements BlossomRepository {
   }) async {
     final endpoint = serverMediaOptimisation ? 'media' : 'upload';
     try {
-      final response = await _withAuthRetry(
+      final response = await _withRetries(
         authorization,
         serverUrl,
         abort,
-        (authEvent) => _http.head(
+        pays: false,
+        (credentials) => _http.head(
           url: _endpoint(serverUrl, endpoint),
           headers: {
-            'X-SHA-256': sha256,
+            'X-SHA-256': sha256.toLowerCase(),
             'X-Content-Length': '$contentLength',
             'X-Content-Type': ?contentType,
-            if (authEvent != null) 'Authorization': _authHeader(authEvent),
+            ...credentials,
           },
           abortTrigger: abort.trigger,
         ),
@@ -674,7 +827,6 @@ class HttpBlossomRepository implements BlossomRepository {
     }
   }
 
-  /// Mirror a file from one server to another, based on the file URL
   @override
   Future<BlobUploadResult> mirrorToServer({
     required String fileUrl,
@@ -697,21 +849,32 @@ class HttpBlossomRepository implements BlossomRepository {
     required BlossomAuthorization authorization,
     required OperationAbort abort,
   }) async {
-    final body = jsonEncode({"url": fileUrl});
     try {
-      final response = await _withAuthRetry(
+      final byPath = (await _blobMethodsOf(
+        serverUrl,
+        sha256,
+        abort,
+      )).contains('POST');
+      final response = await _withRetries(
         authorization,
         serverUrl,
         abort,
-        (authEvent) => _http.put(
-          url: _endpoint(serverUrl, 'mirror'),
-          body: body,
-          headers: {
-            if (authEvent != null) 'Authorization': _authHeader(authEvent),
-            'Content-Type': 'application/json',
-          },
-          abortTrigger: abort.trigger,
-        ),
+        (credentials) => byPath
+            ? _http.post(
+                url: _blobEndpoint(serverUrl, sha256),
+                body: fileUrl,
+                headers: {
+                  ...credentials,
+                  'Content-Type': 'text/plain; charset=utf-8',
+                },
+                abortTrigger: abort.trigger,
+              )
+            : _http.put(
+                url: _endpoint(serverUrl, 'mirror'),
+                body: jsonEncode({'url': fileUrl}),
+                headers: {...credentials, 'Content-Type': 'application/json'},
+                abortTrigger: abort.trigger,
+              ),
       );
       return _uploadSuccess(serverUrl, response);
     } on http.RequestAbortedException {
@@ -748,22 +911,19 @@ class HttpBlossomRepository implements BlossomRepository {
   }) async {
     final errors = <BlossomServerUrl, Object>{};
 
-    Map<String, String> headersFor(Nip01Event? authEvent) => {
-      // Create range header in format "bytes=start-end"
-      // If end is null, it means "until the end of the file"
-      if (start != null) 'range': 'bytes=$start-${end ?? ''}',
-      if (authEvent != null) 'Authorization': _authHeader(authEvent),
-    };
-
     for (final url in serverUrls) {
       try {
-        final response = await _withAuthRetry(
+        final response = await _withRetries(
           authorization,
           url,
           abort,
-          (authEvent) => _http.get(
-            url: _endpoint(url, sha256),
-            headers: headersFor(authEvent),
+          (credentials) => _http.get(
+            url: _blobEndpoint(url, sha256),
+            headers: {
+              // without an end, the range runs to the end of the blob
+              if (start != null) 'range': 'bytes=$start-${end ?? ''}',
+              ...credentials,
+            },
             abortTrigger: abort.trigger,
           ),
         );
@@ -803,17 +963,16 @@ class HttpBlossomRepository implements BlossomRepository {
     final errors = <BlossomServerUrl, Object>{};
 
     for (final url in serverUrls) {
-      final blobUrl = _endpoint(url, sha256);
+      final blobUrl = _blobEndpoint(url, sha256);
       try {
-        await _withAuthRetry(
+        await _withRetries(
           authorization,
           url,
           abort,
-          (authEvent) => _http.head(
+          pays: false,
+          (credentials) => _http.head(
             url: blobUrl,
-            headers: <String, String>{
-              if (authEvent != null) 'Authorization': _authHeader(authEvent),
-            },
+            headers: credentials,
             abortTrigger: abort.trigger,
           ),
         );
@@ -848,15 +1007,14 @@ class HttpBlossomRepository implements BlossomRepository {
     required OperationAbort abort,
   }) async {
     try {
-      final response = await _withAuthRetry(
+      final response = await _withRetries(
         authorization,
         serverUrl,
         abort,
-        (authEvent) => _http.head(
-          url: _endpoint(serverUrl, sha256),
-          headers: <String, String>{
-            if (authEvent != null) 'Authorization': _authHeader(authEvent),
-          },
+        pays: false,
+        (credentials) => _http.head(
+          url: _blobEndpoint(serverUrl, sha256),
+          headers: credentials,
           abortTrigger: abort.trigger,
         ),
       );
@@ -974,15 +1132,13 @@ class HttpBlossomRepository implements BlossomRepository {
 
     for (final url in serverUrls) {
       try {
-        final response = await _withAuthRetry(
+        final response = await _withRetries(
           authorization,
           url,
           abort,
-          (authEvent) => _http.getStream(
-            url: _endpoint(url, sha256),
-            headers: <String, String>{
-              if (authEvent != null) 'Authorization': _authHeader(authEvent),
-            },
+          (credentials) => _http.getStream(
+            url: _blobEndpoint(url, sha256),
+            headers: credentials,
             abortTrigger: abort.trigger,
           ),
         );
@@ -1012,6 +1168,8 @@ class HttpBlossomRepository implements BlossomRepository {
   Future<List<BlobDescriptor>> listBlobs({
     required String pubkey,
     required List<BlossomServerUrl> serverUrls,
+    String? cursor,
+    int? limit,
     DateTime? since,
     DateTime? until,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
@@ -1020,24 +1178,24 @@ class HttpBlossomRepository implements BlossomRepository {
     final abort = _abortFor(abortTrigger);
     final errors = <BlossomServerUrl, Object>{};
     final queryParams = <String, String>{
+      if (cursor != null) 'cursor': cursor.toLowerCase(),
+      if (limit != null) 'limit': '$limit',
       if (since != null) 'since': '${since.millisecondsSinceEpoch ~/ 1000}',
       if (until != null) 'until': '${until.millisecondsSinceEpoch ~/ 1000}',
     };
 
     for (final url in serverUrls) {
       try {
-        final response = await _withAuthRetry(
+        final response = await _withRetries(
           authorization,
           url,
           abort,
-          (authEvent) => _http.get(
+          (credentials) => _http.get(
             url: _endpoint(
               url,
               'list/$pubkey',
             ).replace(queryParameters: queryParams),
-            headers: <String, String>{
-              if (authEvent != null) 'Authorization': _authHeader(authEvent),
-            },
+            headers: credentials,
             abortTrigger: abort.trigger,
           ),
         );
@@ -1081,15 +1239,13 @@ class HttpBlossomRepository implements BlossomRepository {
     required OperationAbort abort,
   }) async {
     try {
-      await _withAuthRetry(
+      await _withRetries(
         authorization,
         serverUrl,
         abort,
-        (authEvent) => _http.delete(
-          url: _endpoint(serverUrl, sha256),
-          headers: {
-            if (authEvent != null) 'Authorization': _authHeader(authEvent),
-          },
+        (credentials) => _http.delete(
+          url: _blobEndpoint(serverUrl, sha256),
+          headers: credentials,
           abortTrigger: abort.trigger,
         ),
       );

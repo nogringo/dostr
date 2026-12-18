@@ -27,8 +27,8 @@ class BlossomUserServerList<R> {
   }) : _publish = publish,
        _accounts = accounts;
 
-  /// Publish user server list \
-  /// order of [serverUrlsOrdered] is important, the first server is the most trusted server
+  /// Publishes [serverUrlsOrdered] as the server list of the logged account,
+  /// the most trusted server first.
   ///
   /// The urls are published normalized, and two spellings of one server once.
   /// Throws, before anything is signed, a [FormatException] if one of

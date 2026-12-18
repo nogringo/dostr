@@ -1,7 +1,7 @@
 # dostr_blossom
 
 [Blossom](https://github.com/hzrd149/blossom) file storage for Nostr: upload, download, mirror, list and delete blobs, on the servers you pick or on a user's server list (kind `10063`).
-`Files` wraps it in a simpler API that also takes plain urls.
+`Files` wraps it in a simpler API that also takes plain urls and `blossom:` URIs.
 
 It signs through [`dostr_signer`](https://pub.dev/packages/dostr_signer), which also gives it its accounts and auth policies, and asks you how to read a user's server list.
 
@@ -80,6 +80,12 @@ A url it refuses is skipped, as if it were not there: one with user info, which 
 The authorization events are signed automatically and are valid for five minutes (`Blossom.defaultAuthExpiration`), or for the `authExpiration` passed to the `Blossom` constructor.
 An operation that outlives it, such as a long streamed download, signs a new event when a server refuses the expired one.
 
+One operation signs one event, whatever the number of servers.
+The event names the domain of each of them in a `server` tag (BUD-11), so a server that receives it cannot use it on a server the operation never meant.
+A read that moves on to a user's server list therefore signs a second event for those servers, when it authorises at all.
+
+A hash is sent in lowercase, in the paths and in the events, however the call spells it.
+
 ## Cancelling
 
 Every operation takes an `abortTrigger`, as the requests of `package:http` do.
@@ -130,7 +136,7 @@ Writes report each server in their results instead: `BlobUploadResult` and `Blob
 
 Every server url these results and exceptions give is a `BlossomServerUrl`, normalized, so it compares equal to the url `BlossomServerUrl.tryParse` makes from any spelling of that server.
 
-## Server authentication (BUD-01)
+## Server authentication (BUD-11)
 
 Some servers only serve a private blob, or only accept an upload, from a client that signed a kind `24242` event.
 The `auth` parameter says which identity a server may learn, with the same `AuthPolicy` as relays use for [NIP-42](https://pub.dev/packages/dostr_core#nip-42-authentication):
@@ -157,6 +163,30 @@ Without `auth`, reads stay anonymous and everything else authorises as a throwaw
 The throwaway key comes from the `signerFactory` given to the constructor: without one, such an operation throws a `StateError` before sending anything.
 Give `Blossom` an `authHandler` and it authorises as the logged account instead, only on the servers the handler agrees to.
 
+## Payments (BUD-07)
+
+A server may want a request paid, and answers 402 with a Cashu payment request, a Lightning invoice, or both.
+Give `Blossom` a `paymentHandler` and it pays, then sends the request again with the proof:
+
+```dart
+final blossom = Blossom(
+  paymentHandler: (request) async {
+    // request.cashu is a NUT-24 payment request, request.lightning a BOLT-11 invoice
+    final invoice = request.lightning;
+    if (invoice == null) return null; // leaves the request refused
+    final preimage = await wallet.pay(invoice);
+    return BlossomPayment.lightning(preimage);
+  },
+);
+```
+
+A Cashu payment answers `BlossomPayment.cashu(token)`, with a serialized `cashuB` token.
+The handler is asked once per request, and an upload sends its body again with the proof.
+Without a handler, such a server refused the request: the 402 is in the `BlossomRequestException` of a read and in the result of a write.
+
+`checkUpload` and `checkBlob` pay nothing.
+A 402 there says that the upload or the download that follows wants paying.
+
 ## Files
 
 `Files` uploads, downloads and deletes files with a simpler API than `Blossom`: it takes any url, and goes through Blossom only when the url names a blob.
@@ -182,16 +212,35 @@ Its own server is tried first, then `serverUrls`, then the server list of `pubke
 The bytes must hash to that sha256.
 Any other url is fetched directly.
 
+A `blossom:` URI (BUD-10) goes through Blossom too:
+
+```dart
+final blob = await files.download(
+  url: 'blossom:b1674191a88ec5cdd733e4240a81803105dc412d6c6708d53ab94fc248f4f553.pdf'
+      '?xs=cdn.example.com&as=ec4425ff5e9446080d2f70440188e3ca5d6da8713db7bdeef73d0ed54d9093f0',
+);
+```
+
+The servers it names (`xs`) are tried first, then `serverUrls`, then the server list of each author it names (`as`), then that of `pubkeyToFetchUserServerList`.
+A server named without a scheme is tried over https, and over http once every https url failed.
+`BlossomUri.parse` reads such a URI, and a `BlossomUri` writes one with `toString()`, to share a blob with the servers that have it.
+
+Not every http url holding a sha256 names a blob: a NIP-96 url holds the hash of the original file, and serves another.
+So once no server served the blob, `download` and `downloadToFile` fetch the url as it is, like any other url, and what it serves is not checked.
+When the bytes must be those of the blob, read it with `Blossom.getBlob`, which never does that.
+A `blossom:` URI names nothing to fetch, so it only ever gives the blob.
+
 `upload`, `uploadFromFile` and `delete` use the logged account's server list (kind `10063`) when no `serverUrls` are given.
 
 `checkUrl` answers the url itself when its server has the blob, extension included, and otherwise the url of a server that has it.
+For a `blossom:` URI, that url ends with the extension of the URI.
 
 `upload` takes the same `strategy` as `Blossom.uploadBlob`.
 A `BlossomFile` that already knows its `sha256` is not hashed again.
 `uploadFromFile` and `downloadToFile` stream from and to disk, so a large file is never held whole in memory.
 `uploadFromStream` uploads a file the app picked, on every platform, as `Blossom.uploadBlobFromStream` does.
 
-Every method takes the same `auth` parameter as `Blossom`, see [Server authentication](#server-authentication-bud-01).
+Every method takes the same `auth` parameter as `Blossom`, see [Server authentication](#server-authentication-bud-11).
 It is ignored for a plain url, which is fetched directly.
 
 ## Methods
@@ -199,10 +248,12 @@ It is ignored for a plain url, which is fetched directly.
 ### uploadBlob
 
 Uploads a blob.
+A server that says it takes `PUT /<sha256>` (BUD-13) is sent the blob there, and any other on `PUT /upload` (BUD-02).
+Each server is asked what it takes with an `OPTIONS` request, once an hour.
 With `serverMediaOptimisation`, the `/media` endpoint is used (BUD-05), and the server's hash differs from the original.
 
 With `UploadStrategy.mirrorAfterSuccess`, the other servers mirror the blob the first one answered with.
-After a `/media` upload that blob has a new hash, so the mirrors sign their own `upload` authorization naming it (BUD-04): with a remote signer, that is a second prompt.
+After a `/media` upload that blob has a new hash, so the mirrors sign their own `upload` authorization naming it (BUD-11): with a remote signer, that is a second prompt.
 
 ```dart
 Future<List<BlobUploadResult>> uploadBlob({
@@ -274,6 +325,7 @@ Stream<BlobUploadProgress> uploadBlobFromStream({
 Asks each server whether it would take the upload before any byte is sent (BUD-06).
 Branch on `statusCode` (413 means too large) and show `reason` to the user.
 BUD-06 is optional: a server without it answers something like 404, which says nothing about the upload.
+A 402 says the upload wants paying, see [Payments](#payments-bud-07).
 A refused upload reports the same `statusCode` and `reason` in its `BlobUploadResult`.
 
 ```dart
@@ -351,11 +403,33 @@ Future<Stream<BlobResponse>> getBlobStream({
 
 ### listBlobs
 
+Lists the blobs a pubkey uploaded, as the first server that answers knows them (BUD-12).
+The endpoint is optional and unrecommended, so many servers do not have it.
+
+A page holds at most `limit` blobs, the latest upload first.
+For the next page, give the sha256 of the last blob as `cursor` and the server that answered as `serverUrls`, since another server would not know that blob:
+
+```dart
+final server = ['https://cdn.example.com'];
+var page = await blossom.listBlobs(pubkey: pubkey, serverUrls: server, limit: 100);
+while (page.isNotEmpty) {
+  // ...
+  page = await blossom.listBlobs(
+    pubkey: pubkey,
+    serverUrls: server,
+    limit: 100,
+    cursor: page.last.sha256,
+  );
+}
+```
+
 ```dart
 Future<List<BlobDescriptor>> listBlobs({
   required String pubkey,
   List<String>? serverUrls,
   AuthPolicy? auth,
+  String? cursor,
+  int? limit,
   DateTime? since,
   DateTime? until,
   Future<void>? abortTrigger,
@@ -378,6 +452,7 @@ Future<List<BlobDeleteResult>> deleteBlob({
 
 Copies a blob that already lives somewhere else onto other servers, without downloading it first.
 `blossomUrl` may end with a file extension, such as `https://cdn.example.com/<sha256>.pdf`.
+A server that says it takes `POST /<sha256>` (BUD-13) is asked there, and any other on `PUT /mirror` (BUD-04).
 
 ```dart
 Future<List<BlobUploadResult>> mirrorToServers({

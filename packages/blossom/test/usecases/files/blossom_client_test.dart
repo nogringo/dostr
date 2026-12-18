@@ -21,6 +21,8 @@ class _Client extends http.BaseClient {
   var closed = false;
 
   late final _inner = MockClient((request) async {
+    // a server from before BUD-13
+    if (request.method == 'OPTIONS') return http.Response('', 404);
     requests.add('${request.method} ${request.url.host}${request.url.path}');
     if (request.method == 'PUT') {
       return http.Response(

@@ -18,12 +18,16 @@ final _servers = [
 ];
 final _sha256 = 'ab' * 32;
 
-/// Records each request, and answers none until it is aborted.
+/// Records each request, and answers none until it is aborted, but the
+/// OPTIONS an upload first asks what the server supports with.
 class _StalledServers {
   final requests = <String>[];
   final aborted = <String>[];
 
   late final client = MockClient.streaming((request, _) async {
+    if (request.method == 'OPTIONS') {
+      return http.StreamedResponse(const Stream.empty(), 404);
+    }
     final name = '${request.method} ${request.url.host}';
     requests.add(name);
     await (request as http.Abortable).abortTrigger!;
@@ -62,6 +66,7 @@ void main() {
 
       final subscription = _repo(servers.client)
           .uploadBlob(
+            sha256: _sha256,
             dataStreamFactory: () => Stream.value([1, 2, 3]),
             contentLength: 3,
             authorization: const BlossomAuthorization.none(),
@@ -84,6 +89,7 @@ void main() {
 
     final upload = repo
         .uploadBlob(
+          sha256: _sha256,
           dataStreamFactory: () => Stream.value([1, 2, 3]),
           contentLength: 3,
           authorization: const BlossomAuthorization.none(),
@@ -103,6 +109,7 @@ void main() {
 
     final upload = repo
         .uploadBlob(
+          sha256: _sha256,
           dataStreamFactory: () => Stream.value([1, 2, 3]),
           contentLength: 3,
           authorization: const BlossomAuthorization.none(),
