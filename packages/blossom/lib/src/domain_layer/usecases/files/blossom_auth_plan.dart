@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 import 'package:dostr_nip01/dostr_nip01.dart';
 import 'package:dostr_signer/dostr_signer.dart';
@@ -8,6 +10,18 @@ import 'blossom_exceptions.dart';
 
 /// kind of the authorization events [BUD-11]
 const blossomAuthorizationKind = 24242;
+
+/// [event] with up to two spaces after its content, so that the JSON of the
+/// signed event is a multiple of 3 bytes: base64url without padding [BUD-11]
+/// then writes it as the padded base64 servers older than BUD-11 ask for.
+Nip01Event _alignedForBase64(Nip01Event event) {
+  // a signature is 128 hex characters whatever it says
+  final signed = event.copyWith(sig: '0' * 128).toJsonString();
+  final missing = (3 - utf8.encode(signed).length % 3) % 3;
+  return missing == 0
+      ? event
+      : event.copyWith(content: event.content + ' ' * missing);
+}
 
 /// Builds the kind 24242 event an operation authorises itself with as
 /// [pubkey], on [servers] alone.
@@ -82,7 +96,8 @@ class BlossomAuthPlanner {
   ///
   /// It names the domain of each of [servers] in a `server` tag, so one that
   /// receives it cannot use it on a server the operation never meant
-  /// [BUD-11].
+  /// [BUD-11]. Its [content] may end with one or two spaces more, so that a
+  /// server older than BUD-11 reads the header too.
   Nip01Event event({
     required String content,
     required String pubkey,
@@ -93,17 +108,19 @@ class BlossomAuthPlanner {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final domains = {for (final server in servers) Uri.parse(server).host};
 
-    return Nip01Event(
-      content: content,
-      pubkey: pubkey,
-      kind: blossomAuthorizationKind,
-      createdAt: now,
-      tags: [
-        ["t", type],
-        if (blobSha256 != null) ["x", blobSha256],
-        ["expiration", "${now + _authExpiration.inSeconds}"],
-        for (final domain in domains) ["server", domain],
-      ],
+    return _alignedForBase64(
+      Nip01Event(
+        content: content,
+        pubkey: pubkey,
+        kind: blossomAuthorizationKind,
+        createdAt: now,
+        tags: [
+          ["t", type],
+          if (blobSha256 != null) ["x", blobSha256],
+          ["expiration", "${now + _authExpiration.inSeconds}"],
+          for (final domain in domains) ["server", domain],
+        ],
+      ),
     );
   }
 

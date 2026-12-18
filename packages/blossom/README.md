@@ -85,6 +85,9 @@ One operation signs one event, whatever the number of servers.
 The event names the domain of each of them in a `server` tag (BUD-11), so a server that receives it cannot use it on a server the operation never meant.
 A read that moves on to a user's server list therefore signs a second event for those servers, when it authorises at all.
 
+The event is sent as base64url without padding, as BUD-11 asks.
+Its `content` ends with up to two spaces that make its JSON a multiple of 3 bytes, so the header is also the padded base64 that a server older than BUD-11 asks for.
+
 A hash is sent in lowercase, in the paths and in the events, however the call spells it.
 A `sha256` or a `pubkey` that is not 64 hex characters fails with a `FormatException` before anything is sent, since it goes into the path of a request.
 

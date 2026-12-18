@@ -110,6 +110,41 @@ void main() {
     expect(servers.tokensTo('a.example'), hasLength(20));
   });
 
+  test('an authorization reads the same as the padded base64 of the servers '
+      'older than BUD-11', () async {
+    // each letter more in the domain is a byte more in the event
+    const hosts = ['a.example', 'ab.example', 'abc.example'];
+    final servers = _Servers(having: hosts.toSet());
+    final blossom = servers.blossom();
+    final spaces = <int>{};
+
+    for (final host in hosts) {
+      await blossom.deleteBlob(
+        sha256: _hash,
+        serverUrls: ['https://$host'],
+        auth: AuthPolicy.require(_uploader),
+      );
+
+      final header = servers.requests.last.headers['authorization']!;
+      final token = header.substring('Nostr '.length);
+      expect(token, matches(RegExp(r'^[A-Za-z0-9]+$')));
+      expect(
+        token.length % 4,
+        0,
+        reason: 'a padding would have nothing to add',
+      );
+
+      final event = Nip01Event.fromJson(
+        jsonDecode(utf8.decode(base64.decode(token))),
+      );
+      expect(await Bip340EventVerifier().verify(event), isTrue);
+      expect(event.content.trimRight(), 'delete');
+      spaces.add(event.content.length - 'delete'.length);
+    }
+
+    expect(spaces, {0, 1, 2}, reason: 'every length was tried');
+  });
+
   test(
     'an authorization names the servers of its operation, by domain',
     () async {
