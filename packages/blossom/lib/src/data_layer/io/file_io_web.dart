@@ -1,6 +1,7 @@
 import 'dart:js_interop';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:web/web.dart';
 
 import '../../domain_layer/entities/file_hash_progress.dart';
@@ -51,6 +52,21 @@ class WebFileIO implements FileIO {
   @override
   Stream<FileHashProgress> computeFileHash(String filePath) =>
       Stream.error(_noFilePaths());
+
+  /// Hashes with the browser's own SHA-256, which runs off the main thread.
+  @override
+  Future<String> computeHash(Uint8List data) async {
+    final JSAny? digest;
+    try {
+      digest = await window.crypto.subtle
+          .digest('SHA-256'.toJS, data.toJS)
+          .toDart;
+    } catch (_) {
+      // a page served over plain http has no SubtleCrypto
+      return sha256.convert(data).toString();
+    }
+    return Digest((digest as JSArrayBuffer).toDart.asUint8List()).toString();
+  }
 
   /// Download a file to the user's downloads folder using browser download
   /// This is the web equivalent of saving to a file path

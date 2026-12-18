@@ -1,6 +1,6 @@
 import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 
-import '../../data_layer/http/blossom_http.dart';
+import 'http_request_exception.dart';
 
 /// Thrown when no server served a read: each one failed or refused it.
 class BlossomRequestException implements Exception {

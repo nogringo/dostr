@@ -25,4 +25,8 @@ abstract class FileIO {
   /// Hashes the file, reading it in chunks, and reports the progress. The
   /// last event carries [FileHashProgress.hash].
   Stream<FileHashProgress> computeFileHash(String filePath);
+
+  /// The hex sha256 of [data], in lowercase, hashed away from the calling
+  /// isolate when [data] is large enough to hold it up.
+  Future<String> computeHash(Uint8List data);
 }

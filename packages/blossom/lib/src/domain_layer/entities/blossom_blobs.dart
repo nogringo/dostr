@@ -72,7 +72,14 @@ class BlobDescriptor {
 /// Result of a blob upload
 class BlobUploadResult {
   final BlossomServerUrl serverUrl;
+
+  /// whether the server answered with the blob it now holds, see
+  /// [descriptor]. A 2xx answer that describes no blob, or another blob than
+  /// the one sent, is a failure.
   final bool success;
+
+  /// the blob as the server describes it, with a url and a sha256, null when
+  /// the upload failed
   final BlobDescriptor? descriptor;
   final String? error;
 

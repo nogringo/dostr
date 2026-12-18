@@ -7,7 +7,6 @@ import 'package:dostr_nip01/dostr_nip01.dart';
 import 'package:dostr_signer/dostr_signer.dart';
 import 'package:http/http.dart' as http;
 
-import '../../../data_layer/http/operation_abort.dart';
 import '../../../data_layer/io/file_io_platform.dart';
 import '../../../data_layer/repositories/blossom/http_blossom_repository.dart';
 import '../../entities/blob_upload_progress.dart';
@@ -18,6 +17,7 @@ import '../../entities/blossom_payment.dart';
 import '../../entities/blossom_request_exception.dart';
 import '../../entities/blossom_strategies.dart';
 import '../../entities/file_hash_progress.dart';
+import '../../entities/operation_abort.dart';
 import '../../repositories/blossom_repository.dart';
 import 'blossom_exceptions.dart';
 
@@ -651,13 +651,25 @@ class Blossom {
   /// server optimises the media [BUD-05], and answers with another blob,
   /// whose hash is not that of [data].
   ///
+  /// With [UploadStrategy.mirrorAfterSuccess], a server that could not
+  /// mirror the blob is sent it instead, unless it refused who asks or the
+  /// blob itself. After a [serverMediaOptimisation] upload there is nothing
+  /// to send: the optimised blob is the server's.
+  ///
+  /// A server succeeded only when it answered with the blob it holds, which
+  /// must be [data] unless [serverMediaOptimisation] made another. Check
+  /// [BlobUploadResult.success]: this never throws for a server that failed,
+  /// not even when they all did.
+  ///
   /// [precomputedSha256] is the hex sha256 of [data], which is then not
   /// hashed here. A server refuses an upload whose hash is wrong.
   ///
   /// [auth] says which identity the upload may be attributed to, see
   /// [AuthPolicy]. Without it the upload authorises as the logged-in account
   /// on the servers an [AuthHandler] agrees to, or as a throwaway key when
-  /// there is no handler or no account.
+  /// there is no handler or no account. A blob uploaded as a throwaway key
+  /// belongs to nobody: a server that deletes a blob for its uploader alone
+  /// will not delete that one, so name the account to keep that right.
   ///
   /// Throws [BlossomAuthUnavailableException], before anything is sent, if
   /// [auth] requires an identity that cannot sign or no server may see.
@@ -672,8 +684,11 @@ class Blossom {
     String? precomputedSha256,
     Future<void>? abortTrigger,
   }) async {
+    final abort = _abortFor(abortTrigger);
     final hash =
-        precomputedSha256?.toLowerCase() ?? sha256.convert(data).toString();
+        precomputedSha256?.toLowerCase() ??
+        await _blossomImpl.computeHash(data);
+    abort.throwIfAborted();
 
     final plan = await _uploadAuthPlan(
       auth: auth,
@@ -681,7 +696,7 @@ class Blossom {
       media: serverMediaOptimisation,
       serverUrls: serverUrls,
       pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
-      abort: _abortFor(abortTrigger),
+      abort: abort,
     );
 
     final stream = _blossomImpl.uploadBlob(
@@ -965,8 +980,9 @@ class Blossom {
   /// Downloads the blob to [outputPath] without holding it in memory. In a
   /// browser it opens the download dialog, [outputPath] naming the file.
   ///
-  /// Servers resolve as in [getBlob]. Bytes that do not hash to [sha256] fail
-  /// with a [BlossomHashMismatchException] and are not saved.
+  /// Servers resolve as in [getBlob], and a server that fails midway, or
+  /// whose bytes do not hash to [sha256], is moved on from as there: nothing
+  /// is saved before the bytes proved to be the blob.
   ///
   /// [auth] says which identity the download may be attributed to, see
   /// [AuthPolicy]. Without it the download stays anonymous.
@@ -1043,7 +1059,9 @@ class Blossom {
   /// files such as videos.
   ///
   /// Servers resolve as in [getBlob]. The stream ends with a
-  /// [BlossomHashMismatchException] when the bytes do not hash to [sha256].
+  /// [BlossomHashMismatchException] when the bytes do not hash to [sha256]:
+  /// by then they were handed over, so no other server is tried. Read with
+  /// [getBlob] or [downloadBlobToFile] for bytes that are checked first.
   ///
   /// [auth] says which identity the download may be attributed to, see
   /// [AuthPolicy]. Without it the download stays anonymous.
@@ -1141,7 +1159,9 @@ class Blossom {
   /// [auth] says which identity the deletion may be attributed to, see
   /// [AuthPolicy]. Without it the deletion authorises as the logged-in
   /// account on the servers an [AuthHandler] agrees to, or as a throwaway key
-  /// when there is no handler or no account.
+  /// when there is no handler or no account. A server deletes a blob for
+  /// whoever uploaded it, so one that checks refuses a throwaway key: name
+  /// the uploader with [auth].
   Future<List<BlobDeleteResult>> deleteBlob({
     required String sha256,
     List<String>? serverUrls,

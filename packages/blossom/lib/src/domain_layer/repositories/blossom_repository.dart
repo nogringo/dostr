@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 import 'package:dostr_nip01/dostr_nip01.dart';
 
@@ -34,6 +36,9 @@ abstract class BlossomRepository {
   /// [serverMediaOptimisation] upload needs it: a mirror wants an `upload`
   /// event naming the hash the server answered with, not the `media` one
   /// naming the hash that was sent.
+  ///
+  /// A 2xx answer is a success only when it describes the blob, and that
+  /// blob is [sha256] unless [serverMediaOptimisation] made another.
   Stream<BlobUploadProgress> uploadBlob({
     required String sha256,
     required Stream<List<int>> Function() dataStreamFactory,
@@ -93,11 +98,12 @@ abstract class BlossomRepository {
     Future<void>? abortTrigger,
   });
 
-  /// Downloads the blob to [outputPath]. In a browser it opens the download
-  /// dialog, [outputPath] naming the file.
+  /// Downloads the blob to [outputPath] from the first server that serves
+  /// it, or throws a [BlossomRequestException]. In a browser it opens the
+  /// download dialog, [outputPath] naming the file.
   ///
-  /// Fails with a [BlossomHashMismatchException], and saves nothing, when the
-  /// bytes do not hash to [sha256].
+  /// A server whose bytes do not hash to [sha256] fails with a
+  /// [BlossomHashMismatchException], and nothing of them is saved.
   Future<void> downloadBlobToFile({
     required String sha256,
     required String outputPath,
@@ -199,6 +205,10 @@ abstract class BlossomRepository {
   ///
   /// Native platforms only, as [uploadBlobFromFile].
   Stream<FileHashProgress> computeFileHash(String filePath);
+
+  /// The hex sha256 of [data], in lowercase. A large blob is hashed away from
+  /// the isolate that asks, so an app stays responsive meanwhile.
+  Future<String> computeHash(Uint8List data);
 
   /// Ends the operations in flight with a `RequestAbortedException`: the
   /// request each one waits on is aborted, and none sends another, so no

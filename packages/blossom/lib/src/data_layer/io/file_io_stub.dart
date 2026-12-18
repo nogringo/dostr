@@ -44,6 +44,11 @@ class NativeFileIO implements FileIO {
   Stream<FileHashProgress> computeFileHash(String filePath) {
     throw UnimplementedError();
   }
+
+  @override
+  Future<String> computeHash(Uint8List data) {
+    throw UnimplementedError();
+  }
 }
 
 /// Stub implementation for web that should never be used
@@ -84,6 +89,11 @@ class WebFileIO implements FileIO {
 
   @override
   Stream<FileHashProgress> computeFileHash(String filePath) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<String> computeHash(Uint8List data) {
     throw UnimplementedError();
   }
 }

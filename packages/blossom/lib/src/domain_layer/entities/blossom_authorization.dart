@@ -21,10 +21,11 @@ bool _expired(Nip01Event event) {
 /// What a blossom operation does about the `Authorization` header, and when.
 ///
 /// One operation may talk to several servers. The three cases differ only in
-/// *when* the kind 24242 event is signed, never in what it says: the event is
-/// not bound to a server, so one signature covers every server the operation
-/// reaches. Under [BlossomAuthorization.onRefusal] it still goes only to the
-/// servers that refused a request without it.
+/// *when* the kind 24242 event is signed, never in what it says: the event
+/// names every server the operation may reach in its `server` tags [BUD-11],
+/// so one signature covers them all, and no other server. Under
+/// [BlossomAuthorization.onRefusal] it still goes only to the servers that
+/// refused a request without it.
 ///
 /// This is the repository-facing half of [AuthPolicy]: the usecase decides
 /// which identity may be revealed, this decides when the header goes out.

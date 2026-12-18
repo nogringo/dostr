@@ -265,5 +265,44 @@ void main() {
 
       expect(File(path).readAsBytesSync(), _other);
     });
+
+    test('is never fetched as it is when strict', () async {
+      final servers = _Servers(serving: {url});
+
+      await expectLater(
+        servers.files().download(url: url, strict: true),
+        throwsA(isA<BlossomRequestException>()),
+      );
+
+      expect(servers.requests, ['GET https://media.example/i/$_hash']);
+    });
+
+    test('gives the blob another server has when strict', () async {
+      final servers = _Servers(having: {'b.example'}, serving: {url});
+
+      final response = await servers.files().download(
+        url: url,
+        serverUrls: ['https://b.example'],
+        strict: true,
+      );
+
+      expect(response.data, _blob);
+    });
+
+    test('is never saved as it is when strict', () async {
+      final bare = 'https://media.example/$_hash';
+      final dir = await Directory.systemTemp.createTemp('files_plain_');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = '${dir.path}/image.jpg';
+
+      await expectLater(
+        _Servers(
+          serving: {bare},
+        ).files().downloadToFile(url: bare, outputPath: path, strict: true),
+        throwsA(isA<BlossomRequestException>()),
+      );
+
+      expect(dir.listSync(), isEmpty);
+    });
   });
 }

@@ -147,10 +147,66 @@ void main() {
         outputPath: file.path,
         serverUrls: [_a],
       ),
-      throwsA(isA<BlossomHashMismatchException>()),
+      throwsA(
+        isA<BlossomRequestException>().having(
+          (e) => e.errors[_a],
+          'the error of the server',
+          isA<BlossomHashMismatchException>(),
+        ),
+      ),
     );
 
     expect(dir.listSync().map((entry) => entry.path), [file.path]);
     expect(file.readAsStringSync(), 'previous');
+  });
+
+  for (final ranges in [
+    <String>{},
+    {'a.example', 'b.example'},
+  ]) {
+    final path = ranges.isEmpty ? 'whole' : 'ranged';
+
+    test('a $path downloadBlobToFile moves on from a server whose bytes are '
+        'not the blob', () async {
+      final dir = await Directory.systemTemp.createTemp('blossom_integrity_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/blob');
+
+      await _repo({
+        'a.example': _forged,
+        'b.example': _blob,
+      }, ranges: ranges).downloadBlobToFile(
+        sha256: _hash,
+        outputPath: file.path,
+        serverUrls: [_a, _b],
+      );
+
+      expect(dir.listSync().map((entry) => entry.path), [file.path]);
+      expect(file.readAsBytesSync(), _blob);
+    });
+  }
+
+  test('downloadBlobToFile says why each server failed', () async {
+    final dir = await Directory.systemTemp.createTemp('blossom_integrity_');
+    addTearDown(() => dir.delete(recursive: true));
+
+    await expectLater(
+      _repo({'a.example': _forged}).downloadBlobToFile(
+        sha256: _hash,
+        outputPath: '${dir.path}/blob',
+        serverUrls: [_a, _b],
+      ),
+      throwsA(
+        isA<BlossomRequestException>()
+            .having((e) => e.errors.keys, 'the servers', [_a, _b])
+            .having(
+              (e) => e.errors[_b],
+              'the error of the server without it',
+              isA<HttpRequestException>(),
+            ),
+      ),
+    );
+
+    expect(dir.listSync(), isEmpty);
   });
 }

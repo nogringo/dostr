@@ -7,6 +7,13 @@ import 'package:crypto/crypto.dart';
 import '../../domain_layer/entities/file_hash_progress.dart';
 import 'file_io.dart';
 
+/// from this size on, hashing holds the isolate up for longer than a frame,
+/// and for far longer than starting another isolate costs
+const _isolateHashThreshold = 1024 * 1024;
+
+Future<String> _hashInIsolate(Uint8List data) =>
+    Isolate.run(() => sha256.convert(data).toString());
+
 /// Native platform implementation using dart:io
 /// Works on: Windows, macOS, Linux, Android, iOS
 class NativeFileIO implements FileIO {
@@ -67,6 +74,12 @@ class NativeFileIO implements FileIO {
     final file = File(filePath);
     return await file.readAsBytes();
   }
+
+  @override
+  Future<String> computeHash(Uint8List data) async =>
+      data.length < _isolateHashThreshold
+      ? sha256.convert(data).toString()
+      : _hashInIsolate(data);
 
   @override
   Stream<FileHashProgress> computeFileHash(String filePath) async* {

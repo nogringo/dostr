@@ -5,7 +5,6 @@ import 'package:http/http.dart' show RequestAbortedException;
 import '../../entities/blob_upload_progress.dart';
 import '../../entities/blossom_blobs.dart';
 import '../../entities/blossom_file.dart';
-import '../../entities/blossom_hash_mismatch_exception.dart';
 import '../../entities/blossom_request_exception.dart';
 import '../../entities/blossom_strategies.dart';
 import '../../entities/blossom_uri.dart';
@@ -37,9 +36,7 @@ class _Blob {
 /// whether [error] says no server served the blob, rather than that the read
 /// was cancelled or could not be authorised
 bool _noServerServed(Object error) =>
-    error is BlossomRequestException ||
-    error is BlossomNoServerListException ||
-    error is BlossomHashMismatchException;
+    error is BlossomRequestException || error is BlossomNoServerListException;
 
 /// Uploads, downloads and deletes files with a simpler API than [Blossom]: it
 /// takes any url, and goes through Blossom only when the url names a blob.
@@ -194,7 +191,8 @@ class Files {
 
   /// Deletes the blob from [serverUrls], or from the logged-in account's
   /// server list (kind 10063), and says how each server answered, see
-  /// [Blossom.deleteBlob].
+  /// [Blossom.deleteBlob]. Name the uploader with [auth]: a server deletes a
+  /// blob for nobody else.
   Future<List<BlobDeleteResult>> delete({
     required String sha256,
     List<String>? serverUrls,
@@ -220,8 +218,10 @@ class Files {
   /// Any other url is fetched as it is. So is an http url that looks like a
   /// blob's once no server served that blob, since it may name something
   /// else, as a NIP-96 url holding the hash of the original file does. What
-  /// it serves is then not checked: use [Blossom.getBlob] when the bytes must
-  /// be those of the blob.
+  /// it serves is then not checked.
+  ///
+  /// With [strict], a url that names a blob gives that blob or fails: it is
+  /// never fetched as it is, so the bytes always hash to its sha256.
   ///
   /// [auth] says which identity the download may be attributed to, see
   /// [AuthPolicy]. A url fetched as it is never gets it.
@@ -230,6 +230,7 @@ class Files {
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
     AuthPolicy? auth,
+    bool strict = false,
     Future<void>? abortTrigger,
   }) async {
     final blob = _blobOf(url);
@@ -254,7 +255,7 @@ class Files {
         ),
       );
     } catch (error, stackTrace) {
-      if (blob.uri != null || !_noServerServed(error)) rethrow;
+      if (strict || blob.uri != null || !_noServerServed(error)) rethrow;
       try {
         return await _blossom.directDownload(
           url: Uri.parse(url),
@@ -271,10 +272,10 @@ class Files {
   /// Downloads [url] to [outputPath] without holding it in memory. In a
   /// browser it opens the download dialog, [outputPath] naming the file.
   ///
-  /// Servers are tried as in [download], and a url that does not name a blob
-  /// is fetched as it is in the same cases. A server whose bytes do not hash
-  /// to the blob's sha256 ends the read of the blob, see
-  /// [Blossom.downloadBlobToFile].
+  /// Servers are tried as in [download], and a url is fetched as it is in
+  /// the same cases, unless [strict] says a url that names a blob must give
+  /// that blob. Nothing is saved from a server whose bytes do not hash to the
+  /// blob's sha256, see [Blossom.downloadBlobToFile].
   ///
   /// [auth] says which identity the download may be attributed to, see
   /// [AuthPolicy]. A url fetched as it is never gets it.
@@ -284,6 +285,7 @@ class Files {
     AuthPolicy? auth,
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
+    bool strict = false,
     Future<void>? abortTrigger,
   }) async {
     final blob = _blobOf(url);
@@ -310,7 +312,7 @@ class Files {
         ),
       );
     } catch (error, stackTrace) {
-      if (blob.uri != null || !_noServerServed(error)) rethrow;
+      if (strict || blob.uri != null || !_noServerServed(error)) rethrow;
       try {
         return await _blossom.directDownloadToFile(
           url: Uri.parse(url),

@@ -16,9 +16,10 @@ import '../../../domain_layer/entities/blossom_payment.dart';
 import '../../../domain_layer/entities/blossom_request_exception.dart';
 import '../../../domain_layer/entities/blossom_strategies.dart';
 import '../../../domain_layer/entities/file_hash_progress.dart';
+import '../../../domain_layer/entities/http_request_exception.dart';
+import '../../../domain_layer/entities/operation_abort.dart';
 import '../../../domain_layer/repositories/blossom_repository.dart';
 import '../../http/blossom_http.dart';
-import '../../http/operation_abort.dart';
 import '../../io/file_io.dart';
 
 Uint8List _bytes(List<int> chunk) =>
@@ -113,15 +114,62 @@ BlobUploadResult _uploadFailure(BlossomServerUrl serverUrl, Object error) =>
       reason: _reason(error),
     );
 
-BlobUploadResult _uploadSuccess(
+/// The blob [response] describes, null when it names none: a body that is
+/// not a descriptor, or one without a url or a sha256.
+BlobDescriptor? _descriptorOf(http.Response response) {
+  final Object? json;
+  try {
+    json = jsonDecode(response.body);
+  } on FormatException {
+    return null;
+  }
+  if (json is! Map<String, dynamic>) return null;
+  final descriptor = BlobDescriptor.fromJson(json);
+  return descriptor.url.isEmpty || descriptor.sha256.isEmpty
+      ? null
+      : descriptor;
+}
+
+/// What the 2xx [response] of [serverUrl] to an upload or a mirror says. The
+/// status alone does not make a success: the server must describe the blob
+/// it holds, and that blob must be [sha256] when the hash is known, which it
+/// is not after a media upload.
+BlobUploadResult _uploadResult(
   BlossomServerUrl serverUrl,
-  http.Response response,
-) => BlobUploadResult(
-  serverUrl: serverUrl,
-  success: true,
-  descriptor: BlobDescriptor.fromJson(jsonDecode(response.body)),
-  statusCode: response.statusCode,
-);
+  http.Response response, {
+  required String? sha256,
+}) {
+  final descriptor = _descriptorOf(response);
+  final String? error;
+  if (descriptor == null) {
+    error =
+        '$serverUrl answered ${response.statusCode} without describing '
+        'the blob';
+  } else if (sha256 != null &&
+      descriptor.sha256.toLowerCase() != sha256.toLowerCase()) {
+    error =
+        '$serverUrl answered with the blob ${descriptor.sha256} for '
+        '$sha256';
+  } else {
+    error = null;
+  }
+  return BlobUploadResult(
+    serverUrl: serverUrl,
+    success: error == null,
+    descriptor: error == null ? descriptor : null,
+    error: error,
+    statusCode: response.statusCode,
+  );
+}
+
+/// Whether a server whose mirror failed may still take the blob itself. Not
+/// when it gave no answer, nor when an upload would get the same one: it
+/// refuses who asks (401, 403), wants paying (402), refuses the blob (413,
+/// 415) or the pace (429).
+bool _mayTakeUpload(BlobUploadResult mirror) => switch (mirror.statusCode) {
+  null || 401 || 402 || 403 || 413 || 415 || 429 => false,
+  _ => true,
+};
 
 /// The first error of a stream delegated with `yield*`. Unlike `await for`,
 /// which only notices a cancelled listener at the next event, `yield*` cancels
@@ -484,35 +532,48 @@ class HttpBlossomRepository implements BlossomRepository {
         }
         abort.throwIfAborted();
 
-        final mirrors = Stream.fromFutures([
+        final mirrors = StreamGroup.merge([
           for (final url in remainingServers)
             if (mirrorAuth == null)
-              Future.value(_uploadFailure(url, mirrorAuthError!))
+              Stream.value(_uploadFailure(url, mirrorAuthError!))
             else
-              _mirrorToServer(
+              _mirrorOrUpload(
                 fileUrl: descriptor.url,
                 serverUrl: url,
                 sha256: descriptor.sha256,
                 authorization: mirrorAuth,
+                // an optimised blob is the server's: there is nothing to
+                // send in its place
+                dataStreamFactory: serverMediaOptimisation
+                    ? null
+                    : dataStreamFactory,
+                contentLength: contentLength,
+                contentType: contentType,
                 abort: abort,
               ),
         ]);
-        await for (final mirrorResult in mirrors) {
-          results.add(mirrorResult);
-          mirrorsCompleted++;
+        // each server turns its failures into results, so only an abort
+        // errors here
+        final caught = _Caught();
+        yield* caught.from(
+          mirrors.map((mirrorResult) {
+            results.add(mirrorResult);
+            mirrorsCompleted++;
 
-          yield BlobUploadProgress(
-            currentServer: mirrorResult.serverUrl,
-            sentBytes: contentLength,
-            totalBytes: contentLength,
-            completedUploads: List.from(results),
-            phase: UploadPhase.mirroring,
-            phases: phases,
-            progressPhase: mirrorsCompleted / mirrorsTotal,
-            mirrorsTotal: mirrorsTotal,
-            mirrorsCompleted: mirrorsCompleted,
-          );
-        }
+            return BlobUploadProgress(
+              currentServer: mirrorResult.serverUrl,
+              sentBytes: contentLength,
+              totalBytes: contentLength,
+              completedUploads: List.from(results),
+              phase: UploadPhase.mirroring,
+              phases: phases,
+              progressPhase: mirrorsCompleted / mirrorsTotal,
+              mirrorsTotal: mirrorsTotal,
+              mirrorsCompleted: mirrorsCompleted,
+            );
+          }),
+        );
+        if (caught.error != null) caught.raise();
       }
     }
 
@@ -555,7 +616,13 @@ class HttpBlossomRepository implements BlossomRepository {
           abort: abort,
         ).map((progress) {
           if (progress.isComplete && progress.response != null) {
-            results.add(_uploadSuccess(serverUrl, progress.response!));
+            results.add(
+              _uploadResult(
+                serverUrl,
+                progress.response!,
+                sha256: serverMediaOptimisation ? null : sha256,
+              ),
+            );
           }
           return BlobUploadProgress(
             currentServer: serverUrl,
@@ -703,9 +770,13 @@ class HttpBlossomRepository implements BlossomRepository {
           progressPhase: progress.progress,
         );
         if (progress.isComplete && progress.response != null) {
-          final result = _uploadSuccess(serverUrl, progress.response!);
+          final result = _uploadResult(
+            serverUrl,
+            progress.response!,
+            sha256: serverMediaOptimisation ? null : sha256,
+          );
           results.add(result);
-          onSuccess(result);
+          if (result.success) onSuccess(result);
         }
         return update;
       });
@@ -876,12 +947,63 @@ class HttpBlossomRepository implements BlossomRepository {
                 abortTrigger: abort.trigger,
               ),
       );
-      return _uploadSuccess(serverUrl, response);
+      return _uploadResult(serverUrl, response, sha256: sha256);
     } on http.RequestAbortedException {
       rethrow;
     } catch (e) {
       return _uploadFailure(serverUrl, e);
     }
+  }
+
+  /// Has [serverUrl] mirror the blob, then sends it the blob itself when the
+  /// mirror failed on a server that [_mayTakeUpload], such as one without
+  /// BUD-04 or one that could not reach [fileUrl]. Without
+  /// [dataStreamFactory] there is no blob to send, and a failed mirror stays
+  /// one.
+  Stream<BlobUploadResult> _mirrorOrUpload({
+    required String fileUrl,
+    required BlossomServerUrl serverUrl,
+    required String sha256,
+    required BlossomAuthorization authorization,
+    required Stream<List<int>> Function()? dataStreamFactory,
+    required int contentLength,
+    required OperationAbort abort,
+    String? contentType,
+  }) async* {
+    final mirrored = await _mirrorToServer(
+      fileUrl: fileUrl,
+      serverUrl: serverUrl,
+      sha256: sha256,
+      authorization: authorization,
+      abort: abort,
+    );
+    if (mirrored.success ||
+        dataStreamFactory == null ||
+        !_mayTakeUpload(mirrored)) {
+      yield mirrored;
+      return;
+    }
+
+    final caught = _Caught();
+    yield* caught.from(
+      _uploadToServer(
+            serverUrl: serverUrl,
+            sha256: sha256,
+            dataStreamFactory: dataStreamFactory,
+            contentLength: contentLength,
+            contentType: contentType,
+            authorization: authorization,
+            abort: abort,
+          )
+          .where((progress) => progress.isComplete && progress.response != null)
+          .map(
+            (progress) =>
+                _uploadResult(serverUrl, progress.response!, sha256: sha256),
+          ),
+    );
+    final error = caught.error;
+    if (error is http.RequestAbortedException) caught.raise();
+    if (error != null) yield _uploadFailure(serverUrl, error);
   }
 
   @override
@@ -932,7 +1054,7 @@ class HttpBlossomRepository implements BlossomRepository {
           final mismatch = _mismatch(
             url,
             sha256,
-            crypto.sha256.convert(data).toString(),
+            await fileIO.computeHash(data),
           );
           if (mismatch != null) throw mismatch;
         }
@@ -1041,8 +1163,21 @@ class HttpBlossomRepository implements BlossomRepository {
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
     int chunkSize = 1024 * 1024, // 1MB chunks
     Future<void>? abortTrigger,
+  }) => _getBlobStream(
+    sha256: sha256,
+    serverUrls: serverUrls,
+    authorization: authorization,
+    chunkSize: chunkSize,
+    abort: _abortFor(abortTrigger),
+  );
+
+  Future<Stream<BlobResponse>> _getBlobStream({
+    required String sha256,
+    required List<BlossomServerUrl> serverUrls,
+    required BlossomAuthorization authorization,
+    required OperationAbort abort,
+    int chunkSize = 1024 * 1024,
   }) async {
-    final abort = _abortFor(abortTrigger);
     // Find a server that supports range requests
     BlossomServerUrl? supportedServer;
     int? contentLength;
@@ -1296,18 +1431,33 @@ class HttpBlossomRepository implements BlossomRepository {
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
     Future<void>? abortTrigger,
   }) async {
-    // Use the streaming method to download and write to file
-    final stream = await getBlobStream(
-      sha256: sha256,
-      serverUrls: serverUrls,
-      authorization: authorization,
-      abortTrigger: abortTrigger,
-    );
+    final abort = _abortFor(abortTrigger);
+    final errors = <BlossomServerUrl, Object>{};
 
-    await fileIO.writeFileStream(
-      outputPath,
-      stream.map((response) => response.data),
-    );
+    // nothing is saved before the bytes proved to be the blob, so a server
+    // that fails midway or serves something else leaves the next one a clean
+    // start
+    for (final url in serverUrls) {
+      try {
+        final stream = await _getBlobStream(
+          sha256: sha256,
+          serverUrls: [url],
+          authorization: authorization,
+          abort: abort,
+        );
+        await fileIO.writeFileStream(
+          outputPath,
+          stream.map((response) => response.data),
+        );
+        return;
+      } on BlossomRequestException catch (e) {
+        errors.addAll(e.errors);
+      } on BlossomHashMismatchException catch (e) {
+        errors[url] = e;
+      }
+    }
+
+    throw BlossomRequestException('get', errors);
   }
 
   @override
@@ -1330,4 +1480,7 @@ class HttpBlossomRepository implements BlossomRepository {
   Stream<FileHashProgress> computeFileHash(String filePath) {
     return fileIO.computeFileHash(filePath);
   }
+
+  @override
+  Future<String> computeHash(Uint8List data) => fileIO.computeHash(data);
 }

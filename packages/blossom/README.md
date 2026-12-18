@@ -18,7 +18,8 @@ dependencies:
 
 ## Usage
 
-`Blossom` signs as the logged account of an `AuthAccounts`, such as the `Accounts` of [`dostr_accounts`](https://pub.dev/packages/dostr_accounts).
+`Blossom` takes the logged account from an `AuthAccounts`, such as the `Accounts` of [`dostr_accounts`](https://pub.dev/packages/dostr_accounts): a write goes to that account's server list.
+It signs as that account only where you say so, with `auth` or an `authHandler`, see [Server authentication](#server-authentication-bud-11).
 Here the fetchers of [`dostr_fetchers`](https://pub.dev/packages/dostr_fetchers) read a user's server list from their write relays:
 
 ```dart
@@ -127,12 +128,15 @@ try {
 ```
 
 A download checks that the bytes hash to the sha256 it asked for.
-A server that serves anything else fails with a `BlossomHashMismatchException`: `getBlob` moves on to the next server, while `getBlobStream` ends with it and `downloadBlobToFile` throws it without saving anything.
+A server that serves anything else fails with a `BlossomHashMismatchException`: `getBlob` and `downloadBlobToFile` move on to the next server, and nothing of those bytes is saved.
+`getBlobStream` ends with it instead, since the bytes were handed over by then.
 
 An operation with no server to talk to throws a `BlossomNoServerListException` before sending anything: the user has no server list (kind `10063`), or one without a server url `BlossomServerUrl.tryParse` accepts, or the call named no server url it accepts and no pubkey to read a list for.
 Its `pubkey` says whose list is missing.
 
 Writes report each server in their results instead: `BlobUploadResult` and `BlobDeleteResult` say whether that server succeeded, and why not.
+A write never throws for a server that failed, not even when they all did, so check `success`.
+An upload succeeded only when the server answered with the blob it holds: a 2xx answer that describes no blob, or another blob than the one sent, is a failure.
 
 Every server url these results and exceptions give is a `BlossomServerUrl`, normalized, so it compares equal to the url `BlossomServerUrl.tryParse` makes from any spelling of that server.
 
@@ -162,6 +166,20 @@ If `require` names an account that cannot sign, nothing is sent and the call thr
 Without `auth`, reads stay anonymous and everything else authorises as a throwaway key.
 The throwaway key comes from the `signerFactory` given to the constructor: without one, such an operation throws a `StateError` before sending anything.
 Give `Blossom` an `authHandler` and it authorises as the logged account instead, only on the servers the handler agrees to.
+
+A blob uploaded as a throwaway key belongs to nobody.
+A server that only takes uploads from the pubkeys it knows refuses it, and a server that deletes a blob for its uploader alone refuses a `delete` signed by another throwaway key.
+To upload a blob you can delete later, name the account, or give `Blossom` an `authHandler`:
+
+```dart
+final account = accounts.getLoggedAccount()!;
+
+final results = await blossom.uploadBlob(
+  data: bytes,
+  auth: AuthPolicy.require(account),
+);
+await blossom.deleteBlob(sha256: hash, auth: AuthPolicy.require(account));
+```
 
 ## Payments (BUD-07)
 
@@ -227,7 +245,7 @@ A server named without a scheme is tried over https, and over http once every ht
 
 Not every http url holding a sha256 names a blob: a NIP-96 url holds the hash of the original file, and serves another.
 So once no server served the blob, `download` and `downloadToFile` fetch the url as it is, like any other url, and what it serves is not checked.
-When the bytes must be those of the blob, read it with `Blossom.getBlob`, which never does that.
+When the bytes must be those of the blob, pass `strict: true`: the url then gives that blob or fails, as `Blossom.getBlob` does.
 A `blossom:` URI names nothing to fetch, so it only ever gives the blob.
 
 `upload`, `uploadFromFile` and `delete` use the logged account's server list (kind `10063`) when no `serverUrls` are given.
@@ -253,7 +271,12 @@ Each server is asked what it takes with an `OPTIONS` request, once an hour.
 With `serverMediaOptimisation`, the `/media` endpoint is used (BUD-05), and the server's hash differs from the original.
 
 With `UploadStrategy.mirrorAfterSuccess`, the other servers mirror the blob the first one answered with.
+A server that could not mirror it, for want of BUD-04 or because it could not reach the first server, is sent the blob instead.
+A server that gave no answer is not, nor one whose answer an upload would get too: 401, 402, 403, 413, 415 or 429.
 After a `/media` upload that blob has a new hash, so the mirrors sign their own `upload` authorization naming it (BUD-11): with a remote signer, that is a second prompt.
+That blob is the server's, so a server that could not mirror it is sent nothing.
+
+A large `data` is hashed in another isolate, and with the browser's own SHA-256 on the web, so the app stays responsive meanwhile.
 
 ```dart
 Future<List<BlobUploadResult>> uploadBlob({
@@ -343,7 +366,7 @@ Future<List<BlobUploadCheck>> checkUpload({
 
 ### getBlob
 
-Downloads the blob, falling back to the next server when one does not have it or is offline.
+Downloads the blob, falling back to the next server when one does not have it, is offline, or serves other bytes.
 
 ```dart
 Future<BlobResponse> getBlob({
@@ -357,7 +380,8 @@ Future<BlobResponse> getBlob({
 
 ### downloadBlobToFile
 
-Writes the blob to a file without holding it in memory.
+Writes the blob to a file without holding it in memory, falling back to the next server as `getBlob` does.
+Nothing is saved before the bytes proved to be the blob, so a server that fails midway leaves the file that was there.
 On the web it opens the browser's download dialog, `outputPath` naming the file.
 
 ```dart
@@ -389,6 +413,7 @@ Future<String> checkBlob({
 ### getBlobStream
 
 Like `getBlob`, but streams the data, which helps with large files such as videos.
+The bytes are checked once they were all read, so other bytes end the stream with a `BlossomHashMismatchException` rather than fall back to the next server.
 
 ```dart
 Future<Stream<BlobResponse>> getBlobStream({
@@ -437,6 +462,8 @@ Future<List<BlobDescriptor>> listBlobs({
 ```
 
 ### deleteBlob
+
+A server deletes a blob for whoever uploaded it, so name the uploader with `auth`: without it and without an `authHandler`, the deletion is signed by a throwaway key.
 
 ```dart
 Future<List<BlobDeleteResult>> deleteBlob({
