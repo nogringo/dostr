@@ -5,6 +5,7 @@ import 'package:dostr_nip01/dostr_nip01.dart';
 
 import '../entities/blob_upload_progress.dart';
 import '../entities/blossom_authorization.dart';
+import '../entities/blossom_blob_too_large_exception.dart';
 import '../entities/blossom_blobs.dart';
 import '../entities/blossom_hash_mismatch_exception.dart';
 import '../entities/blossom_request_exception.dart';
@@ -19,6 +20,10 @@ typedef BlossomMirrorAuthorization =
 /// Every operation ends with a `RequestAbortedException` once its
 /// `abortTrigger` completes, with a value or an error, as [abortPending] ends
 /// them all: the request it waits on is aborted, and no other server is tried.
+///
+/// A read that takes a `maxBytes` takes no more bytes than that from a
+/// server: one that serves more, or says it will, failed with a
+/// [BlossomBlobTooLargeException].
 abstract class BlossomRepository {
   /// Uploads the blob [sha256] with [strategy], and reports the progress.
   ///
@@ -97,6 +102,7 @@ abstract class BlossomRepository {
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
+    int? maxBytes,
     Future<void>? abortTrigger,
   });
 
@@ -114,6 +120,7 @@ abstract class BlossomRepository {
     required String outputPath,
     required List<BlossomServerUrl> serverUrls,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
+    int? maxBytes,
     Future<void>? abortTrigger,
   });
 
@@ -130,6 +137,7 @@ abstract class BlossomRepository {
   /// serves, so the answer is not [BlobResponse.verified].
   Future<BlobResponse> directDownload({
     required Uri url,
+    int? maxBytes,
     Future<void>? abortTrigger,
   });
 
@@ -137,18 +145,25 @@ abstract class BlossomRepository {
   Future<void> directDownloadToFile({
     required Uri url,
     required String outputPath,
+    int? maxBytes,
     Future<void>? abortTrigger,
   });
+
+  /// Asks [url] as it is whether it can be read, without Blossom and without
+  /// downloading it. Throws an `HttpRequestException` when it refused.
+  Future<void> directCheck({required Uri url, Future<void>? abortTrigger});
 
   /// Streams the blob from the first server that has it, in the chunks the
   /// server sends, read as the caller reads them.
   ///
   /// [BlobStream.data] ends with a [BlossomHashMismatchException] when the
-  /// bytes do not hash to [sha256].
+  /// bytes do not hash to [sha256], and with a
+  /// [BlossomBlobTooLargeException] once they are more than [maxBytes].
   Future<BlobStream> getBlobStream({
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
+    int? maxBytes,
     Future<void>? abortTrigger,
   });
 

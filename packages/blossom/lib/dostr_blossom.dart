@@ -13,6 +13,7 @@ library;
 export 'package:dostr_blossom_url/dostr_blossom_url.dart';
 export 'src/domain_layer/entities/blob_upload_progress.dart';
 export 'src/domain_layer/entities/blossom_authorization.dart';
+export 'src/domain_layer/entities/blossom_blob_too_large_exception.dart';
 export 'src/domain_layer/entities/blossom_blobs.dart';
 export 'src/domain_layer/entities/blossom_file.dart';
 export 'src/domain_layer/entities/blossom_hash_mismatch_exception.dart';

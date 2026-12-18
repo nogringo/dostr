@@ -3,6 +3,7 @@ import 'package:dostr_signer/dostr_signer.dart';
 import 'package:http/http.dart' show RequestAbortedException;
 
 import '../../entities/blob_upload_progress.dart';
+import '../../entities/blossom_blob_too_large_exception.dart';
 import '../../entities/blossom_blobs.dart';
 import '../../entities/blossom_file.dart';
 import '../../entities/blossom_request_exception.dart';
@@ -38,11 +39,20 @@ class _Blob {
 bool _noServerServed(Object error) =>
     error is BlossomRequestException || error is BlossomNoServerListException;
 
+/// The most bytes a read of [blob] takes: [maxBytes], or the size a
+/// `blossom:` URI says the blob has when that is less.
+int? _limitOf(_Blob blob, int? maxBytes) {
+  final size = blob.uri?.size;
+  if (size == null || maxBytes == null) return size ?? maxBytes;
+  return size < maxBytes ? size : maxBytes;
+}
+
 /// Uploads, downloads and deletes files with a simpler API than [Blossom]: it
 /// takes any url, and goes through Blossom only when the url names a blob.
 ///
 /// A url names a blob when it is a `blossom:` URI [BUD-10], or an http url
 /// whose path holds a sha256, such as `https://cdn.example.com/<sha256>.pdf`.
+/// When it holds several, the last one names the blob [BUD-03].
 ///
 /// Every method takes the `abortTrigger` of [Blossom].
 class Files {
@@ -63,7 +73,7 @@ class Files {
       );
     }
 
-    final match = Blossom.sha256Regex.firstMatch(url);
+    final match = Blossom.sha256MatchIn(url);
     if (match == null) return null;
     return _Blob(
       match.group(1)!.toLowerCase(),
@@ -227,6 +237,12 @@ class Files {
   /// With [strict], a url that names a blob gives that blob or fails: it is
   /// never fetched as it is, so the bytes always hash to its sha256.
   ///
+  /// The download is held in memory, so give [maxBytes] for a url nobody
+  /// vouches for: a server that serves more bytes than that, or says it
+  /// will, fails with a [BlossomBlobTooLargeException], and a blob moves on
+  /// to the next server. A `blossom:` URI that says the size of its blob
+  /// (`sz`) is read up to that size, or up to [maxBytes] when that is less.
+  ///
   /// [auth] says which identity the download may be attributed to, see
   /// [AuthPolicy]. A url fetched as it is never gets it.
   Future<BlobResponse> download({
@@ -235,12 +251,14 @@ class Files {
     String? pubkeyToFetchUserServerList,
     AuthPolicy? auth,
     bool strict = false,
+    int? maxBytes,
     Future<void>? abortTrigger,
   }) async {
     final blob = _blobOf(url);
     if (blob == null) {
       return _blossom.directDownload(
         url: Uri.parse(url),
+        maxBytes: maxBytes,
         abortTrigger: abortTrigger,
       );
     }
@@ -255,6 +273,7 @@ class Files {
           serverUrls: servers,
           pubkeyToFetchUserServerList: owner,
           auth: auth,
+          maxBytes: _limitOf(blob, maxBytes),
           abortTrigger: abortTrigger,
         ),
       );
@@ -263,6 +282,7 @@ class Files {
       try {
         return await _blossom.directDownload(
           url: Uri.parse(url),
+          maxBytes: maxBytes,
           abortTrigger: abortTrigger,
         );
       } on RequestAbortedException {
@@ -284,6 +304,8 @@ class Files {
   /// Completes with whether the bytes it saved hashed to the sha256 [url]
   /// names: false for a url fetched as it is, which nothing checks.
   ///
+  /// [maxBytes] is that of [download], for the disk this time.
+  ///
   /// [auth] says which identity the download may be attributed to, see
   /// [AuthPolicy]. A url fetched as it is never gets it.
   Future<bool> downloadToFile({
@@ -293,6 +315,7 @@ class Files {
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
     bool strict = false,
+    int? maxBytes,
     Future<void>? abortTrigger,
   }) async {
     final blob = _blobOf(url);
@@ -300,6 +323,7 @@ class Files {
       await _blossom.directDownloadToFile(
         url: Uri.parse(url),
         outputPath: outputPath,
+        maxBytes: maxBytes,
         abortTrigger: abortTrigger,
       );
       return false;
@@ -316,6 +340,7 @@ class Files {
           auth: auth,
           serverUrls: servers,
           pubkeyToFetchUserServerList: owner,
+          maxBytes: _limitOf(blob, maxBytes),
           abortTrigger: abortTrigger,
         ),
       );
@@ -326,6 +351,7 @@ class Files {
         await _blossom.directDownloadToFile(
           url: Uri.parse(url),
           outputPath: outputPath,
+          maxBytes: maxBytes,
           abortTrigger: abortTrigger,
         );
         return false;
@@ -342,33 +368,55 @@ class Files {
   /// A url that names no blob is returned as it is, unchecked. For one that
   /// does, servers are tried as in [download]: the answer is [url] itself
   /// when its own server has the blob, else the url of another server that
-  /// has it, ending with the extension of a `blossom:` URI. Throws a
-  /// [BlossomRequestException] when no server has the blob.
+  /// has it, ending with the extension of a `blossom:` URI.
+  ///
+  /// An http url that looks like a blob's is asked as it is once no server
+  /// has that blob, as [download] fetches it, and is the answer when it can
+  /// be read. Throws a [BlossomRequestException] when it cannot either, and
+  /// without asking with [strict], which answers with a url of that blob or
+  /// fails.
   ///
   /// [auth] says which identity the check may be attributed to, see
-  /// [AuthPolicy].
+  /// [AuthPolicy]. A url asked as it is never gets it.
   Future<String> checkUrl({
     required String url,
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
     AuthPolicy? auth,
+    bool strict = false,
     Future<void>? abortTrigger,
   }) async {
     final blob = _blobOf(url);
     if (blob == null) return url;
 
-    final alive = await _read(
-      blob,
-      serverUrls,
-      pubkeyToFetchUserServerList,
-      (servers, owner) => _blossom.checkBlob(
-        sha256: blob.sha256,
-        serverUrls: servers,
-        pubkeyToFetchUserServerList: owner,
-        auth: auth,
-        abortTrigger: abortTrigger,
-      ),
-    );
+    final String alive;
+    try {
+      alive = await _read(
+        blob,
+        serverUrls,
+        pubkeyToFetchUserServerList,
+        (servers, owner) => _blossom.checkBlob(
+          sha256: blob.sha256,
+          serverUrls: servers,
+          pubkeyToFetchUserServerList: owner,
+          auth: auth,
+          abortTrigger: abortTrigger,
+        ),
+      );
+    } catch (error, stackTrace) {
+      if (strict || blob.uri != null || !_noServerServed(error)) rethrow;
+      try {
+        await _blossom.directCheck(
+          url: Uri.parse(url),
+          abortTrigger: abortTrigger,
+        );
+        return url;
+      } on RequestAbortedException {
+        rethrow;
+      } catch (_) {
+        Error.throwWithStackTrace(error, stackTrace);
+      }
+    }
     final uri = blob.uri;
     if (uri != null) return '$alive.${uri.extension}';
 

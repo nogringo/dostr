@@ -514,12 +514,14 @@ class BlossomUploads {
                   ...credentials,
                   'Content-Type': 'text/plain; charset=utf-8',
                 },
+                timed: false,
                 abortTrigger: abort.trigger,
               )
             : _http.put(
                 url: serverEndpoint(serverUrl, 'mirror'),
                 body: jsonEncode({'url': fileUrl}),
                 headers: {...credentials, 'Content-Type': 'application/json'},
+                timed: false,
                 abortTrigger: abort.trigger,
               ),
       );

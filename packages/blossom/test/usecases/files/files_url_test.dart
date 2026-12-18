@@ -83,6 +83,17 @@ void main() {
     expect(servers.requests, ['GET example.com/blossom/$_hash']);
   });
 
+  test('the last sha256 of a url names its blob', () async {
+    final servers = _Servers({'a.example'});
+
+    final blob = await filesOn(
+      servers,
+    ).download(url: 'https://a.example/user/$_author/media/$_hash.pdf');
+
+    expect(blob.verified, isTrue);
+    expect(servers.requests, ['GET a.example/user/$_author/media/$_hash']);
+  });
+
   test('the url server comes before serverUrls, and only once', () async {
     final servers = _Servers({'b.example'});
 

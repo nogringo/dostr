@@ -113,6 +113,43 @@ void main() {
     ]);
   });
 
+  test('a server too busy to say what it takes is asked again', () async {
+    final sent = <String>[];
+    var busy = true;
+    final blossom = Blossom(
+      httpClient: MockClient((request) async {
+        sent.add('${request.method} ${request.url.path}');
+        if (request.method == 'OPTIONS') {
+          if (busy) return http.Response('', 503);
+          return http.Response(
+            '',
+            204,
+            headers: {
+              'allow': _everyMethod,
+              'access-control-allow-methods': _everyMethod,
+            },
+          );
+        }
+        return http.Response(
+          jsonEncode({'url': 'https://a.example/$_hash', 'sha256': _hash}),
+          201,
+        );
+      }),
+      signerFactory: const Bip340SignerFactory(),
+    );
+
+    await blossom.uploadBlob(data: _blob, serverUrls: ['https://a.example']);
+    busy = false;
+    await blossom.uploadBlob(data: _blob, serverUrls: ['https://a.example']);
+
+    expect(sent, [
+      'OPTIONS /$_hash',
+      'PUT /upload',
+      'OPTIONS /$_hash',
+      'PUT /$_hash',
+    ]);
+  });
+
   test('a mirror goes to POST /<sha256>, its source a line of text', () async {
     final servers = _Servers(allow: _everyMethod);
     final source = 'https://cdn.example/$_hash.pdf';

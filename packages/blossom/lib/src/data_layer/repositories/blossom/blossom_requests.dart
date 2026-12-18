@@ -28,6 +28,12 @@ Set<String> _methods(String? header) => {
 /// Whether a server refused the request's authorization, or the lack of one.
 /// BUD-11 says 401 and some servers say 403. Whether a replay could change
 /// anything is for [BlossomAuthorization.onRefusal] to say.
+/// Whether a refusal says the server is busy or broken for now, rather than
+/// what it supports.
+bool _mayPass(HttpRequestException refusal) =>
+    refusal.statusCode == 429 ||
+    (refusal.statusCode >= 500 && refusal.statusCode != 501);
+
 bool _isAuthRefusal(Object error) =>
     error is HttpRequestException &&
     (error.statusCode == 401 || error.statusCode == 403);
@@ -201,7 +207,8 @@ class BlossomRequests {
 
   /// What [serverUrl] answers `OPTIONS [url]` with, believed for
   /// [_featuresLifetime] under [endpoint], the name every url of that
-  /// endpoint shares.
+  /// endpoint shares. A server that gave no answer, or one that says it is
+  /// busy or broken (429, 5xx but 501), is asked again the next time.
   Future<Set<String>> _methodsOf(
     BlossomServerUrl serverUrl,
     String endpoint,
@@ -230,7 +237,8 @@ class BlossomRequests {
           : allow.intersection(_methods(cors));
     } on http.RequestAbortedException {
       rethrow;
-    } on HttpRequestException {
+    } on HttpRequestException catch (refusal) {
+      if (_mayPass(refusal)) return const {};
       methods = const {};
     } catch (_) {
       // no answer says nothing about the server, so it is asked again

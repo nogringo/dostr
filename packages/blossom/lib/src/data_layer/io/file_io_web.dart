@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:js_interop';
 import 'dart:typed_data';
 
@@ -6,6 +7,10 @@ import 'package:web/web.dart';
 
 import '../../domain_layer/entities/file_hash_progress.dart';
 import 'file_io.dart';
+
+/// how long a download keeps its object url: some browsers only read it
+/// after the click that started the download returned
+const _objectUrlLifetime = Duration(seconds: 40);
 
 UnsupportedError _noFilePaths() => UnsupportedError(
   'A browser has no file paths to read: upload with uploadBlobFromStream, '
@@ -69,6 +74,6 @@ class WebFileIO implements FileIO {
     document.body!.appendChild(anchor);
     anchor.click();
     anchor.remove();
-    URL.revokeObjectURL(url);
+    Timer(_objectUrlLifetime, () => URL.revokeObjectURL(url));
   }
 }

@@ -180,6 +180,42 @@ void main() {
       expect(alive, 'https://a.example/$_hash.mp4');
     });
 
+    test('that says the size of its blob takes no more bytes', () async {
+      final servers = _Servers(having: {'a.example'});
+
+      await expectLater(
+        servers.files().download(
+          url: 'blossom:$_hash.pdf?xs=a.example&sz=${_blob.length - 1}',
+        ),
+        throwsA(
+          isA<BlossomRequestException>().having(
+            (e) => e.errors.values.first,
+            'error',
+            isA<BlossomBlobTooLargeException>(),
+          ),
+        ),
+      );
+    });
+
+    test('is read whole when its blob has the size it says', () async {
+      final blob = await _Servers(having: {'a.example'}).files().download(
+        url: 'blossom:$_hash.pdf?xs=a.example&sz=${_blob.length}',
+        maxBytes: _blob.length * 2,
+      );
+
+      expect(blob.data, _blob);
+    });
+
+    test('takes maxBytes at most when it says a larger size', () async {
+      await expectLater(
+        _Servers(having: {'a.example'}).files().download(
+          url: 'blossom:$_hash.pdf?xs=a.example&sz=${_blob.length}',
+          maxBytes: _blob.length - 1,
+        ),
+        throwsA(isA<BlossomRequestException>()),
+      );
+    });
+
     test('is downloaded to a file', () async {
       final dir = await Directory.systemTemp.createTemp('files_uri_');
       addTearDown(() => dir.delete(recursive: true));
@@ -302,6 +338,55 @@ void main() {
       );
 
       expect(response.data, _blob);
+    });
+
+    test('is the url to read once no server has that blob', () async {
+      final servers = _Servers(serving: {url});
+
+      expect(await servers.files().checkUrl(url: url), url);
+      expect(servers.requests, [
+        'HEAD https://media.example/i/$_hash',
+        'HEAD $url',
+      ]);
+    });
+
+    test('checks to nothing when it cannot be read either', () async {
+      await expectLater(
+        _Servers().files().checkUrl(url: url),
+        throwsA(
+          isA<BlossomRequestException>().having(
+            (e) => e.notFound,
+            'notFound',
+            true,
+          ),
+        ),
+      );
+    });
+
+    test('is never asked as it is when strict', () async {
+      final servers = _Servers(serving: {url});
+
+      await expectLater(
+        servers.files().checkUrl(url: url, strict: true),
+        throwsA(isA<BlossomRequestException>()),
+      );
+      expect(servers.requests, ['HEAD https://media.example/i/$_hash']);
+    });
+
+    test('takes maxBytes at most when fetched as it is', () async {
+      final servers = _Servers(serving: {url});
+
+      await expectLater(
+        servers.files().download(url: url, maxBytes: _other.length - 1),
+        throwsA(isA<BlossomRequestException>()),
+      );
+      expect(
+        (await servers.files().download(
+          url: url,
+          maxBytes: _other.length,
+        )).data,
+        _other,
+      );
     });
 
     test('is never saved as it is when strict', () async {

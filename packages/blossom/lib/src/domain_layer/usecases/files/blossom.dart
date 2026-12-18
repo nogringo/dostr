@@ -12,12 +12,14 @@ import '../../../data_layer/io/file_io_platform.dart';
 import '../../../data_layer/repositories/blossom/http_blossom_repository.dart';
 import '../../entities/blob_upload_progress.dart';
 import '../../entities/blossom_authorization.dart';
+import '../../entities/blossom_blob_too_large_exception.dart';
 import '../../entities/blossom_blobs.dart';
 import '../../entities/blossom_hash_mismatch_exception.dart';
 import '../../entities/blossom_payment.dart';
 import '../../entities/blossom_request_exception.dart';
 import '../../entities/blossom_strategies.dart';
 import '../../entities/file_hash_progress.dart';
+import '../../entities/http_request_exception.dart';
 import '../../entities/operation_abort.dart';
 import '../../repositories/blossom_repository.dart';
 import 'blossom_auth_plan.dart';
@@ -105,13 +107,24 @@ class Blossom {
   /// kind of a user's server list [BUD-03]
   static const kBlossomUserServerList = 10063;
 
-  /// Matches the sha256 in a blob url, which may end with a file extension
-  /// [BUD-01], a query or a fragment
+  /// Matches a sha256 in a blob url, which may end with a file extension
+  /// [BUD-01], a query or a fragment. A url may hold several, such as a
+  /// pubkey before the hash: [sha256MatchIn] gives the one that names the
+  /// blob.
   static final sha256Regex = RegExp(r'/([a-fA-F0-9]{64})(?=[./?#]|$)');
+
+  /// The match of [sha256Regex] that names the blob of [url], the last one
+  /// [BUD-03], null when [url] holds none. Its first group is the sha256.
+  static RegExpMatch? sha256MatchIn(String url) =>
+      sha256Regex.allMatches(url).lastOrNull;
 
   /// how long a signed kind 24242 event stays valid, unless the constructor
   /// says otherwise
   static const defaultAuthExpiration = Duration(minutes: 5);
+
+  /// how long a server has to start answering, unless the constructor says
+  /// otherwise
+  static const defaultResponseTimeout = Duration(seconds: 10);
 
   final BlossomServerListResolver? _getUserServerList;
   final BlossomRepository _blossomImpl;
@@ -133,8 +146,15 @@ class Blossom {
   /// `package:http` reads a whole body into memory before it sends anything:
   /// see [uploadBlobFromStream]. [paymentHandler] pays a server that asks
   /// for it [BUD-07]: without one, such a server refused the request.
-  /// [blossomRepository] replaces that HTTP layer, and can be given with
-  /// neither.
+  /// [blossomRepository] replaces that HTTP layer, [responseTimeout]
+  /// included, and can be given with none of them.
+  ///
+  /// A server that sent no answer within [responseTimeout], which is
+  /// [defaultResponseTimeout] unless given, failed with a `TimeoutException`,
+  /// so a read moves on to the next server. It times the wait for the answer
+  /// to start, not the blob that follows, and neither an upload nor a
+  /// mirror, which a server answers once it has the blob: end those with an
+  /// `abortTrigger`.
   ///
   /// [authExpiration] is how long a signed kind 24242 event stays valid. An
   /// operation that outlives it signs a new one when a server refuses the
@@ -146,14 +166,17 @@ class Blossom {
     AuthHandler? authHandler,
     http.Client? httpClient,
     BlossomPaymentHandler? paymentHandler,
+    Duration? responseTimeout,
     BlossomRepository? blossomRepository,
     Duration authExpiration = defaultAuthExpiration,
   }) {
     if (blossomRepository != null &&
-        (httpClient != null || paymentHandler != null)) {
+        (httpClient != null ||
+            paymentHandler != null ||
+            responseTimeout != null)) {
       throw ArgumentError(
-        'Blossom takes a blossomRepository, or an httpClient and a '
-        'paymentHandler, not both',
+        'Blossom takes a blossomRepository, or an httpClient, a '
+        'paymentHandler and a responseTimeout, not both',
       );
     }
     final ownedClient = httpClient == null && blossomRepository == null
@@ -170,6 +193,7 @@ class Blossom {
             client: httpClient ?? ownedClient!,
             fileIO: createFileIO(),
             paymentHandler: paymentHandler,
+            responseTimeout: responseTimeout ?? defaultResponseTimeout,
             // a client the caller gave sends every request, uploads included
             bodyUpload: httpClient == null ? createBodyUpload() : null,
           ),
@@ -730,7 +754,7 @@ class Blossom {
     AuthPolicy? auth,
     Future<void>? abortTrigger,
   }) async {
-    final sha256Match = sha256Regex.firstMatch(blossomUrl.toString());
+    final sha256Match = sha256MatchIn(blossomUrl.toString());
     if (sha256Match == null) {
       throw FormatException('No sha256 in the blob url', blossomUrl.toString());
     }
@@ -769,6 +793,11 @@ class Blossom {
   /// of them served the blob. Throws [BlossomNoServerListException] when there
   /// is no server to try.
   ///
+  /// The blob is held in memory, so give [maxBytes] when the servers are not
+  /// ones to trust with it: a server that serves more bytes than that, or
+  /// says it will, fails with a [BlossomBlobTooLargeException] and is moved
+  /// on from like any other.
+  ///
   /// [auth] says which identity the download may be attributed to, see
   /// [AuthPolicy]. Without it the download stays anonymous.
   Future<BlobResponse> getBlob({
@@ -776,6 +805,7 @@ class Blossom {
     AuthPolicy? auth,
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
+    int? maxBytes,
     Future<void>? abortTrigger,
   }) => _readBlob(
     sha256: sha256,
@@ -787,6 +817,7 @@ class Blossom {
       sha256: hash,
       authorization: authorization,
       serverUrls: servers,
+      maxBytes: maxBytes,
       abortTrigger: abortTrigger,
     ),
   );
@@ -799,6 +830,8 @@ class Blossom {
   /// is saved before the bytes proved to be the blob. A file that cannot be
   /// written fails with its own error, and no other server is tried.
   ///
+  /// [maxBytes] is that of [getBlob], for the disk this time.
+  ///
   /// [auth] says which identity the download may be attributed to, see
   /// [AuthPolicy]. Without it the download stays anonymous.
   Future<void> downloadBlobToFile({
@@ -807,6 +840,7 @@ class Blossom {
     AuthPolicy? auth,
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
+    int? maxBytes,
     Future<void>? abortTrigger,
   }) => _readBlob(
     sha256: sha256,
@@ -819,6 +853,7 @@ class Blossom {
       outputPath: outputPath,
       authorization: authorization,
       serverUrls: servers,
+      maxBytes: maxBytes,
       abortTrigger: abortTrigger,
     ),
   );
@@ -861,6 +896,10 @@ class Blossom {
   /// by then they were handed over, so no other server is tried. Read with
   /// [getBlob] or [downloadBlobToFile] for bytes that are checked first.
   ///
+  /// With [maxBytes], a server that says it will serve more is moved on
+  /// from, and [BlobStream.data] ends with a [BlossomBlobTooLargeException]
+  /// once one that did not say so serves more.
+  ///
   /// [auth] says which identity the download may be attributed to, see
   /// [AuthPolicy]. Without it the download stays anonymous.
   Future<BlobStream> getBlobStream({
@@ -868,6 +907,7 @@ class Blossom {
     AuthPolicy? auth,
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
+    int? maxBytes,
     Future<void>? abortTrigger,
   }) => _readBlob(
     sha256: sha256,
@@ -879,6 +919,7 @@ class Blossom {
       sha256: hash,
       authorization: authorization,
       serverUrls: servers,
+      maxBytes: maxBytes,
       abortTrigger: abortTrigger,
     ),
   );
@@ -991,31 +1032,47 @@ class Blossom {
 
   /// Downloads [url] as it is, without Blossom. Nothing checks what it
   /// serves, so the answer is not [BlobResponse.verified].
+  ///
+  /// With [maxBytes], it throws a [BlossomBlobTooLargeException] when [url]
+  /// serves more bytes than that, or says it will.
   Future<BlobResponse> directDownload({
     required Uri url,
+    int? maxBytes,
     Future<void>? abortTrigger,
   }) {
-    return _blossomImpl.directDownload(url: url, abortTrigger: abortTrigger);
+    return _blossomImpl.directDownload(
+      url: url,
+      maxBytes: maxBytes,
+      abortTrigger: abortTrigger,
+    );
   }
 
-  /// Downloads [url] to [outputPath] as it is, without Blossom.
+  /// Downloads [url] to [outputPath] as it is, without Blossom. [maxBytes]
+  /// is that of [directDownload].
   Future<void> directDownloadToFile({
     required Uri url,
     required String outputPath,
+    int? maxBytes,
     Future<void>? abortTrigger,
   }) {
     return _blossomImpl.directDownloadToFile(
       url: url,
       outputPath: outputPath,
+      maxBytes: maxBytes,
       abortTrigger: abortTrigger,
     );
   }
 
+  /// Asks [url] as it is whether it can be read, without Blossom and without
+  /// downloading it. Throws an [HttpRequestException] when it refused.
+  Future<void> directCheck({required Uri url, Future<void>? abortTrigger}) =>
+      _blossomImpl.directCheck(url: url, abortTrigger: abortTrigger);
+
   /// Reports the blob [sha256] to [serverUrl] [BUD-09].
   ///
-  /// [eventId] is the event the blob was seen in, [reportType] a NIP-56
-  /// report type such as `malware`, and [reportMsg] what the server's
-  /// operator reads.
+  /// [reportType] is a NIP-56 report type such as `malware`, [reportMsg]
+  /// what the server's operator reads, and [eventId] the event the blob was
+  /// seen in, when there is one.
   ///
   /// [auth] says which identity signs the report, see [AuthPolicy]. The
   /// endpoint takes a signed event as its body, so there is nothing to
@@ -1031,10 +1088,10 @@ class Blossom {
   /// refused the report.
   Future<void> report({
     required String sha256,
-    required String eventId,
     required String reportType,
     required String reportMsg,
     required String serverUrl,
+    String? eventId,
     AuthPolicy? auth,
     Future<void>? abortTrigger,
   }) async {
@@ -1081,7 +1138,7 @@ class Blossom {
       createdAt: now,
       tags: [
         ["x", hash, reportType.toLowerCase()],
-        ["e", eventId, reportType.toLowerCase()],
+        if (eventId != null) ["e", eventId, reportType.toLowerCase()],
         ["server", server],
       ],
     );

@@ -341,6 +341,22 @@ void main() {
       },
     );
 
+    test('sha256MatchIn finds the hash every BUD-03 url names', () {
+      const pubkey =
+          'ec4425ff5e9446080d2f70440188e3ca5d6da8713db7bdeef73d0ed54d9093f0';
+      for (final url in [
+        'https://blossom.example.com/$hash.pdf',
+        'https://cdn.example.com/$hash',
+        'https://cdn.example.com/user/$pubkey/media/$hash.pdf',
+        'https://cdn.example.com/media/user-name/documents/$hash.pdf',
+        'http://download.example.com/downloads/$hash',
+        'http://media.example.com/documents/b1/67/$hash.pdf',
+      ]) {
+        expect(Blossom.sha256MatchIn(url)?.group(1), hash, reason: url);
+      }
+      expect(Blossom.sha256MatchIn('https://cdn.example.com/a.pdf'), isNull);
+    });
+
     test('mirrorToServers takes a blob url with an extension', () async {
       final uploaded = await client.uploadBlob(
         data: Uint8List.fromList(utf8.encode('mirror with extension')),
@@ -963,6 +979,18 @@ void main() {
       );
 
       expect(server.reports, hasLength(1));
+    });
+
+    test('a report of a blob seen in no event has no e tag', () async {
+      await client.report(
+        serverUrl: 'http://localhost:${server.port}',
+        sha256: "some_sha256",
+        reportMsg: "some_report_msg",
+        reportType: "malware",
+      );
+
+      final tags = List<List<dynamic>>.from(server.reports.last['tags']);
+      expect(tags.map((tag) => tag.first), ['x', 'server']);
     });
   });
 

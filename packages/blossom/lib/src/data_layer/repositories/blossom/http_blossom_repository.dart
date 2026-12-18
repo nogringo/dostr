@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 
 import '../../../domain_layer/entities/blob_upload_progress.dart';
 import '../../../domain_layer/entities/blossom_authorization.dart';
+import '../../../domain_layer/entities/blossom_blob_too_large_exception.dart';
 import '../../../domain_layer/entities/blossom_blobs.dart';
 import '../../../domain_layer/entities/blossom_hash_mismatch_exception.dart';
 import '../../../domain_layer/entities/blossom_payment.dart';
@@ -89,13 +90,22 @@ class HttpBlossomRepository implements BlossomRepository {
   /// [paymentHandler] pays a server that answers 402 [BUD-07]. Without one,
   /// such a server refused the request. [bodyUpload] sends the body of an
   /// upload in place of [client].
+  ///
+  /// A server that sent no answer within [responseTimeout] failed, with a
+  /// [TimeoutException], unless the request is an upload or a mirror, which
+  /// it answers once it has the blob. Without one, a server may take forever.
   factory HttpBlossomRepository({
     required http.Client client,
     required FileIO fileIO,
     BlossomPaymentHandler? paymentHandler,
     BodyUpload? bodyUpload,
+    Duration? responseTimeout,
   }) {
-    final blossomHttp = BlossomHttp(client, bodyUpload: bodyUpload);
+    final blossomHttp = BlossomHttp(
+      client,
+      bodyUpload: bodyUpload,
+      responseTimeout: responseTimeout,
+    );
     final requests = BlossomRequests(blossomHttp, paymentHandler);
     return HttpBlossomRepository._(
       blossomHttp,
@@ -291,6 +301,7 @@ class HttpBlossomRepository implements BlossomRepository {
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
+    int? maxBytes,
     Future<void>? abortTrigger,
   }) {
     final abort = _abortFor(abortTrigger);
@@ -302,6 +313,7 @@ class HttpBlossomRepository implements BlossomRepository {
         (credentials) => _http.get(
           url: blobEndpoint(serverUrl, sha256),
           headers: credentials,
+          maxBytes: maxBytes,
           abortTrigger: abort.trigger,
         ),
       );
@@ -351,23 +363,28 @@ class HttpBlossomRepository implements BlossomRepository {
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
+    int? maxBytes,
     Future<void>? abortTrigger,
   }) {
     final abort = _abortFor(abortTrigger);
     return _firstToServe(
       'get',
       serverUrls,
-      (serverUrl) => _blobStreamFrom(serverUrl, sha256, authorization, abort),
+      (serverUrl) =>
+          _blobStreamFrom(serverUrl, sha256, authorization, abort, maxBytes),
     );
   }
 
   /// The blob as [serverUrl] sends it, read as the caller reads, ending with
-  /// a [BlossomHashMismatchException] when the bytes are not the blob.
+  /// a [BlossomHashMismatchException] when the bytes are not the blob, or
+  /// with a [BlossomBlobTooLargeException] when they are more than
+  /// [maxBytes].
   Future<BlobStream> _blobStreamFrom(
     BlossomServerUrl serverUrl,
     String sha256,
     BlossomAuthorization authorization,
     OperationAbort abort,
+    int? maxBytes,
   ) async {
     final response = await _requests.withRetries(
       authorization,
@@ -376,6 +393,7 @@ class HttpBlossomRepository implements BlossomRepository {
       (credentials) => _http.getStream(
         url: blobEndpoint(serverUrl, sha256),
         headers: credentials,
+        maxBytes: maxBytes,
         abortTrigger: abort.trigger,
       ),
     );
@@ -482,9 +500,14 @@ class HttpBlossomRepository implements BlossomRepository {
   @override
   Future<BlobResponse> directDownload({
     required Uri url,
+    int? maxBytes,
     Future<void>? abortTrigger,
   }) async {
-    final response = await _http.get(url: url, abortTrigger: abortTrigger);
+    final response = await _http.get(
+      url: url,
+      maxBytes: maxBytes,
+      abortTrigger: abortTrigger,
+    );
     return BlobResponse(
       data: response.bodyBytes,
       mimeType: response.headers['content-type'],
@@ -496,14 +519,20 @@ class HttpBlossomRepository implements BlossomRepository {
   Future<void> directDownloadToFile({
     required Uri url,
     required String outputPath,
+    int? maxBytes,
     Future<void>? abortTrigger,
   }) async {
     final response = await _http.getStream(
       url: url,
+      maxBytes: maxBytes,
       abortTrigger: abortTrigger,
     );
     await fileIO.writeFileStream(outputPath, response.stream.map(_bytes));
   }
+
+  @override
+  Future<void> directCheck({required Uri url, Future<void>? abortTrigger}) =>
+      _http.head(url: url, abortTrigger: abortTrigger);
 
   @override
   Future<void> downloadBlobToFile({
@@ -511,6 +540,7 @@ class HttpBlossomRepository implements BlossomRepository {
     required String outputPath,
     required List<BlossomServerUrl> serverUrls,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
+    int? maxBytes,
     Future<void>? abortTrigger,
   }) async {
     final abort = _abortFor(abortTrigger);
@@ -522,7 +552,13 @@ class HttpBlossomRepository implements BlossomRepository {
     for (final serverUrl in serverUrls) {
       final BlobStream blob;
       try {
-        blob = await _blobStreamFrom(serverUrl, sha256, authorization, abort);
+        blob = await _blobStreamFrom(
+          serverUrl,
+          sha256,
+          authorization,
+          abort,
+          maxBytes,
+        );
       } on http.RequestAbortedException {
         rethrow;
       } catch (e) {

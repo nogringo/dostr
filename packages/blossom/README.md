@@ -106,6 +106,19 @@ Cancelling the subscription to an upload stream, such as `uploadBlobFromFile`, a
 `blossom.abortPending()` ends every operation in flight the same way, and the instance stays usable.
 An operation waiting on a signer, on relays or on the `AuthHandler` ends once that wait is over, without sending anything more.
 
+## Timeouts
+
+A server that sends no answer within `responseTimeout` failed, with a `TimeoutException`, so a read moves on to the next server instead of waiting on a dead one:
+
+```dart
+final blossom = Blossom(responseTimeout: Duration(seconds: 5));
+```
+
+Without it, `Blossom.defaultResponseTimeout` applies (10 seconds).
+It times the wait for the answer to start, not the blob that follows: a large download takes as long as it needs.
+An upload and a mirror are not timed either, since a server answers them once it has the blob.
+End those with an `abortTrigger`.
+
 ## HTTP client
 
 `Blossom` talks to the servers through an `http.Client` of its own, or through the `httpClient` you give it, such as a `cupertino_http` or `cronet_http` client in a Flutter app.
@@ -133,6 +146,11 @@ try {
 A download checks that the bytes hash to the sha256 it asked for.
 A server that serves anything else fails with a `BlossomHashMismatchException`: `getBlob` and `downloadBlobToFile` move on to the next server, and nothing of those bytes is saved.
 `getBlobStream` ends with it instead, since the bytes were handed over by then.
+
+A download takes whatever size the server sends, unless you give it `maxBytes`.
+A server that serves more bytes than that, or says it will, then fails with a `BlossomBlobTooLargeException`, and the same reads move on to the next server.
+Give one to `getBlob` and `Files.download` for a blob nobody vouches for, such as one named in a note: they hold it in memory.
+The body of a refusal is read up to 64 KiB, which is all an `HttpRequestException` keeps of it.
 
 An operation with no server to talk to throws a `BlossomNoServerListException` before sending anything: the user has no server list (kind `10063`), or one without a server url `BlossomServerUrl.tryParse` accepts, or the call named no server url it accepts and no pubkey to read a list for.
 Its `pubkey` says whose list is missing.
@@ -235,6 +253,7 @@ final results = await files.upload(
 ```
 
 A url naming a sha256, with or without a file extension (`https://cdn.example.com/<sha256>.pdf`), goes through Blossom.
+When it holds several, such as a pubkey before the hash, the last one names the blob (BUD-03).
 Its own server is tried first, then `serverUrls`, then the server list of `pubkeyToFetchUserServerList`, which is read only once the others failed.
 The bytes must hash to that sha256.
 Any other url is fetched directly.
@@ -250,6 +269,7 @@ final blob = await files.download(
 
 The servers it names (`xs`) are tried first, then `serverUrls`, then the server list of each author it names (`as`), then that of `pubkeyToFetchUserServerList`.
 A server named without a scheme is tried over https, and over http once every https url failed.
+A URI that says the size of its blob (`sz`) is read up to that size, or up to `maxBytes` when that is less.
 `BlossomUri.parse` reads such a URI, and a `BlossomUri` writes one with `toString()`, to share a blob with the servers that have it.
 
 Not every http url holding a sha256 names a blob: a NIP-96 url holds the hash of the original file, and serves another.
@@ -263,6 +283,7 @@ A `blossom:` URI names nothing to fetch, so it only ever gives the blob.
 
 `checkUrl` answers the url itself when its server has the blob, extension included, and otherwise the url of a server that has it.
 For a `blossom:` URI, that url ends with the extension of the URI.
+An http url whose blob no server has is asked as it is, as `download` fetches it, and is the answer when it can be read, unless `strict: true`.
 
 `upload` takes the same `strategy` as `Blossom.uploadBlob`.
 A `BlossomFile` that already knows its `sha256` is not hashed again.
@@ -385,6 +406,7 @@ Future<List<BlobUploadCheck>> checkUpload({
 
 Downloads the blob, falling back to the next server when one does not have it, is offline, or serves other bytes.
 The bytes hashed to `sha256`, so the blob is always `verified`.
+With `maxBytes`, a server that serves more bytes than that is moved on from too.
 
 ```dart
 Future<BlobResponse> getBlob({
@@ -392,6 +414,7 @@ Future<BlobResponse> getBlob({
   AuthPolicy? auth,
   List<String>? serverUrls,
   String? pubkeyToFetchUserServerList,
+  int? maxBytes,
   Future<void>? abortTrigger,
 })
 ```
@@ -410,6 +433,7 @@ Future<void> downloadBlobToFile({
   AuthPolicy? auth,
   List<String>? serverUrls,
   String? pubkeyToFetchUserServerList,
+  int? maxBytes,
   Future<void>? abortTrigger,
 })
 ```
@@ -434,6 +458,7 @@ Future<String> checkBlob({
 Like `getBlob`, but streams the data in the chunks the server sends, read as you read them, which helps with large files such as videos.
 The `BlobStream` gives the `mimeType` and the `contentLength` the server announced, and the bytes as `data`.
 The bytes are checked once they were all read, so other bytes end `data` with a `BlossomHashMismatchException` rather than fall back to the next server.
+With `maxBytes`, a server that says it will serve more is moved on from, and `data` ends with a `BlossomBlobTooLargeException` once one that did not say so serves more.
 
 ```dart
 final blob = await blossom.getBlobStream(sha256: hash, serverUrls: servers);
@@ -448,6 +473,7 @@ Future<BlobStream> getBlobStream({
   AuthPolicy? auth,
   List<String>? serverUrls,
   String? pubkeyToFetchUserServerList,
+  int? maxBytes,
   Future<void>? abortTrigger,
 })
 ```
@@ -521,11 +547,12 @@ Future<List<BlobUploadResult>> mirrorToServers({
 
 Downloads any url, without Blossom.
 Nothing checks what it serves, so the `BlobResponse` is not `verified`.
-`directDownloadToFile` writes it to a file.
+`directDownloadToFile` writes it to a file, and `directCheck` asks whether it can be read without downloading it.
 
 ```dart
 Future<BlobResponse> directDownload({
   required Uri url,
+  int? maxBytes,
   Future<void>? abortTrigger,
 })
 ```
@@ -534,14 +561,15 @@ Future<BlobResponse> directDownload({
 
 The report is a signed event in the request body, so `never()` signs it with a throwaway key rather than sending nothing.
 A server that refuses the report makes it throw an `HttpRequestException`, with the status it answered.
+`eventId` is the event the blob was seen in, when there is one.
 
 ```dart
 Future<void> report({
   required String sha256,
-  required String eventId,
   required String reportType,
   required String reportMsg,
   required String serverUrl,
+  String? eventId,
   AuthPolicy? auth,
   Future<void>? abortTrigger,
 })
