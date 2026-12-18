@@ -6,6 +6,7 @@
  - **BREAKING** A frame size limit a `Negentropy` does not take throws when it is made, where it threw at the first round. `Negentropy.checkFrameSizeLimit` throws the same `ArgumentError`, for a caller that has no items yet.
  - **BREAKING** The varint, bound and fingerprint helpers of `NegentropyEncoder`, its mode constants, `idSize`, `fingerprintSize` and `infiniteTimestamp` are no longer public: only the codec used them.
  - **BREAKING** `NegentropyItem` copies the id it is given, and `id` is read-only, so an item cannot change under the `Negentropy` that sorted it.
+ - **BREAKING** `NegentropyItem` is a final class. One implemented outside this package compiled, then threw a `NoSuchMethodError` when a `Negentropy` read its id.
  - `Negentropy.respond` answers a message of another protocol version with the version byte alone, as the spec asks, for the initiator to retry with this version. It threw a `FormatException`, which it still does for a first byte that is no version.
  - `Negentropy.respond` no longer converts the ids of an id list to hex, which only the initiator reads.
  - The tests compare its messages with those of the reference implementation, whose digests `tool/reference_transcripts.js` writes, for reconciliations without a frame size limit. Where a message is cut under one is left to each side, and is not compared.

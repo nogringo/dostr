@@ -456,7 +456,7 @@ final class Negentropy {
 }
 
 /// What a [Negentropy] reconciles: the `created_at` and the id of an event
-class NegentropyItem {
+final class NegentropyItem {
   /// Throws an [ArgumentError] for an [id] that is not 32 bytes, or a
   /// [timestamp] out of range. The [id] is copied.
   NegentropyItem({required int timestamp, required Uint8List id})
