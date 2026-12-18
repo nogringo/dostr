@@ -11,6 +11,9 @@ import 'package:test/test.dart';
 final _hash = 'ab' * 32;
 final _owner = 'cd' * 32;
 
+/// who the deletions are asked as, since a deletion needs somebody
+final _uploader = const Bip340SignerFactory().createWithNewKeyPair();
+
 /// The event a request authorises itself with, which must be written as
 /// base64url without padding [BUD-11].
 Map<String, dynamic> _token(http.Request request) {
@@ -93,6 +96,7 @@ void main() {
       await blossom.deleteBlob(
         sha256: _hash,
         serverUrls: ['https://a.example'],
+        auth: AuthPolicy.require(_uploader),
       );
     }
 
@@ -107,6 +111,7 @@ void main() {
       await servers.blossom().deleteBlob(
         sha256: _hash,
         serverUrls: ['https://A.example/', 'http://b.example:8080/blossom'],
+        auth: AuthPolicy.require(_uploader),
       );
 
       final toA = servers.tokensTo('a.example').single;
@@ -191,6 +196,7 @@ void main() {
     await servers.blossom().deleteBlob(
       sha256: _hash.toUpperCase(),
       serverUrls: ['https://a.example'],
+      auth: AuthPolicy.require(_uploader),
     );
 
     expect(servers.requests.single.url.path, '/$_hash');

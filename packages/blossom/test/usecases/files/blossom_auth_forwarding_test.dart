@@ -11,7 +11,6 @@ import '../../mocks/blossom_for_accounts.dart';
 import '../../mocks/mock_blossom_server.dart';
 
 const int authServerPort = 30010;
-const int rangeServerPort = 30011;
 
 /// An operation that asks for an authorization must carry it on every request
 /// it makes, not only on the first one it happens to build headers for.
@@ -87,10 +86,10 @@ void main() {
   });
 
   group('getBlobStream', () {
-    test('sends the authorization on the whole-blob fallback', () async {
+    test('sends the authorization', () async {
       client = await startWith(MockBlossomServer(port: authServerPort));
       final sha256 = await seedBlob(
-        Uint8List.fromList(utf8.encode('no ranges here')),
+        Uint8List.fromList(utf8.encode('a streamed blob')),
       );
 
       final stream = await client.getBlobStream(
@@ -100,51 +99,10 @@ void main() {
       );
       await stream.toList();
 
-      // no accept-ranges, so this went through getBlob rather than chunking
       final gets = server.requests.where((r) => r.method == 'GET').toList();
       expect(gets, hasLength(1));
       expect(gets.single.hasAuth, true);
       expect(gets.single.authType, 'get');
     });
-
-    test(
-      'sends the authorization on the HEAD probe and on every chunk',
-      () async {
-        client = await startWith(
-          MockBlossomServer(port: rangeServerPort, supportRangeRequests: true),
-        );
-        // four chunks at the 16 byte chunk size below
-        final data = Uint8List.fromList(utf8.encode('a' * 64));
-        final sha256 = await seedBlob(data);
-
-        final stream = await client.getBlobStream(
-          sha256: sha256,
-          auth: AuthPolicy.require(loggedAccount),
-          serverUrls: [serverUrl],
-          chunkSize: 16,
-        );
-        final chunks = await stream.toList();
-
-        expect(
-          chunks.length,
-          greaterThan(1),
-          reason: 'the ranged path should have been taken, not the fallback',
-        );
-        expect(
-          chunks.map((c) => utf8.decode(c.data)).join(),
-          utf8.decode(data),
-        );
-        expect(
-          server.countRequests(hasAuth: false),
-          0,
-          reason: 'the probe and every chunk must carry the authorization',
-        );
-        expect(server.countRequests(method: 'HEAD', hasAuth: true), 1);
-        expect(
-          server.countRequests(method: 'GET', hasAuth: true),
-          chunks.length,
-        );
-      },
-    );
   });
 }

@@ -1,0 +1,201 @@
+import 'dart:convert';
+
+import 'package:dostr_blossom_url/dostr_blossom_url.dart';
+import 'package:dostr_nip01/dostr_nip01.dart';
+import 'package:http/http.dart' as http;
+
+import '../../../domain_layer/entities/blossom_authorization.dart';
+import '../../../domain_layer/entities/blossom_payment.dart';
+import '../../../domain_layer/entities/http_request_exception.dart';
+import '../../../domain_layer/entities/operation_abort.dart';
+import '../../http/blossom_http.dart';
+
+const _isWeb = bool.fromEnvironment('dart.library.js_interop');
+
+/// how long what a server said it supports is believed
+const _featuresLifetime = Duration(hours: 1);
+
+/// base64url without padding [BUD-11]
+String _authHeader(Nip01Event event) =>
+    'Nostr ${base64Url.encode(utf8.encode(event.toJsonString())).replaceAll('=', '')}';
+
+/// the HTTP methods a comma separated [header] lists, in uppercase
+Set<String> _methods(String? header) => {
+  for (final method in (header ?? '').split(','))
+    if (method.trim().isNotEmpty) method.trim().toUpperCase(),
+};
+
+/// Whether a server refused the request's authorization, or the lack of one.
+/// BUD-11 says 401 and some servers say 403. Whether a replay could change
+/// anything is for [BlossomAuthorization.onRefusal] to say.
+bool _isAuthRefusal(Object error) =>
+    error is HttpRequestException &&
+    (error.statusCode == 401 || error.statusCode == 403);
+
+/// What to send [serverUrl] before it refuses: the upfront event, or the one
+/// an earlier refusal from that same server already signed.
+Nip01Event? _initial(BlossomAuthorization authorization, String serverUrl) =>
+    authorization.upfront ?? authorization.resolvedFor(serverUrl);
+
+Uri serverEndpoint(BlossomServerUrl serverUrl, String path) =>
+    Uri.parse('$serverUrl/$path');
+
+/// `/<sha256>` on [serverUrl], the hash in lowercase as the paths want it
+Uri blobEndpoint(BlossomServerUrl serverUrl, String sha256) =>
+    serverEndpoint(serverUrl, sha256.toLowerCase());
+
+/// the status a server answered [error] with, null when no answer came back
+int? statusCodeOf(Object error) =>
+    error is HttpRequestException ? error.statusCode : null;
+
+/// the human readable explanation a server may give with an error [BUD-01]
+String? reasonOf(Object error) =>
+    error is HttpRequestException ? error.headers['x-reason'] : null;
+
+/// What one request to one server proves itself with: its authorization, and
+/// the proof of a payment once the server asked for one.
+class BlossomCredentials {
+  final BlossomAuthorization _authorization;
+  final BlossomServerUrl _serverUrl;
+
+  /// null when a refusal for want of payment is final
+  final BlossomPaymentHandler? _paymentHandler;
+
+  Nip01Event? _authEvent;
+  BlossomPayment? _payment;
+  bool _authorizedAgain = false;
+
+  BlossomCredentials(this._authorization, this._serverUrl, this._paymentHandler)
+    : _authEvent = _initial(_authorization, _serverUrl);
+
+  Map<String, String> get headers => {
+    if (_authEvent case final event?) 'Authorization': _authHeader(event),
+    if (_payment case final payment?) payment.header: payment.proof,
+  };
+
+  /// Whether the request [error] refused may be sent again, with another
+  /// authorization or with a payment. Each is tried once.
+  Future<bool> renewAfter(Object error) async {
+    if (error is! HttpRequestException) return false;
+
+    if (_isAuthRefusal(error)) {
+      if (_authorizedAgain) return false;
+      final signed = await _authorization.onRefusal(
+        _serverUrl,
+        refused: _authEvent,
+      );
+      if (signed == null) return false;
+      _authorizedAgain = true;
+      _authEvent = signed;
+      return true;
+    }
+
+    final handler = _paymentHandler;
+    if (error.statusCode != 402 || handler == null || _payment != null) {
+      return false;
+    }
+    final cashu = error.headers['x-cashu'];
+    final lightning = error.headers['x-lightning'];
+    if (cashu == null && lightning == null) return false;
+    _payment = await handler(
+      BlossomPaymentRequest(
+        serverUrl: _serverUrl,
+        method: error.method,
+        url: error.uri,
+        cashu: cashu,
+        lightning: lightning,
+        reason: error.headers['x-reason'],
+      ),
+    );
+    return _payment != null;
+  }
+}
+
+/// What every request to one server goes through: the credentials it is sent
+/// again with once the server asked for them, and what the server said it
+/// supports.
+class BlossomRequests {
+  final BlossomHttp _http;
+  final BlossomPaymentHandler? _paymentHandler;
+
+  /// the methods each server said it supports on `/<sha256>`, and when
+  final Map<BlossomServerUrl, ({DateTime asked, Set<String> methods})>
+  _blobMethods = {};
+
+  /// [paymentHandler] pays a server that answers 402 [BUD-07]. Without one,
+  /// such a server refused the request.
+  BlossomRequests(this._http, this._paymentHandler);
+
+  /// [pays] is false for a request that only asks, such as a HEAD: a 402
+  /// there says the request that follows wants paying [BUD-07].
+  BlossomCredentials credentials(
+    BlossomAuthorization authorization,
+    BlossomServerUrl serverUrl, {
+    bool pays = true,
+  }) => BlossomCredentials(
+    authorization,
+    serverUrl,
+    pays ? _paymentHandler : null,
+  );
+
+  /// Sends, and sends again when the server refused the request and the
+  /// authorization has another event to offer, or the payment handler paid.
+  Future<T> withRetries<T>(
+    BlossomAuthorization authorization,
+    BlossomServerUrl serverUrl,
+    OperationAbort abort,
+    Future<T> Function(Map<String, String> credentials) send, {
+    bool pays = true,
+  }) async {
+    abort.throwIfAborted();
+    final sent = credentials(authorization, serverUrl, pays: pays);
+    while (true) {
+      try {
+        return await send(sent.headers);
+      } catch (e) {
+        if (!await sent.renewAfter(e)) rethrow;
+        abort.throwIfAborted();
+      }
+    }
+  }
+
+  /// The HTTP methods [serverUrl] says it supports on `/<sha256>` [BUD-01],
+  /// none when it does not answer the question, as a server older than
+  /// BUD-13 does not.
+  Future<Set<String>> blobMethodsOf(
+    BlossomServerUrl serverUrl,
+    String sha256,
+    OperationAbort abort,
+  ) async {
+    final known = _blobMethods[serverUrl];
+    if (known != null &&
+        DateTime.now().difference(known.asked) < _featuresLifetime) {
+      return known.methods;
+    }
+
+    abort.throwIfAborted();
+    Set<String> methods;
+    try {
+      final response = await _http.options(
+        url: blobEndpoint(serverUrl, sha256),
+        abortTrigger: abort.trigger,
+      );
+      final allow = _methods(response.headers['allow']);
+      final cors = response.headers['access-control-allow-methods'];
+      // a browser shows a page the Allow header alone, and enforces the other
+      // list itself
+      methods = cors == null && _isWeb
+          ? allow
+          : allow.intersection(_methods(cors));
+    } on http.RequestAbortedException {
+      rethrow;
+    } on HttpRequestException {
+      methods = const {};
+    } catch (_) {
+      // no answer says nothing about the server, so it is asked again
+      return const {};
+    }
+    _blobMethods[serverUrl] = (asked: DateTime.now(), methods: methods);
+    return methods;
+  }
+}

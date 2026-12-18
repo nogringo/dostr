@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -203,6 +204,21 @@ void main() {
       );
       expect(await File(path).readAsBytes(), [9, 9]);
       expect(await File('$path.part').exists(), false);
+    });
+
+    test('cancels the stream when the file cannot be opened', () async {
+      // a file where the folder should be
+      await File('${tempDir.path}/taken').writeAsBytes([]);
+      var cancelled = false;
+      final source = StreamController<Uint8List>(
+        onCancel: () => cancelled = true,
+      );
+
+      await expectLater(
+        fileIO.writeFileStream('${tempDir.path}/taken/out.bin', source.stream),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(cancelled, true);
     });
   });
 }

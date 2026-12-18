@@ -86,15 +86,11 @@ abstract class BlossomRepository {
   /// [BlossomRequestException].
   ///
   /// A server whose bytes do not hash to [sha256] fails with a
-  /// [BlossomHashMismatchException]. With [start], only the bytes from
-  /// [start] to [end] are asked for, as an HTTP range request, and they are
-  /// not checked.
+  /// [BlossomHashMismatchException].
   Future<BlobResponse> getBlob({
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
-    int? start,
-    int? end,
     Future<void>? abortTrigger,
   });
 
@@ -102,8 +98,11 @@ abstract class BlossomRepository {
   /// it, or throws a [BlossomRequestException]. In a browser it opens the
   /// download dialog, [outputPath] naming the file.
   ///
-  /// A server whose bytes do not hash to [sha256] fails with a
-  /// [BlossomHashMismatchException], and nothing of them is saved.
+  /// A server that fails midway is moved on from, as is one whose bytes do
+  /// not hash to [sha256], which fails with a
+  /// [BlossomHashMismatchException]: nothing of them is saved. A file that
+  /// cannot be written fails with its own error, and no other server is
+  /// tried.
   Future<void> downloadBlobToFile({
     required String sha256,
     required String outputPath,
@@ -134,24 +133,14 @@ abstract class BlossomRepository {
     Future<void>? abortTrigger,
   });
 
-  /// Streams the blob in ranges of [chunkSize] bytes from a server that
-  /// supports range requests, or whole from the first server that has it.
+  /// Streams the blob from the first server that has it, in the chunks the
+  /// server sends, read as the caller reads them.
   ///
   /// The stream ends with a [BlossomHashMismatchException] when the bytes do
   /// not hash to [sha256].
   Future<Stream<BlobResponse>> getBlobStream({
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
-    BlossomAuthorization authorization = const BlossomAuthorization.none(),
-    int chunkSize = 1024 * 1024,
-    Future<void>? abortTrigger,
-  });
-
-  /// Whether [serverUrl] supports range requests for the blob, and the blob's
-  /// length in bytes when the server gives it.
-  Future<({bool supported, int? contentLength})> supportsRangeRequests({
-    required String sha256,
-    required BlossomServerUrl serverUrl,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
     Future<void>? abortTrigger,
   });

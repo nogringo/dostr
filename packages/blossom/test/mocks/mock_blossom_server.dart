@@ -64,10 +64,6 @@ class MockBlossomServer {
   /// status a refusal answers with. BUD-11 says 401, some servers say 403
   final int authRefusalStatus;
 
-  /// advertise `accept-ranges` so [getBlobStream] takes its chunked path
-  /// instead of falling back to a whole-blob download
-  final bool supportRangeRequests;
-
   /// how long each response is held back, to make concurrent requests really
   /// overlap
   final Duration? responseDelay;
@@ -113,7 +109,6 @@ class MockBlossomServer {
     this.deleteStatusCode = 200,
     this.requireAuthForReads = false,
     this.authRefusalStatus = 403,
-    this.supportRangeRequests = false,
     this.responseDelay,
     this.maxUploadSize,
     this.pathUploads = false,
@@ -275,28 +270,6 @@ class MockBlossomServer {
       }
 
       final entry = _blobs[sha256]!;
-      final range = supportRangeRequests ? request.headers['range'] : null;
-      if (range != null) {
-        final match = RegExp(r'bytes=(\d+)-(\d*)').firstMatch(range);
-        if (match != null) {
-          final start = int.parse(match.group(1)!);
-          final end = match.group(2)!.isEmpty
-              ? entry.data.length - 1
-              : int.parse(match.group(2)!);
-          final slice = entry.data.sublist(start, end + 1);
-          return Response(
-            206,
-            body: slice,
-            headers: {
-              'Content-Type': entry.contentType,
-              'Content-Length': slice.length.toString(),
-              'Content-Range': 'bytes $start-$end/${entry.data.length}',
-              'Accept-Ranges': 'bytes',
-            },
-          );
-        }
-      }
-
       final tailRelease = blobTailRelease;
       if (tailRelease != null && request.method == 'GET') {
         return Response.ok(
@@ -308,14 +281,9 @@ class MockBlossomServer {
         );
       }
 
-      // shelf_router answers HEAD with the GET handler, so this is also what a
-      // range probe reads
       return Response.ok(
         entry.data,
-        headers: {
-          'Content-Type': entry.contentType,
-          if (supportRangeRequests) 'Accept-Ranges': 'bytes',
-        },
+        headers: {'Content-Type': entry.contentType},
       );
     });
 
@@ -341,7 +309,6 @@ class MockBlossomServer {
         headers: {
           'Content-Length': _blobs[sha256]!.data.length.toString(),
           'Content-Type': _blobs[sha256]!.contentType,
-          if (supportRangeRequests) 'Accept-Ranges': 'bytes',
         },
       );
     });

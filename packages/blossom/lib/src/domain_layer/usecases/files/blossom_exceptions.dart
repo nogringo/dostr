@@ -2,9 +2,13 @@
 /// that the `AuthHandler` let no server see, so no request can carry an
 /// authorization. Nothing is sent: going out bare is exactly what
 /// [AuthPolicyRequire] rules out.
+///
+/// Thrown too when an operation only its author can ask for, such as a
+/// deletion, has nobody to ask as.
 class BlossomAuthUnavailableException implements Exception {
-  /// identity the operation required
-  final String pubkey;
+  /// identity the operation required, null when the call named none and no
+  /// logged-in account could stand in
+  final String? pubkey;
 
   /// blossom verb the authorization would have carried, such as "upload"
   final String operation;
@@ -14,9 +18,12 @@ class BlossomAuthUnavailableException implements Exception {
   BlossomAuthUnavailableException(this.pubkey, this.operation);
 
   @override
-  String toString() =>
-      'BlossomAuthUnavailableException: $pubkey cannot sign or may not be '
-      'revealed, so no blossom $operation request can be authorised';
+  String toString() => pubkey == null
+      ? 'BlossomAuthUnavailableException: a blossom $operation request needs '
+            'an identity and has none: name it with auth, or give Blossom an '
+            'authHandler and log an account in'
+      : 'BlossomAuthUnavailableException: $pubkey cannot sign or may not be '
+            'revealed, so no blossom $operation request can be authorised';
 }
 
 /// Thrown, before anything is sent, when an operation has no server to talk

@@ -191,8 +191,12 @@ class Files {
 
   /// Deletes the blob from [serverUrls], or from the logged-in account's
   /// server list (kind 10063), and says how each server answered, see
-  /// [Blossom.deleteBlob]. Name the uploader with [auth]: a server deletes a
-  /// blob for nobody else.
+  /// [Blossom.deleteBlob].
+  ///
+  /// Name the uploader with [auth]: a server deletes a blob for nobody else.
+  /// Without it, and without an `AuthHandler` to agree to the logged-in
+  /// account, it throws a [BlossomAuthUnavailableException] before anything
+  /// is sent.
   Future<List<BlobDeleteResult>> delete({
     required String sha256,
     List<String>? serverUrls,

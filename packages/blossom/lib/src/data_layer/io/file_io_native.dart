@@ -14,6 +14,16 @@ const _isolateHashThreshold = 1024 * 1024;
 Future<String> _hashInIsolate(Uint8List data) =>
     Isolate.run(() => sha256.convert(data).toString());
 
+/// Cancels [stream] when nothing listened to it, as when the file it was for
+/// could not be opened, which frees what feeds it, such as a connection.
+Future<void> _release(Stream<Object?> stream) async {
+  try {
+    await stream.listen(null).cancel();
+  } on StateError {
+    // read already, and cancelled by its reader
+  }
+}
+
 /// Native platform implementation using dart:io
 /// Works on: Windows, macOS, Linux, Android, iOS
 class NativeFileIO implements FileIO {
@@ -38,19 +48,19 @@ class NativeFileIO implements FileIO {
     String filePath,
     Stream<Uint8List> dataStream,
   ) async {
-    final file = File(filePath);
-    await file.parent.create(recursive: true);
     final partial = File('$filePath.part');
-    final sink = partial.openWrite();
+    IOSink? sink;
 
     try {
-      await for (final chunk in dataStream) {
-        sink.add(chunk);
-      }
+      await File(filePath).parent.create(recursive: true);
+      sink = partial.openWrite();
+      // unlike add, addStream reads no faster than the disk writes
+      await sink.addStream(dataStream);
       await sink.close();
     } catch (_) {
-      await sink.close().catchError((_) => null);
+      await sink?.close().catchError((_) => null);
       if (await partial.exists()) await partial.delete();
+      await _release(dataStream);
       rethrow;
     }
 

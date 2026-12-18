@@ -249,11 +249,7 @@ void main() {
     );
 
     setUp(() async {
-      server = MockBlossomServer(
-        port: refusingPort,
-        authRefusalStatus: 401,
-        supportRangeRequests: true,
-      );
+      server = MockBlossomServer(port: refusingPort, authRefusalStatus: 401);
       await server.start();
       url = BlossomServerUrl.parse('http://localhost:${server.port}');
       data = Uint8List.fromList(utf8.encode('a long stream. ' * 100));
@@ -264,14 +260,13 @@ void main() {
     tearDown(() async => server.stop());
 
     test(
-      'is renewed once refused, and the renewal serves every chunk',
+      'is renewed once refused, and the renewal serves the stream',
       () async {
         var renewals = 0;
 
         final stream = await repo.getBlobStream(
           sha256: sha256,
           serverUrls: [url],
-          chunkSize: 256,
           authorization: BlossomAuthorization.upfront(
             getEvent(expiresIn: -10),
             renew: () async {
@@ -284,11 +279,7 @@ void main() {
         expect(await stream.expand((chunk) => chunk.data).toList(), data);
         expect(renewals, 1);
         expect(server.signedEventIds, hasLength(2));
-        expect(
-          server.countRequests(method: 'GET'),
-          (data.length / 256).ceil(),
-          reason: 'no chunk pays a refusal once renewed',
-        );
+        expect(server.countRequests(method: 'GET'), 2);
       },
     );
 

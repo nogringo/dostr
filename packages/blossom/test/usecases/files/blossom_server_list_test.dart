@@ -87,7 +87,10 @@ void main() {
   test('a deletion for the logged-in account without a list', () async {
     final pubkey = login();
     await expectLater(
-      blossomWith(null).deleteBlob(sha256: _sha256),
+      blossomWith(null).deleteBlob(
+        sha256: _sha256,
+        auth: AuthPolicy.require(accounts.getLoggedAccount()!),
+      ),
       _noServerList(pubkey),
     );
   });
@@ -139,7 +142,13 @@ void main() {
 
     test('a deletion naming $named', () async {
       await expectLater(
-        blossomWith(null).deleteBlob(sha256: _sha256, serverUrls: servers),
+        blossomWith(null).deleteBlob(
+          sha256: _sha256,
+          serverUrls: servers,
+          auth: AuthPolicy.require(
+            const Bip340SignerFactory().createWithNewKeyPair(),
+          ),
+        ),
         _noServerList(null),
       );
     });

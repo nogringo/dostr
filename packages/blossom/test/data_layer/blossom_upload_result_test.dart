@@ -17,24 +17,29 @@ final _b = BlossomServerUrl.parse('https://b.example');
 String _descriptor(String host, String hash) =>
     jsonEncode({'url': 'https://$host/$hash', 'sha256': hash});
 
-/// Uploads [_blob] to [_a] then [_b], each host answering 200 with the body
-/// [answers] gives it, and a descriptor of the blob otherwise.
-Future<List<BlobUploadResult>> _upload(
+/// The progress of uploading [_blob] to [_a] then [_b], each host answering
+/// 200 with the body [answers] gives it, and a descriptor of the blob
+/// otherwise. A host in [unreachable] gives no answer.
+Future<List<BlobUploadProgress>> _progress(
   Map<String, String> answers, {
   UploadStrategy strategy = UploadStrategy.firstSuccess,
   bool media = false,
+  Set<String> unreachable = const {},
   List<String>? requests,
-}) async {
+}) {
   final repo = HttpBlossomRepository(
     client: MockClient((request) async {
       final host = request.url.host;
       requests?.add('${request.method} $host${request.url.path}');
       if (request.method == 'OPTIONS') return http.Response('', 404);
+      if (unreachable.contains(host)) {
+        throw http.ClientException('Failed host lookup', request.url);
+      }
       return http.Response(answers[host] ?? _descriptor(host, _hash), 200);
     }),
     fileIO: createFileIO(),
   );
-  final done = await repo
+  return repo
       .uploadBlob(
         sha256: _hash,
         dataStreamFactory: () => Stream.value(_blob),
@@ -44,8 +49,23 @@ Future<List<BlobUploadResult>> _upload(
         strategy: strategy,
         serverMediaOptimisation: media,
       )
-      .last;
-  return done.completedUploads;
+      .toList();
+}
+
+/// How each server answered the upload [_progress] reports.
+Future<List<BlobUploadResult>> _upload(
+  Map<String, String> answers, {
+  UploadStrategy strategy = UploadStrategy.firstSuccess,
+  bool media = false,
+  List<String>? requests,
+}) async {
+  final progress = await _progress(
+    answers,
+    strategy: strategy,
+    media: media,
+    requests: requests,
+  );
+  return progress.last.completedUploads;
 }
 
 void main() {
@@ -117,5 +137,58 @@ void main() {
 
     expect(results.map((result) => result.success), [false, true]);
     expect(requests.where((request) => request.endsWith('/mirror')), isEmpty);
+  });
+  for (final strategy in UploadStrategy.values) {
+    test('the last progress of a ${strategy.name} upload names no server, in '
+        'the last phase it went through', () async {
+      final progress = await _progress({}, strategy: strategy);
+
+      final last = progress.last;
+      expect(last.isComplete, isTrue);
+      expect(last.currentServer, isNull);
+      expect(last.phase, last.phases.last);
+      expect(last.sentBytes, _blob.length);
+      expect(last.progress, 1);
+      expect(progress.where((event) => event.isComplete), hasLength(1));
+    });
+
+    test('a ${strategy.name} upload no server took ends with nothing '
+        'sent', () async {
+      final progress = await _progress(
+        {},
+        strategy: strategy,
+        unreachable: {'a.example', 'b.example'},
+      );
+
+      expect(progress.last.isComplete, isTrue);
+      expect(progress.last.sentBytes, 0);
+      expect(progress.last.completedUploads.map((result) => result.success), [
+        false,
+        false,
+      ]);
+    });
+  }
+
+  test('a server that gave no answer is reported before the next one is '
+      'tried', () async {
+    final progress = await _progress({}, unreachable: {'a.example'});
+
+    final failure = progress.firstWhere(
+      (event) => event.completedUploads.isNotEmpty,
+    );
+    expect(failure.currentServer, _a);
+    expect(failure.completedUploads.single.success, isFalse);
+    expect(failure.completedUploads.single.statusCode, isNull);
+    expect(progress.last.completedUploads.map((result) => result.success), [
+      false,
+      true,
+    ]);
+  });
+
+  test('a progress keeps the results it was made with', () async {
+    final progress = await _progress({}, unreachable: {'a.example'});
+
+    expect(progress.first.completedUploads, isEmpty);
+    expect(progress.last.completedUploads, hasLength(2));
   });
 }

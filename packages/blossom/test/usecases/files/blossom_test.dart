@@ -273,6 +273,7 @@ void main() {
       final deleteResponse = await client.deleteBlob(
         sha256: sha256,
         serverUrls: ['http://localhost:${server.port}'],
+        auth: AuthPolicy.require(loggedAccount),
       );
       expect(deleteResponse.first.success, true);
 
@@ -304,6 +305,7 @@ void main() {
       final deleteResponse = await client.deleteBlob(
         sha256: uploadResponse.first.descriptor!.sha256,
         serverUrls: ['http://localhost:$statusServerPort'],
+        auth: AuthPolicy.require(loggedAccount),
       );
 
       expect(deleteResponse.first.success, true);
@@ -378,6 +380,7 @@ void main() {
       final deleted = await client.deleteBlob(
         sha256: sha256,
         serverUrls: [base],
+        auth: AuthPolicy.require(loggedAccount),
       );
       expect(deleted.single.success, true);
 
@@ -582,97 +585,85 @@ void main() {
       client: http.Client(),
       fileIO: createFileIO(),
     );
-    test(
-      'getBlobStream should properly stream large files with range requests',
-      () async {
-        // First upload a test file to the mock server
-        final testData = Uint8List.fromList(
-          List.generate(5 * 1024 * 1024, (i) => i % 256),
-        ); // 5MB test file
+    test('getBlobStream should properly stream large files', () async {
+      // First upload a test file to the mock server
+      final testData = Uint8List.fromList(
+        List.generate(5 * 1024 * 1024, (i) => i % 256),
+      ); // 5MB test file
 
-        // Upload the test file
-        final uploadResponse = await client.uploadBlob(
-          data: testData,
-          serverUrls: ['http://localhost:${server.port}'],
-        );
+      // Upload the test file
+      final uploadResponse = await client.uploadBlob(
+        data: testData,
+        serverUrls: ['http://localhost:${server.port}'],
+      );
 
-        expect(uploadResponse.first.success, true);
-        final sha256 = uploadResponse.first.descriptor!.sha256;
+      expect(uploadResponse.first.success, true);
+      final sha256 = uploadResponse.first.descriptor!.sha256;
 
-        // Now test the streaming download
-        final stream = await blossomRepo.getBlobStream(
-          sha256: sha256,
-          serverUrls: [
-            BlossomServerUrl.parse('http://localhost:${server.port}'),
-          ],
-          chunkSize: 1024 * 1024, // 1MB chunks
-        );
+      // Now test the streaming download
+      final stream = await blossomRepo.getBlobStream(
+        sha256: sha256,
+        serverUrls: [BlossomServerUrl.parse('http://localhost:${server.port}')],
+      );
 
-        // Collect all chunks and verify the data
-        final chunks = <Uint8List>[];
-        int totalSize = 0;
+      // Collect all chunks and verify the data
+      final chunks = <Uint8List>[];
+      int totalSize = 0;
 
-        await for (final response in stream) {
-          chunks.add(response.data);
-          totalSize += response.data.length;
+      await for (final response in stream) {
+        chunks.add(response.data);
+        totalSize += response.data.length;
 
-          // Verify chunk metadata
-          expect(response.mimeType, isNotNull);
-          expect(response.contentLength, equals(testData.length));
-          //expect(response.contentRange, matches(RegExp(r'bytes \d+-\d+/\d+')));
-        }
+        // Verify chunk metadata
+        expect(response.mimeType, isNotNull);
+        expect(response.contentLength, equals(testData.length));
+      }
 
-        // Combine chunks and verify the complete file
-        final resultData = Uint8List(totalSize);
-        int offset = 0;
-        for (final chunk in chunks) {
-          resultData.setRange(offset, offset + chunk.length, chunk);
-          offset += chunk.length;
-        }
+      // Combine chunks and verify the complete file
+      final resultData = Uint8List(totalSize);
+      int offset = 0;
+      for (final chunk in chunks) {
+        resultData.setRange(offset, offset + chunk.length, chunk);
+        offset += chunk.length;
+      }
 
-        expect(resultData, equals(testData));
-        expect(totalSize, equals(testData.length));
-      },
-    );
+      expect(resultData, equals(testData));
+      expect(totalSize, equals(testData.length));
+    });
 
-    test(
-      'getBlobStream streams the whole blob if range requests are not supported',
-      () async {
-        final testData = Uint8List.fromList(
-          List.generate(1024 * 1024, (i) => i % 256),
-        );
+    test('getBlobStream hands the blob over as the server sends it', () async {
+      final testData = Uint8List.fromList(
+        List.generate(1024 * 1024, (i) => i % 256),
+      );
 
-        final uploadResponse = await client.uploadBlob(
-          data: testData,
-          serverUrls: ['http://localhost:${server.port}'],
-        );
+      final uploadResponse = await client.uploadBlob(
+        data: testData,
+        serverUrls: ['http://localhost:${server.port}'],
+      );
 
-        expect(uploadResponse.first.success, true);
-        final sha256 = uploadResponse.first.descriptor!.sha256;
-        final tailRelease = Completer<void>();
-        server.blobTailRelease = tailRelease.future;
+      expect(uploadResponse.first.success, true);
+      final sha256 = uploadResponse.first.descriptor!.sha256;
+      final tailRelease = Completer<void>();
+      server.blobTailRelease = tailRelease.future;
 
-        final stream = await blossomRepo.getBlobStream(
-          sha256: sha256,
-          serverUrls: [
-            BlossomServerUrl.parse('http://localhost:${server.port}'),
-          ],
-        );
+      final stream = await blossomRepo.getBlobStream(
+        sha256: sha256,
+        serverUrls: [BlossomServerUrl.parse('http://localhost:${server.port}')],
+      );
 
-        final chunks = <BlobResponse>[];
-        await for (final chunk in stream) {
-          chunks.add(chunk);
-          if (!tailRelease.isCompleted) tailRelease.complete();
-        }
-        expect(chunks.length, greaterThan(1));
-        expect(chunks.first.contentLength, equals(testData.length));
-        expect(
-          Uint8List.fromList(chunks.expand((chunk) => chunk.data).toList()),
-          equals(testData),
-        );
-        expect(server.countRequests(method: 'GET'), equals(1));
-      },
-    );
+      final chunks = <BlobResponse>[];
+      await for (final chunk in stream) {
+        chunks.add(chunk);
+        if (!tailRelease.isCompleted) tailRelease.complete();
+      }
+      expect(chunks.length, greaterThan(1));
+      expect(chunks.first.contentLength, equals(testData.length));
+      expect(
+        Uint8List.fromList(chunks.expand((chunk) => chunk.data).toList()),
+        equals(testData),
+      );
+      expect(server.countRequests(method: 'GET'), equals(1));
+    });
 
     test('getBlobStream should handle server errors gracefully', () async {
       expect(
@@ -740,7 +731,6 @@ void main() {
           'http://another-nonexistent:${server.port}',
         ],
         auth: AuthPolicy.require(loggedAccount),
-        chunkSize: 1024,
       );
 
       final receivedData = await stream
@@ -1075,18 +1065,12 @@ void main() {
 
         expect(events, isNotEmpty);
         expect(events.first.phase, equals(UploadPhase.hashing));
-        expect(events.any((e) => e.phase == UploadPhase.uploading), isTrue);
-        expect(events.any((e) => e.phase == UploadPhase.mirroring), isTrue);
 
         final firstUploadingIndex = events.indexWhere(
           (e) => e.phase == UploadPhase.uploading,
         );
-        final firstMirroringIndex = events.indexWhere(
-          (e) => e.phase == UploadPhase.mirroring,
-        );
 
         expect(firstUploadingIndex, greaterThan(0));
-        expect(firstMirroringIndex, greaterThan(firstUploadingIndex));
 
         // Once upload starts, hashing should not appear again.
         final hasHashingAfterUpload = events
@@ -1095,7 +1079,8 @@ void main() {
         expect(hasHashingAfterUpload, isFalse);
 
         // a single server has nothing to mirror to
-        for (final event in events.where((e) => !e.isComplete)) {
+        expect(events.where((e) => e.phase == UploadPhase.mirroring), isEmpty);
+        for (final event in events) {
           expect(event.phases, [UploadPhase.hashing, UploadPhase.uploading]);
           final share = 100 / event.phases.length;
           final index = event.phases.indexOf(event.phase);
@@ -1113,7 +1098,7 @@ void main() {
 
         final lastEvent = events.last;
         expect(lastEvent.isComplete, isTrue);
-        expect(lastEvent.phase, equals(UploadPhase.mirroring));
+        expect(lastEvent.phase, equals(UploadPhase.uploading));
         expect(lastEvent.percentage, closeTo(100, 0.000001));
         expect(lastEvent.completedUploads.any((u) => u.success), isTrue);
 
@@ -1125,7 +1110,7 @@ void main() {
         );
         expect(
           events
-              .where((e) => e.phase == UploadPhase.uploading)
+              .where((e) => e.phase == UploadPhase.uploading && !e.isComplete)
               .map((e) => e.currentServer),
           everyElement('http://localhost:$primaryServerPort'),
         );

@@ -39,11 +39,7 @@ void main() {
   Uint8List bytes(String content) => Uint8List.fromList(utf8.encode(content));
 
   setUp(() async {
-    serverA = MockBlossomServer(
-      port: handlerPortA,
-      authRefusalStatus: 401,
-      supportRangeRequests: true,
-    );
+    serverA = MockBlossomServer(port: handlerPortA, authRefusalStatus: 401);
     serverB = MockBlossomServer(port: handlerPortB, authRefusalStatus: 401);
     await serverA.start();
     await serverB.start();
@@ -165,12 +161,63 @@ void main() {
         sha256: sha256,
         serverUrls: [urlA],
         auth: AuthPolicy.allow(account),
-        chunkSize: 1024,
       );
-      final chunks = await stream.toList();
+      await stream.drain<void>();
 
-      expect(chunks.length, greaterThan(1));
       expect(asked, [(urlA, key.publicKey)]);
+    });
+  });
+
+  group('a deletion without auth', () {
+    Matcher nobodyToDeleteAs() => throwsA(
+      isA<BlossomAuthUnavailableException>()
+          .having((e) => e.pubkey, 'pubkey', isNull)
+          .having((e) => e.operation, 'operation', 'delete'),
+    );
+
+    test('is asked as the account the handler agrees to', () async {
+      final client = clientWith(handler: true);
+
+      await client.deleteBlob(sha256: 'a' * 64, serverUrls: [urlA]);
+
+      expect(serverA.requests.single.authPubkey, key.publicKey);
+    });
+
+    test('sends nothing when there is no handler', () async {
+      final client = clientWith(handler: false);
+
+      await expectLater(
+        client.deleteBlob(sha256: 'a' * 64, serverUrls: [urlA]),
+        nobodyToDeleteAs(),
+      );
+
+      expect(serverA.requests, isEmpty);
+    });
+
+    test('sends nothing when nobody is logged in', () async {
+      final client = blossomFor(
+        Accounts(const Bip340SignerFactory()),
+        authHandler: (_, _) async => true,
+      );
+
+      await expectLater(
+        client.deleteBlob(sha256: 'a' * 64, serverUrls: [urlA]),
+        nobodyToDeleteAs(),
+      );
+
+      expect(serverA.requests, isEmpty);
+    });
+
+    test('goes out bare under never()', () async {
+      final client = clientWith(handler: false);
+
+      await client.deleteBlob(
+        sha256: 'a' * 64,
+        serverUrls: [urlA],
+        auth: const AuthPolicy.never(),
+      );
+
+      expect(serverA.requests.single.hasAuth, false);
     });
   });
 

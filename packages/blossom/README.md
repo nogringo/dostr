@@ -79,7 +79,7 @@ Every server url is normalized with `BlossomServerUrl.tryParse`, from [`dostr_bl
 A url it refuses is skipped, as if it were not there: one with user info, which can hide the real host, one with a query, or one whose scheme is not `http` or `https`.
 
 The authorization events are signed automatically and are valid for five minutes (`Blossom.defaultAuthExpiration`), or for the `authExpiration` passed to the `Blossom` constructor.
-An operation that outlives it, such as a long streamed download, signs a new event when a server refuses the expired one.
+An operation that outlives it, such as a large upload sent to one server after the other, signs a new event when a server refuses the expired one.
 
 One operation signs one event, whatever the number of servers.
 The event names the domain of each of them in a `server` tag (BUD-11), so a server that receives it cannot use it on a server the operation never meant.
@@ -163,12 +163,15 @@ The account does not have to be one of `accounts`.
 `allow` costs a refused HTTP round trip, and for an upload a body sent twice, so prefer `require` when the server is known to ask.
 If `require` names an account that cannot sign, nothing is sent and the call throws `BlossomAuthUnavailableException`.
 
-Without `auth`, reads stay anonymous and everything else authorises as a throwaway key.
+Without `auth`, reads stay anonymous, and everything else but a deletion authorises as a throwaway key.
 The throwaway key comes from the `signerFactory` given to the constructor: without one, such an operation throws a `StateError` before sending anything.
 Give `Blossom` an `authHandler` and it authorises as the logged account instead, only on the servers the handler agrees to.
 
+A deletion never goes out as a throwaway key: a server deletes a blob for its uploader alone, so that request would only be refused.
+Without `auth`, and without an `authHandler` to agree to the logged account, `deleteBlob` throws a `BlossomAuthUnavailableException` before sending anything.
+
 A blob uploaded as a throwaway key belongs to nobody.
-A server that only takes uploads from the pubkeys it knows refuses it, and a server that deletes a blob for its uploader alone refuses a `delete` signed by another throwaway key.
+A server that only takes uploads from the pubkeys it knows refuses it, and nobody can delete it from a server that deletes a blob for its uploader alone.
 To upload a blob you can delete later, name the account, or give `Blossom` an `authHandler`:
 
 ```dart
@@ -382,6 +385,7 @@ Future<BlobResponse> getBlob({
 
 Writes the blob to a file without holding it in memory, falling back to the next server as `getBlob` does.
 Nothing is saved before the bytes proved to be the blob, so a server that fails midway leaves the file that was there.
+A file that cannot be written fails with its own error, and no other server is tried.
 On the web it opens the browser's download dialog, `outputPath` naming the file.
 
 ```dart
@@ -412,7 +416,7 @@ Future<String> checkBlob({
 
 ### getBlobStream
 
-Like `getBlob`, but streams the data, which helps with large files such as videos.
+Like `getBlob`, but streams the data in the chunks the server sends, read as you read them, which helps with large files such as videos.
 The bytes are checked once they were all read, so other bytes end the stream with a `BlossomHashMismatchException` rather than fall back to the next server.
 
 ```dart
@@ -421,7 +425,6 @@ Future<Stream<BlobResponse>> getBlobStream({
   AuthPolicy? auth,
   List<String>? serverUrls,
   String? pubkeyToFetchUserServerList,
-  int chunkSize = 1024 * 1024,
   Future<void>? abortTrigger,
 })
 ```
@@ -463,7 +466,9 @@ Future<List<BlobDescriptor>> listBlobs({
 
 ### deleteBlob
 
-A server deletes a blob for whoever uploaded it, so name the uploader with `auth`: without it and without an `authHandler`, the deletion is signed by a throwaway key.
+A server deletes a blob for whoever uploaded it, so name the uploader with `auth`.
+Without it, the deletion is asked as the logged account, on the servers an `authHandler` agrees to.
+With nobody to delete as, it throws a `BlossomAuthUnavailableException` before sending anything.
 
 ```dart
 Future<List<BlobDeleteResult>> deleteBlob({

@@ -7,6 +7,7 @@ import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_blossom/dostr_blossom.dart';
 import 'package:dostr_blossom/src/data_layer/io/file_io_platform.dart';
 import 'package:dostr_blossom/src/data_layer/repositories/blossom/http_blossom_repository.dart';
+import 'package:dostr_signer/dostr_signer.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:test/test.dart';
@@ -14,6 +15,9 @@ import 'package:test/test.dart';
 final _blob = Uint8List.fromList(utf8.encode('a blob'));
 final _hash = sha256.convert(_blob).toString();
 final _owner = 'cd' * 32;
+
+/// who the deletions are asked as, since a deletion needs somebody
+final _uploader = const Bip340SignerFactory().createWithNewKeyPair();
 
 /// two spellings of a.example, then b.example
 const _servers = [
@@ -97,7 +101,11 @@ void main() {
   });
 
   test('a deletion asks each server once', () async {
-    await blossom.deleteBlob(sha256: _hash, serverUrls: _servers);
+    await blossom.deleteBlob(
+      sha256: _hash,
+      serverUrls: _servers,
+      auth: AuthPolicy.require(_uploader),
+    );
 
     expect(
       requests,
@@ -109,6 +117,7 @@ void main() {
     final results = await blossom.deleteBlob(
       sha256: _hash,
       serverUrls: ['HTTPS://A.example:443/', 'https://b.example/'],
+      auth: AuthPolicy.require(_uploader),
     );
 
     expect(results.map((result) => result.serverUrl), [
@@ -127,6 +136,7 @@ void main() {
         'https://b.example?token=1',
         'https://b.example',
       ],
+      auth: AuthPolicy.require(_uploader),
     );
 
     expect(requests, ['DELETE b.example/$_hash']);

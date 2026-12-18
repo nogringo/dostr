@@ -219,54 +219,52 @@ void main() {
   });
 
   group('a streamed download', () {
-    late MockBlossomServer ranged;
-    late Blossom rangedClient;
-    late NostrSigner rangedOther;
+    late MockBlossomServer refusing;
+    late Blossom refusingClient;
+    late NostrSigner refusingOther;
 
     setUp(() async {
-      ranged = MockBlossomServer(
+      refusing = MockBlossomServer(
         port: policyPort + 1,
         authRefusalStatus: 401,
-        supportRangeRequests: true,
       );
-      await ranged.start();
+      await refusing.start();
 
       final key = Bip340.generateKeyPair();
-      rangedOther = _signable(Bip340.generateKeyPair());
+      refusingOther = _signable(Bip340.generateKeyPair());
       final accounts = Accounts(const Bip340SignerFactory());
       accounts.loginPrivateKey(privkey: key.privateKey);
-      rangedClient = blossomFor(accounts);
+      refusingClient = blossomFor(accounts);
     });
 
-    tearDown(() async => ranged.stop());
+    tearDown(() async => refusing.stop());
 
     test('pays the refusal once for the whole stream', () async {
-      final url = 'http://localhost:${ranged.port}';
+      final url = 'http://localhost:${refusing.port}';
       final data = Uint8List.fromList(utf8.encode('a' * 64));
 
-      final uploaded = await rangedClient.uploadBlob(
+      final uploaded = await refusingClient.uploadBlob(
         data: data,
         serverUrls: [url],
       );
       final sha256 = uploaded.first.descriptor!.sha256;
-      ranged.clearRequests();
-      ranged.requireAuthForReads = true;
+      refusing.clearRequests();
+      refusing.requireAuthForReads = true;
 
-      final stream = await rangedClient.getBlobStream(
+      final stream = await refusingClient.getBlobStream(
         sha256: sha256,
         serverUrls: [url],
-        chunkSize: 16,
-        auth: AuthPolicy.allow(rangedOther),
+        auth: AuthPolicy.allow(refusingOther),
       );
       final chunks = await stream.toList();
 
       expect(chunks.map((c) => utf8.decode(c.data)).join(), utf8.decode(data));
       expect(
-        ranged.countRequests(hasAuth: false),
+        refusing.countRequests(hasAuth: false),
         1,
         reason: 'only the very first request should go out bare',
       );
-      expect(ranged.signedEventIds, hasLength(1));
+      expect(refusing.signedEventIds, hasLength(1));
     });
   });
 

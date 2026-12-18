@@ -83,6 +83,7 @@ void main() {
       final deleteResponse = await client.delete(
         sha256: sha256,
         serverUrls: ['http://localhost:3010', 'http://localhost:3011'],
+        auth: AuthPolicy.require(loggedAccount),
       );
 
       expect(deleteResponse.first.success, true);
