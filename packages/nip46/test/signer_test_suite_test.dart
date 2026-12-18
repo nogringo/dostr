@@ -40,10 +40,10 @@ void main() {
     createSigner: () => Nip46Signer(
       connection: BunkerConnection(
         privateKey: _clientPrivateKey,
-        remotePubkey: MockRemoteSigner.publicKey,
+        remotePubkey: MockRemoteSigner.signerPublicKey,
         relays: [relay.url],
       ),
-      publicKey: MockRemoteSigner.publicKey,
+      publicKey: MockRemoteSigner.userPublicKey,
       relayReqs: relayReqs,
       relayPublishes: relayPublishes,
       signerFactory: signerFactory,

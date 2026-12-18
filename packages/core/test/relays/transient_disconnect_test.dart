@@ -458,7 +458,7 @@ class _SubscribedOnFlakyRelay {
 
 /// Opens a connection carrying one subscription, counted as open on it
 Future<_SubscribedOnFlakyRelay> _subscribeOnFlakyRelay() async {
-  final relay = MockRelay();
+  final relay = MockRelay(verifySignature: hasFakeSig);
   await relay.start();
 
   final factory = _FlakyTransportFactory();

@@ -3,12 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_core/dostr_core.dart';
 import 'package:dostr_nip77/dostr_nip77.dart'
-    show NegentropyEncoder, NegentropyItem;
+    show NegentropyEncoder, NegentropyItem, prepareNegentropyItems;
 
-/// A NIP-01, NIP-42 and NIP-77 relay on a local port. Signatures are not
-/// checked: that is the client's [EventVerifier]'s job.
+/// A NIP-01, NIP-42 and NIP-77 relay on a local port. It checks the id and
+/// the signature of what a client sends, not of the events a test gives it.
 class MockRelay {
   MockRelay({
     this.name,
@@ -17,21 +18,17 @@ class MockRelay {
     this.requireAuthForEvents = false,
     this.requireAuthForNegentropy = false,
     this.challengeOnConnect,
-    this.challengeOnRefusal = true,
     this.answerRequests = true,
     this.answerEvents = true,
     this.answerAuth = true,
-    this.unansweredAuths = 0,
     this.rejectEventsWith,
-    this.rejectFirstEvents,
     this.closeRequestsWith,
     this.refuseNegentropyWithClosed = false,
     this.maxSubscriptions,
     this.maxMessageLength,
-    this.maxEventsPerRequest,
     this.silenceNegentropyAfter,
-  }) : _fixedPort = port,
-       _port = port;
+    this.verifySignature = _hasBip340Signature,
+  }) : _port = port;
 
   static final Random _random = Random.secure();
   static final Set<int> _reservedPorts = {};
@@ -49,12 +46,9 @@ class MockRelay {
   bool requireAuthForNegentropy;
 
   /// Sends the AUTH challenge as soon as a socket opens. Null does when one of
-  /// the requireAuth flags is set.
+  /// the requireAuth flags is set, and false sends it with each auth-required
+  /// refusal instead.
   bool? challengeOnConnect;
-
-  /// Sends the AUTH challenge with an auth-required refusal, when it was not
-  /// sent on connect. With both false, the relay never challenges.
-  bool challengeOnRefusal;
 
   /// false leaves every REQ unanswered: no stored event and no EOSE
   bool answerRequests;
@@ -65,15 +59,8 @@ class MockRelay {
   /// false leaves every AUTH without its OK
   bool answerAuth;
 
-  /// how many of the next AUTHs get neither an OK nor accepted, the way a
-  /// relay that goes quiet in the middle of an authentication does
-  int unansweredAuths;
-
   /// refuses EVENTs with this message
   String? rejectEventsWith;
-
-  /// how many of the next EVENTs [rejectEventsWith] refuses, null refuses all
-  int? rejectFirstEvents;
 
   /// answers every REQ with a CLOSED carrying this message
   String? closeRequestsWith;
@@ -89,9 +76,6 @@ class MockRelay {
   /// closes the socket with a 1009 on a message longer than this many UTF-8
   /// bytes, without reading it. [relayInfo] publishes it
   int? maxMessageLength;
-
-  /// sends at most this many of the newest stored events for one REQ
-  int? maxEventsPerRequest;
 
   /// how many NEG-MSGs are answered before the relay goes quiet, the way a
   /// relay that stalls in the middle of a reconciliation does. Null answers all
@@ -109,8 +93,10 @@ class MockRelay {
   /// NEG-MSGs the relay sent back, across every session
   int negentropyAnswers = 0;
 
-  /// what the relay reconciles against, whatever the filter: id to created_at
-  final Map<String, int> negentropyItems = {};
+  /// Whether the sig of an EVENT or an AUTH a client sent is its author's,
+  /// BIP-340 by default. An event whose id is not the hash of its payload is
+  /// refused before this is asked.
+  bool Function(Nip01Event event) verifySignature;
 
   /// called with every socket as it opens, before the AUTH challenge
   void Function(MockRelayClient client)? onConnect;
@@ -121,20 +107,22 @@ class MockRelay {
   /// called with every EVENT the relay accepts
   void Function(Nip01Event event)? onEvent;
 
+  final List<void Function(Nip01Event event)> _eventListeners = [];
+
   /// stored events, without the ephemeral ones and the replaced or deleted ones
   final List<Nip01Event> events = [];
 
   /// every socket that ever connected, open or not
   final List<MockRelayClient> clients = [];
 
-  final int? _fixedPort;
   int? _port;
   HttpServer? _server;
   Duration? _delayResponse;
   Duration? _delayConnection;
 
   /// Known before [start], so a client can be pointed at a relay that is not
-  /// up yet. It stays the same across restarts.
+  /// up yet. It stays the same across restarts: [start] throws a
+  /// [SocketException] when the port is taken.
   RelayUrl get url =>
       RelayUrl.parse('ws://127.0.0.1:${_port ??= _reservePort()}');
 
@@ -238,20 +226,14 @@ class MockRelay {
     _server!.listen(_onHttpRequest);
   }
 
+  // no other port when this one is taken: a client may already hold [url]
   Future<HttpServer> _bind() async {
-    if (_port == null) {
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      _port = server.port;
-      return server;
-    }
-    for (var attempt = 0; ; attempt++) {
-      try {
-        return await HttpServer.bind(InternetAddress.loopbackIPv4, _port!);
-      } on SocketException {
-        if (_fixedPort != null || attempt == 9) rethrow;
-        _port = _reservePort();
-      }
-    }
+    final server = await HttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      _port ?? 0,
+    );
+    _port = server.port;
+    return server;
   }
 
   static int _reservePort() {
@@ -273,6 +255,11 @@ class MockRelay {
   Future<void> dropConnections() async {
     await Future.wait([for (final client in openClients) client.close()]);
   }
+
+  /// Calls [listener] with every EVENT the relay accepts, whatever [onEvent]
+  /// is set to.
+  void addEventListener(void Function(Nip01Event event) listener) =>
+      _eventListeners.add(listener);
 
   void sendToAll(List<dynamic> message) {
     for (final client in openClients) {
@@ -403,28 +390,54 @@ class MockRelay {
       case 'AUTH':
         _onAuth(client, Nip01Event.fromJson(message[1]));
       case 'NEG-OPEN':
-        _onNegOpen(client, message[1] as String, message[3] as String);
+        _onNegOpen(
+          client,
+          message[1] as String,
+          Filter.fromJson(message[2] as Map),
+          message[3] as String,
+        );
       case 'NEG-MSG':
-        _answerNegentropy(client, message[1] as String, message[2] as String);
+        _onNegMsg(client, message[1] as String, message[2] as String);
+      case 'NEG-CLOSE':
+        client.negotiations.remove(message[1]);
     }
   }
 
   void _challengeWithRefusal(MockRelayClient client) {
-    if (challengeOnRefusal && !_challengesOnConnect) {
-      client.send(['AUTH', client.challenge]);
-    }
+    if (!_challengesOnConnect) client.send(['AUTH', client.challenge]);
+  }
+
+  static bool _hasBip340Signature(Nip01Event event) {
+    final sig = event.sig;
+    return sig != null &&
+        Bip340.verify(
+          message: event.id,
+          signature: sig,
+          publicKey: event.pubkey,
+        );
+  }
+
+  /// why the relay refuses [event] whatever its settings, null when it is
+  /// the event its author signed
+  String? _invalid(Nip01Event event) {
+    if (!event.hasValidId) return 'invalid: bad event id';
+    if (!verifySignature(event)) return 'invalid: bad signature';
+    return null;
   }
 
   void _onEvent(MockRelayClient client, Nip01Event event) {
+    final invalid = _invalid(event);
+    if (invalid != null) {
+      client.send(['OK', event.id, false, invalid]);
+      return;
+    }
     if (requireAuthForEvents && client.authenticatedAs == null) {
       _challengeWithRefusal(client);
       client.send(['OK', event.id, false, 'auth-required: authenticate first']);
       return;
     }
     final reason = rejectEventsWith;
-    final rejectLeft = rejectFirstEvents;
-    if (reason != null && (rejectLeft == null || rejectLeft > 0)) {
-      if (rejectLeft != null) rejectFirstEvents = rejectLeft - 1;
+    if (reason != null) {
       client.send(['OK', event.id, false, reason]);
       return;
     }
@@ -435,6 +448,9 @@ class MockRelay {
     if (answerEvents) client.send(['OK', event.id, true, '']);
     publish(event);
     onEvent?.call(event);
+    for (final listener in _eventListeners) {
+      listener(event);
+    }
   }
 
   void _onReq(MockRelayClient client, String id, List<Filter> filters) {
@@ -468,28 +484,27 @@ class MockRelay {
   }
 
   void _onAuth(MockRelayClient client, Nip01Event event) {
-    if (unansweredAuths > 0) {
-      unansweredAuths--;
-      return;
-    }
     if (!answerAuth) return;
-    final accepted =
-        event.kind == 22242 &&
-        event.getFirstTag('challenge') == client.challenge &&
-        event.getFirstTag('relay') == url;
-    if (accepted) {
+    final invalid =
+        _invalid(event) ??
+        (event.kind == 22242 &&
+                event.getFirstTag('challenge') == client.challenge &&
+                event.getFirstTag('relay') == url
+            ? null
+            : 'invalid: bad AUTH');
+    if (invalid == null) {
       client.authenticatedAs = event.pubkey;
       acceptedAuths++;
     }
-    client.send([
-      'OK',
-      event.id,
-      accepted,
-      accepted ? '' : 'invalid: bad AUTH',
-    ]);
+    client.send(['OK', event.id, invalid == null, invalid ?? '']);
   }
 
-  void _onNegOpen(MockRelayClient client, String id, String payload) {
+  void _onNegOpen(
+    MockRelayClient client,
+    String id,
+    Filter filter,
+    String payload,
+  ) {
     if (requireAuthForNegentropy && client.authenticatedAs == null) {
       _challengeWithRefusal(client);
       const reason = 'auth-required: authenticate first';
@@ -500,18 +515,32 @@ class MockRelay {
       );
       return;
     }
-    _answerNegentropy(client, id, payload);
+    final items = client.negotiations[id] = prepareNegentropyItems([
+      for (final event in matchingEvents(filter))
+        NegentropyItem.fromHex(timestamp: event.createdAt, idHex: event.id),
+    ]);
+    _answerNegentropy(client, id, payload, items);
+  }
+
+  void _onNegMsg(MockRelayClient client, String id, String payload) {
+    final items = client.negotiations[id];
+    if (items == null) {
+      client.send(['NEG-ERR', id, 'closed: no negotiation is open under it']);
+      return;
+    }
+    _answerNegentropy(client, id, payload, items);
   }
 
   /// A response that is only the version byte means the relay has nothing
   /// left to say: it is not sent, and the client ends the session.
-  void _answerNegentropy(MockRelayClient client, String id, String payload) {
+  void _answerNegentropy(
+    MockRelayClient client,
+    String id,
+    String payload,
+    List<NegentropyItem> items,
+  ) {
     final limit = silenceNegentropyAfter;
     if (limit != null && negentropyAnswers >= limit) return;
-    final items = [
-      for (final item in negentropyItems.entries)
-        NegentropyItem.fromHex(timestamp: item.value, idHex: item.key),
-    ];
     try {
       final response = NegentropyEncoder.respond(
         NegentropyEncoder.hexToBytes(payload),
@@ -536,11 +565,7 @@ class MockRelay {
         found[event.id] = event;
       }
     }
-    final matching = found.values.toList();
-    final max = maxEventsPerRequest;
-    if (max == null || matching.length <= max) return matching;
-    matching.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    return matching.take(max).toList();
+    return found.values.toList();
   }
 
   @override
@@ -565,6 +590,10 @@ class MockRelayClient {
   /// the most [subscriptions] this socket ever held at once
   int mostSubscriptions = 0;
 
+  /// what each open NIP-77 negotiation reconciles against, by subscription
+  /// id: the stored events its filter matched when it opened
+  final Map<String, List<NegentropyItem>> negotiations = {};
+
   final List<List<dynamic>> received = [];
 
   List<List<dynamic>> receivedOfType(String type) =>
@@ -575,13 +604,10 @@ class MockRelayClient {
     for (final message in receivedOfType('REQ')) message[1] as String,
   };
 
-  void send(List<dynamic> message) => sendRaw(jsonEncode(message));
-
-  /// Sends [text] as it is, valid JSON or not.
-  void sendRaw(String text) {
+  void send(List<dynamic> message) {
     if (closed) return;
     try {
-      _socket.add(text);
+      _socket.add(jsonEncode(message));
     } on StateError {
       // a handler can still run after the socket closed under it
     }

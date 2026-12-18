@@ -1,28 +1,36 @@
 import 'dart:async';
 
+import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_core/dostr_core.dart';
 import 'package:dostr_mock_relay/dostr_mock_relay.dart';
 import 'package:dostr_nip77/dostr_nip77.dart';
 import 'package:test/test.dart';
 
-final String alice = 'a' * 64;
+final String _alicePrivateKey = 'a' * 64;
+final String alice = Bip340.getPublicKey(_alicePrivateKey);
 
 /// what the relays of these tests hold and the client does not
 final String onRelay = 'e' * 64;
 
 String idOf(int i) => i.toRadixString(16).padLeft(64, '0');
 
-/// Signs with a fake signature, which [MockRelay] does not check.
+/// An event that a relay holds under [id], which it does not check: a note
+/// of [alice] unless told otherwise.
+Nip01Event stored(String id, int createdAt, {String? pubkey, int kind = 1}) =>
+    Nip01Event(
+      id: id,
+      pubkey: pubkey ?? alice,
+      kind: kind,
+      content: '',
+      createdAt: createdAt,
+    );
+
+/// Signs as [alice].
 class TestSigner implements NostrSigner {
-  TestSigner(
-    this.publicKey, {
-    this.signable = true,
-    this.signDelay,
-    this.refuse = false,
-  });
+  TestSigner({this.signable = true, this.signDelay, this.refuse = false});
 
   @override
-  final String publicKey;
+  String get publicKey => alice;
   final bool signable;
   final Duration? signDelay;
   final bool refuse;
@@ -34,7 +42,7 @@ class TestSigner implements NostrSigner {
     final delay = signDelay;
     if (delay != null) await Future<void>.delayed(delay);
     if (refuse) throw StateError('the user refused to sign');
-    return event.copyWith(sig: 'f' * 128);
+    return Bip340.signEvent(event: event, privateKey: _alicePrivateKey);
   }
 
   @override
@@ -134,7 +142,7 @@ void main() {
       // for, so the challenge has to be offered on every connection
       challengeOnConnect: requireAuth,
     );
-    relay.negentropyItems[onRelay] = 1000;
+    relay.events.add(stored(onRelay, 1000));
     await relay.start(delayResponse: delayResponse);
     addTearDown(relay.stop);
     return relay;
@@ -148,7 +156,7 @@ void main() {
           .reconcile(
             relayUrl: relay.url,
             filter: notes,
-            auth: AuthPolicy.require(TestSigner(alice)),
+            auth: AuthPolicy.require(TestSigner()),
           )
           .future;
 
@@ -169,7 +177,7 @@ void main() {
           .reconcile(
             relayUrl: relay.url,
             filter: notes,
-            auth: AuthPolicy.allow(TestSigner(alice)),
+            auth: AuthPolicy.allow(TestSigner()),
           )
           .future;
 
@@ -189,7 +197,7 @@ void main() {
           .reconcile(
             relayUrl: relay.url,
             filter: notes,
-            auth: AuthPolicy.allow(TestSigner(alice)),
+            auth: AuthPolicy.allow(TestSigner()),
           )
           .future;
 
@@ -224,7 +232,7 @@ void main() {
           () => nip77.reconcile(
             relayUrl: relay.url,
             filter: notes,
-            auth: AuthPolicy.require(TestSigner(alice, signable: false)),
+            auth: AuthPolicy.require(TestSigner(signable: false)),
           ),
           throwsA(isA<Nip77AuthUnavailableException>()),
         );
@@ -243,7 +251,7 @@ void main() {
             relayUrl: relay.url,
             filter: notes,
             auth: AuthPolicy.require(
-              TestSigner(alice, signDelay: const Duration(milliseconds: 600)),
+              TestSigner(signDelay: const Duration(milliseconds: 600)),
             ),
             openTimeout: const Duration(milliseconds: 300),
           )
@@ -259,7 +267,7 @@ void main() {
     ]) {
       test('a refused signature ends the reconciliation ($name)', () async {
         final relay = await startRelay(requireAuth: true);
-        final signer = TestSigner(alice, refuse: true);
+        final signer = TestSigner(refuse: true);
 
         await expectLater(
           nip77
@@ -284,7 +292,7 @@ void main() {
     Future<MockRelay> largeRelay({Duration? delayResponse}) async {
       final relay = await startRelay(delayResponse: delayResponse);
       for (var i = 0; i < itemCount; i++) {
-        relay.negentropyItems[idOf(i)] = 0;
+        relay.events.add(stored(idOf(i), 0));
       }
       return relay;
     }
@@ -382,6 +390,20 @@ void main() {
     expect(responses.map((r) => r.subscriptionId).toSet(), hasLength(6));
   });
 
+  test('only the events the filter matches are reconciled', () async {
+    final relay = await startRelay();
+    relay.events.addAll([
+      stored(idOf(1), 1000, pubkey: 'b' * 64),
+      stored(idOf(2), 1000, kind: 7),
+    ]);
+
+    final result = await nip77
+        .reconcile(relayUrl: relay.url, filter: notes)
+        .future;
+
+    expect(result.needIds, [onRelay]);
+  });
+
   group('refusals', () {
     Future<MockRelay> refusingRelay(
       List<dynamic> Function(String id) answer,
@@ -450,7 +472,7 @@ void main() {
               .reconcile(
                 relayUrl: relay.url,
                 filter: notes,
-                auth: AuthPolicy.allow(TestSigner(alice)),
+                auth: AuthPolicy.allow(TestSigner()),
               )
               .future,
           throwsA(
@@ -479,7 +501,7 @@ void main() {
             .reconcile(
               relayUrl: relay.url,
               filter: notes,
-              auth: AuthPolicy.require(TestSigner(alice)),
+              auth: AuthPolicy.require(TestSigner()),
             )
             .future,
         throwsA(
@@ -587,7 +609,7 @@ void main() {
       () async {
         final relay = await startRelay();
         for (var i = 0; i < 4000; i++) {
-          relay.negentropyItems[idOf(i)] = 0;
+          relay.events.add(stored(idOf(i), 0));
         }
         relay.onMessage = (client, message) {
           if (message[0] == 'NEG-MSG') {
@@ -639,7 +661,7 @@ void main() {
           .reconcile(
             relayUrl: relay.url,
             filter: notes,
-            auth: AuthPolicy.require(TestSigner(alice)),
+            auth: AuthPolicy.require(TestSigner()),
           )
           .future;
 
@@ -675,7 +697,7 @@ void main() {
     test('the streams keep every id for a late listener', () async {
       final relay = await startRelay();
       for (var i = 1; i <= 3; i++) {
-        relay.negentropyItems[idOf(i)] = 2000 + i;
+        relay.events.add(stored(idOf(i), 2000 + i));
         local[idOf(10 + i)] = 3000 + i;
       }
 
@@ -750,7 +772,7 @@ void main() {
   group('local events', () {
     test('localIds are reconciled at their creation time', () async {
       final relay = await startRelay();
-      relay.negentropyItems[idOf(2)] = 2000;
+      relay.events.add(stored(idOf(2), 2000));
 
       final result = await nip77
           .reconcile(
@@ -820,7 +842,7 @@ void main() {
     test('keeps every NEG-MSG within it and reconciles exactly', () async {
       final relay = await startRelay();
       for (var i = 0; i < 6000; i++) {
-        if (i % 3 != 1) relay.negentropyItems[idOf(i)] = 1700000000 + i ~/ 7;
+        if (i % 3 != 1) relay.events.add(stored(idOf(i), 1700000000 + i ~/ 7));
       }
 
       final result = await nip77

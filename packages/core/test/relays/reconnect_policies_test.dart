@@ -31,7 +31,7 @@ void main() {
 
   group('a relay that could not be reached', () {
     Future<MockRelay> missedThenStarted(RelayManager manager) async {
-      final relay = MockRelay();
+      final relay = MockRelay(verifySignature: hasFakeSig);
       final attempt = await manager.connectRelay(
         relay.url,
         connectTimeout: const Duration(milliseconds: 100),

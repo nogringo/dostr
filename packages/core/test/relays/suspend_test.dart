@@ -125,7 +125,7 @@ void main() {
   });
 
   test('a socket still opening when suspended waits for resume', () async {
-    final relay = MockRelay();
+    final relay = MockRelay(verifySignature: hasFakeSig);
     await relay.start(
       events: [signedEvent(content: 'stored', createdAt: 1000)],
       delayConnection: const Duration(milliseconds: 300),

@@ -41,7 +41,7 @@ void main() {
     remoteSigner.authUrl = signAuthUrl;
     await dostr.accounts.getLoggedAccount()!.sign(
       Nip01Event(
-        pubkey: MockRemoteSigner.publicKey,
+        pubkey: MockRemoteSigner.userPublicKey,
         kind: 1,
         tags: [],
         content: 'hi',
@@ -53,17 +53,17 @@ void main() {
   test('a restored bunker account passes its auth challenges on', () async {
     final connection = BunkerConnection(
       privateKey: alicePrivateKey,
-      remotePubkey: MockRemoteSigner.publicKey,
+      remotePubkey: MockRemoteSigner.signerPublicKey,
       relays: [relay.url],
     );
     dostr = TestDostrFlutter(
       storage: {
         accountsKey: jsonEncode({
-          'loggedAccount': MockRemoteSigner.publicKey,
+          'loggedAccount': MockRemoteSigner.userPublicKey,
           'accounts': [
             {
               'kind': 'bunker',
-              'pubkey': MockRemoteSigner.publicKey,
+              'pubkey': MockRemoteSigner.userPublicKey,
               'signerSeed': jsonEncode(connection),
             },
           ],
@@ -86,7 +86,7 @@ void main() {
     final loginUrls = <String>[];
 
     await dostr.dostrFlutter.loginWithBunkerUrl(
-      'bunker://${MockRemoteSigner.publicKey}?relay=${relay.url}',
+      'bunker://${MockRemoteSigner.signerPublicKey}?relay=${relay.url}',
       authCallback: loginUrls.add,
     );
     await signNote();

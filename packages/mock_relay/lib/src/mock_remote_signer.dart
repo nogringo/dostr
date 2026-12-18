@@ -12,10 +12,18 @@ const _kNip46Kind = 24133;
 /// A NIP-46 remote signer that answers the requests its relays receive, on
 /// the relay each request came through.
 class MockRemoteSigner {
-  static const String privateKey =
+  /// the key of the signer itself: it signs and encrypts the NIP-46 messages,
+  /// and a bunker url names its public half
+  static const String signerPrivateKey =
       'e7158a4379e743889f8ea8cfcdf4bd904cdfde4ff8a1c545aad4590d8a3acccc';
-  static const String publicKey =
+  static const String signerPublicKey =
       '52f58988d7aaea17936581db7ff19074633557fad37f354323cea579b1025cef';
+
+  /// the key of the user it signs events for, which get_public_key answers
+  static const String userPrivateKey =
+      '1c71260edb98a64a6ab36862992e7273af52343bc8d4922390bd5e7473d064b6';
+  static const String userPublicKey =
+      '8c027a0ebee2b195e97842f8fbbd215691f0a0adcc34bf4e6349b719372a877d';
 
   /// shifts the created_at of the events it signs
   int signEventCreatedAtOffsetSeconds = 0;
@@ -44,18 +52,18 @@ class MockRemoteSigner {
 
   MockRemoteSigner(Iterable<MockRelay> relays) {
     for (final relay in relays) {
-      relay.onEvent = (event) => _onEvent(relay, event);
+      relay.addEventListener((event) => _onEvent(relay, event));
     }
   }
 
   Future<void> _onEvent(MockRelay relay, Nip01Event event) async {
     if (event.kind != _kNip46Kind) return;
-    if (event.getFirstTag('p') != publicKey) return;
+    if (event.getFirstTag('p') != signerPublicKey) return;
 
     final request = jsonDecode(
       Nip44.decryptMessage(
         event.content,
-        recipientPrivateKey: privateKey,
+        recipientPrivateKey: signerPrivateKey,
         senderPublicKey: event.pubkey,
       ),
     );
@@ -73,7 +81,6 @@ class MockRemoteSigner {
     Map<String, dynamic> response;
     try {
       response = await _answer(
-        relay,
         request['method'] as String,
         request['params'] as List<dynamic>,
       );
@@ -104,7 +111,7 @@ class MockRemoteSigner {
         recipient,
         Nip44.encryptMessage(
           jsonEncode(response),
-          senderPrivateKey: privateKey,
+          senderPrivateKey: signerPrivateKey,
           recipientPublicKey: recipient,
         ),
       ),
@@ -113,18 +120,17 @@ class MockRemoteSigner {
 
   Nip01Event _signed(String recipient, String content) => Bip340.signEvent(
     event: Nip01Event(
-      pubkey: publicKey,
+      pubkey: signerPublicKey,
       kind: _kNip46Kind,
       tags: [
         ['p', recipient],
       ],
       content: content,
     ),
-    privateKey: privateKey,
+    privateKey: signerPrivateKey,
   );
 
   Future<Map<String, dynamic>> _answer(
-    MockRelay relay,
     String method,
     List<dynamic> params,
   ) async {
@@ -143,19 +149,13 @@ class MockRemoteSigner {
       case 'switch_relays':
         final relays = switchRelaysResult;
         return {'result': relays == null ? null : jsonEncode(relays)};
-      case 'get_relays':
-        return {
-          'result': {
-            relay.url: {'read': true, 'write': true},
-          },
-        };
       case 'get_public_key':
-        return {'result': publicKey};
+        return {'result': userPublicKey};
       case 'sign_event':
         final unsigned = jsonDecode(params[0] as String);
         final signed = Bip340.signEvent(
           event: Nip01Event(
-            pubkey: publicKey,
+            pubkey: userPublicKey,
             kind: unsigned['kind'] as int,
             tags: [
               for (final tag in unsigned['tags'] as List)
@@ -166,14 +166,14 @@ class MockRemoteSigner {
                 (unsigned['created_at'] as int) +
                 signEventCreatedAtOffsetSeconds,
           ),
-          privateKey: privateKey,
+          privateKey: userPrivateKey,
         );
         return {'result': signed.toJsonString()};
       case 'nip04_encrypt':
         return {
           'result': Nip04.encrypt(
             params[1],
-            senderPrivateKey: privateKey,
+            senderPrivateKey: userPrivateKey,
             recipientPublicKey: params[0],
           ),
         };
@@ -181,7 +181,7 @@ class MockRemoteSigner {
         return {
           'result': Nip04.decrypt(
             params[1],
-            recipientPrivateKey: privateKey,
+            recipientPrivateKey: userPrivateKey,
             senderPublicKey: params[0],
           ),
         };
@@ -189,7 +189,7 @@ class MockRemoteSigner {
         return {
           'result': Nip44.encryptMessage(
             params[1],
-            senderPrivateKey: privateKey,
+            senderPrivateKey: userPrivateKey,
             recipientPublicKey: params[0],
           ),
         };
@@ -197,7 +197,7 @@ class MockRemoteSigner {
         return {
           'result': Nip44.decryptMessage(
             params[1],
-            recipientPrivateKey: privateKey,
+            recipientPrivateKey: userPrivateKey,
             senderPublicKey: params[0],
           ),
         };

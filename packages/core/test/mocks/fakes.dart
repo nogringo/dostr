@@ -67,6 +67,10 @@ class FakeSigner implements NostrSigner {
   }) => throw UnimplementedError();
 }
 
+/// What [FakeVerifier] accepts. The relays of these tests ask it in place of
+/// BIP-340, so they still refuse an event that reaches them unsigned.
+bool hasFakeSig(Nip01Event event) => event.sig == fakeSig;
+
 /// Accepts [fakeSig] and nothing else.
 class FakeVerifier implements EventVerifier {
   int verifications = 0;
@@ -74,7 +78,7 @@ class FakeVerifier implements EventVerifier {
   @override
   Future<bool> verify(Nip01Event event) async {
     verifications++;
-    return event.sig == fakeSig;
+    return hasFakeSig(event);
   }
 }
 
@@ -158,6 +162,7 @@ Future<MockRelay> startRelay({
     rejectEventsWith: rejectEventsWith,
     maxSubscriptions: maxSubscriptions,
     maxMessageLength: maxMessageLength,
+    verifySignature: hasFakeSig,
   );
   await relay.start();
   addTearDown(relay.stop);

@@ -37,11 +37,20 @@ void main() {
     return relay;
   }
 
+  // the relays check signatures, which the fake one of makeEvent does not pass
+  Nip01Event signedEvent() {
+    final (:privateKey, :publicKey) = Bip340.generateKeyPair();
+    return Bip340.signEvent(
+      event: Nip01Event(pubkey: publicKey, kind: 1, content: 'hello'),
+      privateKey: privateKey,
+    );
+  }
+
   test('delivers to every relay', () async {
     final first = await startRelay();
     final second = await startRelay();
     final queue = PublishQueue.withDostr(relayManager, store: store);
-    final event = makeEvent();
+    final event = signedEvent();
 
     await queue.publish(
       event,
@@ -62,7 +71,7 @@ void main() {
   test('a terminal refusal fails the relay', () async {
     final relay = await startRelay(rejectEventsWith: 'blocked: spam');
     final queue = PublishQueue.withDostr(relayManager, store: store);
-    final event = makeEvent();
+    final event = signedEvent();
 
     await queue.publish(event, relaySet: UrlSet.explicit([relay.url]));
     final failed = await waitFor(
@@ -84,7 +93,7 @@ void main() {
       onlineSignal: Stream.value(true),
     )..start();
     await Future<void>.delayed(Duration.zero);
-    final event = makeEvent();
+    final event = signedEvent();
 
     await queue.publish(event, relaySet: UrlSet.explicit([relay.url]));
     final pending = await waitFor(queue, event.id, (r) => r.attempts >= 1);
@@ -104,7 +113,7 @@ void main() {
       authPolicyOf: (event, account) =>
           account == publicKey ? AuthPolicy.allow(signer) : null,
     );
-    final event = makeEvent();
+    final event = signedEvent();
 
     await queue.publish(
       event,

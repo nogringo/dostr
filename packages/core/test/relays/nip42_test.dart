@@ -1,4 +1,6 @@
+import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_core/dostr_core.dart';
+import 'package:dostr_mock_relay/dostr_mock_relay.dart';
 import 'package:test/test.dart';
 
 import '../mocks/fakes.dart';
@@ -334,6 +336,28 @@ void main() {
 
       expect(responses.values.single.accepted, isTrue);
     });
+
+    test(
+      'the AUTH and the EVENT hold for a relay that checks BIP-340',
+      () async {
+        final relay = MockRelay(requireAuthForEvents: true);
+        await relay.start();
+        addTearDown(relay.stop);
+        final (:privateKey, :publicKey) = Bip340.generateKeyPair();
+        final signer = Bip340Signer(privateKey);
+        final event = await signer.sign(
+          Nip01Event(pubkey: publicKey, kind: 1, content: 'signed'),
+        );
+
+        final responses = await publishes
+            .publish(event, relays: [relay.url], auth: AuthPolicy.allow(signer))
+            .done;
+
+        expect(responses.values.single.accepted, isTrue);
+        expect(relay.events.single.id, event.id);
+        expect(relay.clients.last.authenticatedAs, publicKey);
+      },
+    );
   });
 }
 

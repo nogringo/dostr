@@ -2,26 +2,34 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_core/dostr_core.dart';
 import 'package:dostr_mock_relay/dostr_mock_relay.dart';
+import 'package:dostr_nip44/dostr_nip44.dart';
+import 'package:dostr_nip77/dostr_nip77.dart';
 import 'package:test/test.dart';
 
-const alice =
-    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-const bob = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+final String alicePrivateKey = 'a' * 64;
+final String alice = Bip340.getPublicKey(alicePrivateKey);
+final String bobPrivateKey = 'b' * 64;
+final String bob = Bip340.getPublicKey(bobPrivateKey);
 
+/// Signed by [alice], or by [bob] when [pubkey] is his.
 Nip01Event note({
-  String pubkey = alice,
+  String? pubkey,
   int kind = Nip01Event.kTextNoteKind,
   List<List<String>> tags = const [],
   String content = 'note',
   int createdAt = 1000,
-}) => Nip01Event(
-  pubkey: pubkey,
-  kind: kind,
-  tags: tags,
-  content: content,
-  createdAt: createdAt,
+}) => Bip340.signEvent(
+  event: Nip01Event(
+    pubkey: pubkey ?? alice,
+    kind: kind,
+    tags: tags,
+    content: content,
+    createdAt: createdAt,
+  ),
+  privateKey: pubkey == bob ? bobPrivateKey : alicePrivateKey,
 );
 
 Future<MockRelay> startRelay({Iterable<Nip01Event> events = const []}) async {
@@ -87,6 +95,49 @@ class Client {
 
   /// Everything the relay sent this socket before now has arrived.
   Future<void> roundTrip() => subscribe(Filter(ids: []));
+
+  /// Answers the challenge the relay sent on connect with [auth], which gets
+  /// the relay and challenge tags, and returns the OK.
+  Future<List<dynamic>> authenticate(
+    MockRelay relay,
+    Nip01Event Function(List<List<String>> tags) auth,
+  ) async {
+    final challenge = await waitFor((m) => m[0] == 'AUTH');
+    final event = auth([
+      ['relay', relay.url],
+      ['challenge', challenge[1] as String],
+    ]);
+    send(['AUTH', event.toJson()]);
+    return waitFor((m) => m[0] == 'OK' && m[1] == event.id);
+  }
+
+  /// Sends a NIP-46 request as [alice] and returns the event that answers it
+  /// with what it holds.
+  Future<(Nip01Event, Map<String, dynamic>)> askSigner(String method) async {
+    final id = await subscribe(Filter(kinds: [24133], pTags: [alice]));
+    await publish(
+      note(
+        kind: 24133,
+        tags: [
+          ['p', MockRemoteSigner.signerPublicKey],
+        ],
+        content: Nip44.encryptMessage(
+          jsonEncode({'id': id, 'method': method, 'params': []}),
+          senderPrivateKey: alicePrivateKey,
+          recipientPublicKey: MockRemoteSigner.signerPublicKey,
+        ),
+      ),
+    );
+    final answer = Nip01Event.fromJson(
+      (await waitFor((m) => m[0] == 'EVENT' && m[1] == id))[2],
+    );
+    final response = Nip44.decryptMessage(
+      answer.content,
+      recipientPrivateKey: alicePrivateKey,
+      senderPublicKey: answer.pubkey,
+    );
+    return (answer, jsonDecode(response) as Map<String, dynamic>);
+  }
 }
 
 void main() {
@@ -225,13 +276,13 @@ void main() {
     });
 
     test('the recipient of a gift wrap deletes it', () async {
-      final wrap = note(
-        pubkey:
-            'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+      final wrap = Nip01Event(
+        pubkey: 'c' * 64,
         kind: 1059,
         tags: [
           ['p', alice],
         ],
+        content: '',
       );
       final relay = await startRelay(events: [wrap]);
       final client = await Client.connect(relay);
@@ -262,6 +313,105 @@ void main() {
       expect(duplicate[2], isTrue);
       expect(reader.eventsOf(id), hasLength(1));
     });
+  });
+
+  group('what a client sends', () {
+    test('an EVENT signed for another payload is refused', () async {
+      final relay = await startRelay();
+      final client = await Client.connect(relay);
+      final forged = note().copyWith(sig: note(content: 'other').sig);
+
+      final ok = await client.publish(forged);
+
+      expect(ok.sublist(2), [false, 'invalid: bad signature']);
+      expect(relay.events, isEmpty);
+    });
+
+    test('an unsigned EVENT is refused', () async {
+      final relay = await startRelay();
+      final client = await Client.connect(relay);
+
+      final ok = await client.publish(
+        Nip01Event(pubkey: alice, kind: 1, content: 'unsigned'),
+      );
+
+      expect(ok.sublist(2), [false, 'invalid: bad signature']);
+    });
+
+    test('an EVENT under an id that is not its hash is refused', () async {
+      final relay = await startRelay();
+      final client = await Client.connect(relay);
+      final renamed = Nip01Event.fromJson({...note().toJson(), 'id': '0' * 64});
+
+      final ok = await client.publish(renamed);
+
+      expect(ok.sublist(2), [false, 'invalid: bad event id']);
+      expect(relay.events, isEmpty);
+    });
+
+    test('an AUTH its author signed authenticates the socket', () async {
+      final relay = MockRelay(requireAuthForRequests: true);
+      await relay.start();
+      addTearDown(relay.stop);
+      final client = await Client.connect(relay);
+
+      final ok = await client.authenticate(
+        relay,
+        (tags) => note(kind: 22242, tags: tags),
+      );
+
+      expect(ok[2], isTrue);
+      expect(relay.connectionsAuthenticatedAs(alice), 1);
+    });
+
+    test('an AUTH signed by someone else does not', () async {
+      final relay = MockRelay(requireAuthForRequests: true);
+      await relay.start();
+      addTearDown(relay.stop);
+      final client = await Client.connect(relay);
+
+      final ok = await client.authenticate(relay, (tags) {
+        final hers = note(pubkey: bob, kind: 22242, tags: tags);
+        return Nip01Event(
+          pubkey: alice,
+          kind: hers.kind,
+          tags: hers.tags,
+          content: hers.content,
+          createdAt: hers.createdAt,
+          sig: hers.sig,
+        );
+      });
+
+      expect(ok.sublist(2), [false, 'invalid: bad signature']);
+      expect(relay.connectionsAuthenticatedAs(alice), 0);
+    });
+
+    test(
+      'verifySignature replaces the BIP-340 check, not the id one',
+      () async {
+        final fakeSig = 'f' * 128;
+        final relay = MockRelay(
+          verifySignature: (event) => event.sig == fakeSig,
+        );
+        await relay.start();
+        addTearDown(relay.stop);
+        final client = await Client.connect(relay);
+        final fake = Nip01Event(
+          pubkey: 'c' * 64,
+          kind: 1,
+          content: 'fake',
+          sig: fakeSig,
+        );
+
+        final accepted = await client.publish(fake);
+        final refused = await client.publish(
+          Nip01Event.fromJson({...fake.toJson(), 'id': '0' * 64}),
+        );
+
+        expect(accepted[2], isTrue);
+        expect(refused.sublist(2), [false, 'invalid: bad event id']);
+      },
+    );
   });
 
   group('live subscriptions', () {
@@ -350,6 +500,84 @@ void main() {
     });
   });
 
+  group('negentropy', () {
+    final nothing = NegentropyEncoder.bytesToHex(
+      NegentropyEncoder.createInitialMessage([]),
+    );
+
+    test(
+      'a NEG-OPEN reconciles the stored events its filter matches',
+      () async {
+        final mine = note(content: 'mine');
+        final relay = await startRelay(
+          events: [
+            mine,
+            note(pubkey: bob),
+          ],
+        );
+        final client = await Client.connect(relay);
+
+        client.send([
+          'NEG-OPEN',
+          'neg',
+          Filter(authors: [alice]).toJson(),
+          nothing,
+        ]);
+        final answer = await client.waitFor((m) => m[0] == 'NEG-MSG');
+
+        final (_, needIds, _) = NegentropyEncoder.reconcile(
+          NegentropyEncoder.hexToBytes(answer[2] as String),
+          [],
+        );
+        expect(needIds, [mine.id]);
+      },
+    );
+
+    test('a NEG-MSG after the NEG-CLOSE gets a NEG-ERR', () async {
+      final relay = await startRelay(events: [note()]);
+      final client = await Client.connect(relay);
+
+      client.send(['NEG-OPEN', 'neg', Filter().toJson(), nothing]);
+      await client.waitFor((m) => m[0] == 'NEG-MSG');
+      client.send(['NEG-CLOSE', 'neg']);
+      client.send(['NEG-MSG', 'neg', nothing]);
+
+      final error = await client.waitFor((m) => m[0] == 'NEG-ERR');
+      expect(error[1], 'neg');
+      expect(error[2], startsWith('closed: '));
+    });
+  });
+
+  group('MockRemoteSigner', () {
+    test('answers under its own key for a user with another one', () async {
+      final relay = await startRelay();
+      MockRemoteSigner([relay]);
+      final client = await Client.connect(relay);
+
+      final (answer, response) = await client.askSigner('get_public_key');
+
+      expect(answer.pubkey, MockRemoteSigner.signerPublicKey);
+      expect(response['result'], MockRemoteSigner.userPublicKey);
+      expect(
+        MockRemoteSigner.userPublicKey,
+        isNot(MockRemoteSigner.signerPublicKey),
+      );
+    });
+
+    test('keeps answering when a test sets onEvent', () async {
+      final relay = await startRelay();
+      MockRemoteSigner([relay]);
+      final seen = <int>[];
+      relay.onEvent = (event) => seen.add(event.kind);
+      final client = await Client.connect(relay);
+
+      final (_, response) = await client.askSigner('ping');
+
+      expect(response['result'], 'pong');
+      expect(seen, [24133]);
+    });
+  });
+
   group('lifecycle', () {
     test('stop closes the client websockets', () async {
       final relay = MockRelay();
@@ -374,6 +602,19 @@ void main() {
 
       expect(relay.url, url);
       expect(await client.query(Filter(authors: [alice])), hasLength(1));
+    });
+
+    test('start throws when the port of its url is taken', () async {
+      final relay = MockRelay();
+      final url = relay.url;
+      final other = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        Uri.parse(url).port,
+      );
+      addTearDown(other.close);
+
+      await expectLater(relay.start(), throwsA(isA<SocketException>()));
+      expect(relay.url, url, reason: 'it did not move to another port');
     });
   });
 }

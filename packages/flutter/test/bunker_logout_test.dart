@@ -23,7 +23,7 @@ void main() {
       signer: await dostr.dostrFlutter.bunkers.createSigner(
         BunkerConnection(
           privateKey: alicePrivateKey,
-          remotePubkey: MockRemoteSigner.publicKey,
+          remotePubkey: MockRemoteSigner.signerPublicKey,
           relays: [relay.url],
         ),
       ),
@@ -39,17 +39,19 @@ void main() {
     await dostr.dostrFlutter.logout();
 
     expect(remoteSigner.receivedMethods.last, 'logout');
-    expect(dostr.accounts.hasAccount(MockRemoteSigner.publicKey), isFalse);
+    expect(dostr.accounts.hasAccount(MockRemoteSigner.userPublicKey), isFalse);
     expect(dostr.accounts.isLoggedIn, isFalse);
   });
 
   test('removeAccount ends the session on the bunker', () async {
     dostr.accounts.switchAccount(pubkey: bobPubkey);
 
-    await dostr.dostrFlutter.removeAccount(pubkey: MockRemoteSigner.publicKey);
+    await dostr.dostrFlutter.removeAccount(
+      pubkey: MockRemoteSigner.userPublicKey,
+    );
 
     expect(remoteSigner.receivedMethods.last, 'logout');
-    expect(dostr.accounts.hasAccount(MockRemoteSigner.publicKey), isFalse);
+    expect(dostr.accounts.hasAccount(MockRemoteSigner.userPublicKey), isFalse);
     expect(dostr.accounts.loggedPubkey, bobPubkey);
   });
 

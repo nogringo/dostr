@@ -17,7 +17,7 @@ void main() {
     late Bunkers bunkers;
 
     String bunkerUrl({String? secret = 's3cret'}) =>
-        'bunker://${MockRemoteSigner.publicKey}'
+        'bunker://${MockRemoteSigner.signerPublicKey}'
         '?relay=${relay.url}${secret == null ? '' : '&secret=$secret'}';
 
     bool hasSubscription(MockRelay relay) =>
@@ -73,7 +73,7 @@ void main() {
       expect(
         params.sublist(0, 3),
         equals([
-          MockRemoteSigner.publicKey,
+          MockRemoteSigner.signerPublicKey,
           's3cret',
           'nip44_encrypt,sign_event:4',
         ]),
@@ -100,7 +100,7 @@ void main() {
 
       expect(
         remoteSigner.lastConnectParams,
-        equals([MockRemoteSigner.publicKey, 's3cret']),
+        equals([MockRemoteSigner.signerPublicKey, 's3cret']),
       );
     });
 
@@ -109,10 +109,10 @@ void main() {
         bunkerUrl(secret: null),
       );
 
-      expect(connection.remotePubkey, equals(MockRemoteSigner.publicKey));
+      expect(connection.remotePubkey, equals(MockRemoteSigner.signerPublicKey));
       expect(
         remoteSigner.lastConnectParams,
-        equals([MockRemoteSigner.publicKey]),
+        equals([MockRemoteSigner.signerPublicKey]),
       );
     });
 
@@ -124,7 +124,7 @@ void main() {
 
       expect(
         remoteSigner.lastConnectParams,
-        equals([MockRemoteSigner.publicKey, '', 'sign_event:1']),
+        equals([MockRemoteSigner.signerPublicKey, '', 'sign_event:1']),
       );
     });
 
@@ -133,7 +133,7 @@ void main() {
 
       final connection = await bunkers.connectWithBunkerUrl(bunkerUrl());
 
-      expect(connection.remotePubkey, equals(MockRemoteSigner.publicKey));
+      expect(connection.remotePubkey, equals(MockRemoteSigner.signerPublicKey));
     });
 
     test('a refused connect throws at once', () async {
@@ -198,7 +198,7 @@ void main() {
 
       final connection = await bunkers.connectWithBunkerUrl(bunkerUrl());
 
-      expect(connection.remotePubkey, equals(MockRemoteSigner.publicKey));
+      expect(connection.remotePubkey, equals(MockRemoteSigner.signerPublicKey));
     });
 
     test('connect skips the messages it cannot read', () async {
@@ -206,7 +206,7 @@ void main() {
 
       final connection = await bunkers.connectWithBunkerUrl(bunkerUrl());
 
-      expect(connection.remotePubkey, equals(MockRemoteSigner.publicKey));
+      expect(connection.remotePubkey, equals(MockRemoteSigner.signerPublicKey));
     });
 
     test('connect stops waiting for a silent bunker once cancelled', () async {
@@ -216,7 +216,7 @@ void main() {
       final cancel = Completer<void>();
 
       final connecting = bunkers.connectWithBunkerUrl(
-        'bunker://${MockRemoteSigner.publicKey}?relay=${silentRelay.url}',
+        'bunker://${MockRemoteSigner.signerPublicKey}?relay=${silentRelay.url}',
         cancel: cancel.future,
       );
       await subscribed(silentRelay);
@@ -275,7 +275,10 @@ void main() {
         );
 
         final connection = await connecting;
-        expect(connection.remotePubkey, equals(MockRemoteSigner.publicKey));
+        expect(
+          connection.remotePubkey,
+          equals(MockRemoteSigner.signerPublicKey),
+        );
         expect(connection.privateKey, equals(nostrConnect.privateKey));
         expect(connection.relays, equals([relay.url]));
       },
@@ -313,7 +316,7 @@ void main() {
       );
 
       final connection = await connecting;
-      expect(connection.remotePubkey, equals(MockRemoteSigner.publicKey));
+      expect(connection.remotePubkey, equals(MockRemoteSigner.signerPublicKey));
     });
 
     test('nostrconnect stops waiting once cancelled', () async {
@@ -353,7 +356,10 @@ void main() {
         cancel.complete();
         await Future<void>.delayed(Duration.zero);
 
-        expect(connection.remotePubkey, equals(MockRemoteSigner.publicKey));
+        expect(
+          connection.remotePubkey,
+          equals(MockRemoteSigner.signerPublicKey),
+        );
       },
     );
   });

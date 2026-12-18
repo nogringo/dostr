@@ -34,13 +34,13 @@ void main() {
 
   BunkerConnection connectionTo(List<RelayUrl> relays) => BunkerConnection(
     privateKey: _clientPrivateKey,
-    remotePubkey: MockRemoteSigner.publicKey,
+    remotePubkey: MockRemoteSigner.signerPublicKey,
     relays: relays,
   );
 
   Nip46Signer newSigner(
     List<RelayUrl> relays, {
-    String publicKey = MockRemoteSigner.publicKey,
+    String publicKey = MockRemoteSigner.userPublicKey,
   }) => Nip46Signer(
     connection: connectionTo(relays),
     publicKey: publicKey,
@@ -72,7 +72,7 @@ void main() {
 
     test('sign should request remote signing and update event', () async {
       final event = Nip01Event(
-        pubkey: MockRemoteSigner.publicKey,
+        pubkey: MockRemoteSigner.userPublicKey,
         kind: 1,
         tags: [],
         content: 'Hello, world!',
@@ -89,7 +89,7 @@ void main() {
       remoteSigner.signEventContentOverride = 'mutated by remote signer';
 
       final event = Nip01Event(
-        pubkey: MockRemoteSigner.publicKey,
+        pubkey: MockRemoteSigner.userPublicKey,
         kind: 1,
         tags: [
           ['t', 'test'],
@@ -133,7 +133,7 @@ void main() {
 
     test('a signature waits as a PendingSignRequest', () async {
       final event = Nip01Event(
-        pubkey: MockRemoteSigner.publicKey,
+        pubkey: MockRemoteSigner.userPublicKey,
         kind: 1,
         content: 'pending',
       );
@@ -143,7 +143,7 @@ void main() {
 
       expect(pending, isA<PendingSignRequest>());
       expect((pending as PendingSignRequest).event, same(event));
-      expect(pending.signerPubkey, MockRemoteSigner.publicKey);
+      expect(pending.signerPubkey, MockRemoteSigner.userPublicKey);
       await signing;
       expect(signer.pendingRequests, isEmpty);
     });
@@ -162,7 +162,7 @@ void main() {
         signer
             .sign(
               Nip01Event(
-                pubkey: MockRemoteSigner.publicKey,
+                pubkey: MockRemoteSigner.userPublicKey,
                 kind: 1,
                 content: 'too late',
               ),
@@ -181,7 +181,7 @@ void main() {
       );
       addTearDown(connected.dispose);
 
-      expect(connected.publicKey, MockRemoteSigner.publicKey);
+      expect(connected.publicKey, MockRemoteSigner.userPublicKey);
     });
 
     test('connects with a bunker URL and signs through it', () async {
@@ -192,19 +192,22 @@ void main() {
       );
 
       final bunkerConnection = await bunkers.connectWithBunkerUrl(
-        'bunker://${MockRemoteSigner.publicKey}'
+        'bunker://${MockRemoteSigner.signerPublicKey}'
         '?relay=${relay.url}'
         '&secret=test-secret-123',
       );
 
-      expect(bunkerConnection.remotePubkey, equals(MockRemoteSigner.publicKey));
+      expect(
+        bunkerConnection.remotePubkey,
+        equals(MockRemoteSigner.signerPublicKey),
+      );
       expect(bunkerConnection.relays, contains(relay.url));
 
       final bunkerSigner = await bunkers.createSigner(bunkerConnection);
-      expect(bunkerSigner.publicKey, MockRemoteSigner.publicKey);
+      expect(bunkerSigner.publicKey, MockRemoteSigner.userPublicKey);
       final signedTestEvent = await bunkerSigner.sign(
         Nip01Event(
-          pubkey: MockRemoteSigner.publicKey,
+          pubkey: MockRemoteSigner.userPublicKey,
           kind: 1,
           tags: [],
           content: 'Test event via bunker URL',
@@ -224,7 +227,7 @@ void main() {
 
       final encryptedMessage = await localSigner.encryptNip04(
         plaintext: testMessage,
-        recipientPubkey: MockRemoteSigner.publicKey,
+        recipientPubkey: MockRemoteSigner.userPublicKey,
       );
       final decryptedText = await signer.decryptNip04(
         ciphertext: encryptedMessage,
@@ -265,7 +268,7 @@ void main() {
 
       final encryptedMessage = await localSigner.encryptNip44(
         plaintext: testMessage,
-        recipientPubkey: MockRemoteSigner.publicKey,
+        recipientPubkey: MockRemoteSigner.userPublicKey,
       );
       final decryptedText = await signer.decryptNip44(
         ciphertext: encryptedMessage,
@@ -304,7 +307,7 @@ void main() {
     });
 
     test('skips the messages it cannot read', () async {
-      final remote = Bip340Signer(MockRemoteSigner.privateKey);
+      final remote = Bip340Signer(MockRemoteSigner.signerPrivateKey);
       final client = Bip340Signer(_clientPrivateKey).publicKey;
       remoteSigner.contentsBeforeAnswer = [
         'not a ciphertext',
@@ -341,7 +344,7 @@ void main() {
       'drops an auth challenge for a request it does not wait for',
       () async {
         remoteSigner.contentsBeforeAnswer = [
-          await Bip340Signer(MockRemoteSigner.privateKey).encryptNip44(
+          await Bip340Signer(MockRemoteSigner.signerPrivateKey).encryptNip44(
             plaintext: jsonEncode({
               'id': 'unknown',
               'result': 'auth_url',
@@ -363,7 +366,11 @@ void main() {
 
       await expectLater(
         signer.sign(
-          Nip01Event(pubkey: MockRemoteSigner.publicKey, kind: 1, content: ''),
+          Nip01Event(
+            pubkey: MockRemoteSigner.userPublicKey,
+            kind: 1,
+            content: '',
+          ),
         ),
         throwsA(isA<SignerRequestFailedException>()),
       );
@@ -375,7 +382,11 @@ void main() {
 
       await expectLater(
         signer.sign(
-          Nip01Event(pubkey: MockRemoteSigner.publicKey, kind: 1, content: ''),
+          Nip01Event(
+            pubkey: MockRemoteSigner.userPublicKey,
+            kind: 1,
+            content: '',
+          ),
         ),
         throwsA(isA<SignerRequestRejectedException>()),
       );
@@ -384,7 +395,7 @@ void main() {
     test('sign with a verifier fails on an invalid signature', () async {
       final verified = Nip46Signer(
         connection: connectionTo([relay.url]),
-        publicKey: MockRemoteSigner.publicKey,
+        publicKey: MockRemoteSigner.userPublicKey,
         relayReqs: relayReqs,
         relayPublishes: relayPublishes,
         signerFactory: signerFactory,
@@ -392,7 +403,7 @@ void main() {
       );
       addTearDown(verified.dispose);
       Nip01Event note(String content) => Nip01Event(
-        pubkey: MockRemoteSigner.publicKey,
+        pubkey: MockRemoteSigner.userPublicKey,
         kind: 1,
         content: content,
       );
@@ -402,7 +413,7 @@ void main() {
 
       final other = Bip340.signEvent(
         event: note('other'),
-        privateKey: MockRemoteSigner.privateKey,
+        privateKey: MockRemoteSigner.userPrivateKey,
       );
       remoteSigner.answers['sign_event'] = {
         'result': jsonEncode(signed.copyWith(sig: other.sig).toJson()),
@@ -455,7 +466,7 @@ void main() {
     late Nip46Signer signer;
 
     Nip01Event note(String content) => Nip01Event(
-      pubkey: MockRemoteSigner.publicKey,
+      pubkey: MockRemoteSigner.userPublicKey,
       kind: 1,
       content: content,
     );
@@ -465,7 +476,7 @@ void main() {
       await silentRelay.start();
       signer = Nip46Signer(
         connection: connectionTo([silentRelay.url]),
-        publicKey: MockRemoteSigner.publicKey,
+        publicKey: MockRemoteSigner.userPublicKey,
         relayReqs: relayReqs,
         relayPublishes: relayPublishes,
         signerFactory: signerFactory,
@@ -604,7 +615,7 @@ void main() {
         signer
             .sign(
               Nip01Event(
-                pubkey: MockRemoteSigner.publicKey,
+                pubkey: MockRemoteSigner.userPublicKey,
                 kind: 1,
                 content: 'unheard',
               ),

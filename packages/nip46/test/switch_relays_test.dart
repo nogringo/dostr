@@ -30,12 +30,12 @@ void main() {
     connection = BunkerConnection(
       privateKey:
           '7a8317f947fff0526749e9fe53f79def8eb0afd378c01058f37140cc8732fecc',
-      remotePubkey: MockRemoteSigner.publicKey,
+      remotePubkey: MockRemoteSigner.signerPublicKey,
       relays: [relayA.url],
     );
     signer = Nip46Signer(
       connection: connection,
-      publicKey: MockRemoteSigner.publicKey,
+      publicKey: MockRemoteSigner.userPublicKey,
       relayReqs: RelayReqs(
         relayManager: relayManager,
         eventVerifier: Bip340EventVerifier(),
