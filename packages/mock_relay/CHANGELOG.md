@@ -8,6 +8,7 @@
  - `MockRelay.start` throws when the port of `url` is taken, where it moved to another port and left the url a client already held dead.
  - `MockRemoteSigner` signs for a user whose key is not its own: `publicKey` and `privateKey` become `signerPublicKey`, `signerPrivateKey`, `userPublicKey` and `userPrivateKey`.
  - A NEG-OPEN reconciles against the stored events its filter matches, and a NEG-MSG under an id that is not open gets a NEG-ERR. `negentropyItems` is gone.
+ - A NEG-OPEN or a NEG-MSG whose ranges all match gets a NEG-MSG of the version byte alone, where it went unanswered and left a client that was already in sync to time out.
  - `MockRemoteSigner` listens through `MockRelay.addEventListener`, and leaves `onEvent` to the test.
  - A message the relay cannot read, such as a REQ without an id, an EVENT that is not an event, an unknown verb or a binary frame, gets a NOTICE, where it threw or went unanswered. `received` leaves it out.
  - An EVENT that loses to a newer stored version of it gets an OK false and does not reach `onEvent`, where it got an OK true and did.

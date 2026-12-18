@@ -524,8 +524,8 @@ class MockRelay {
     _answerNegentropy(client, id, payload, items);
   }
 
-  /// A response that is only the version byte means the relay has nothing
-  /// left to say: it is not sent, and the client ends the session.
+  /// A response that is only the version byte is sent too: it is what tells
+  /// the client that every range it sent matches.
   void _answerNegentropy(
     MockRelayClient client,
     String id,
@@ -539,7 +539,6 @@ class MockRelay {
         NegentropyEncoder.hexToBytes(payload),
         items,
       );
-      if (response.length <= 1) return;
       negentropyAnswers++;
       client.send(['NEG-MSG', id, NegentropyEncoder.bytesToHex(response)]);
     } catch (e) {

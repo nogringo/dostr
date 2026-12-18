@@ -694,6 +694,31 @@ void main() {
       expect(result.isComplete, isTrue);
     });
 
+    test('holding all the relay holds completes with nothing', () async {
+      const count = 40;
+      final relay = await startRelay();
+      // enough events for the NEG-OPEN to carry fingerprints
+      for (var i = 0; i < count; i++) {
+        relay.events.add(stored(idOf(i), i));
+      }
+
+      final result = await nip77
+          .reconcile(
+            relayUrl: relay.url,
+            filter: notes,
+            localIds: [
+              (id: onRelay, createdAt: 1000),
+              for (var i = 0; i < count; i++) (id: idOf(i), createdAt: i),
+            ],
+          )
+          .future;
+
+      expect(result.isComplete, isTrue);
+      expect(result.needIds, isEmpty);
+      expect(result.haveIds, isEmpty);
+      expect(relay.received('NEG-MSG'), isEmpty, reason: 'one round ends it');
+    });
+
     test('the streams keep every id for a late listener', () async {
       final relay = await startRelay();
       for (var i = 1; i <= 3; i++) {

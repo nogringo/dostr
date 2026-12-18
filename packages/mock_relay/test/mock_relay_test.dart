@@ -613,6 +613,33 @@ void main() {
       },
     );
 
+    test('ranges that all match get the version byte alone', () async {
+      // enough events for the initial message to carry fingerprints
+      final events = [
+        for (var i = 0; i < 40; i++) note(content: 'note $i', createdAt: i),
+      ];
+      final items = [
+        for (final event in events)
+          NegentropyItem.fromHex(timestamp: event.createdAt, idHex: event.id),
+      ];
+      final relay = await startRelay(events: events);
+      final client = await Client.connect(relay);
+
+      client.send([
+        'NEG-OPEN',
+        'neg',
+        Filter().toJson(),
+        NegentropyEncoder.bytesToHex(
+          NegentropyEncoder.createInitialMessage(items),
+        ),
+      ]);
+      final answer = await client.waitFor((m) => m[0] == 'NEG-MSG');
+
+      expect(NegentropyEncoder.hexToBytes(answer[2] as String), [
+        NegentropyEncoder.protocolVersion,
+      ]);
+    });
+
     test('a NEG-MSG after the NEG-CLOSE gets a NEG-ERR', () async {
       final relay = await startRelay(events: [note()]);
       final client = await Client.connect(relay);
