@@ -1,7 +1,6 @@
 # dostr_mock_relay
 
-A [NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md), [NIP-42](https://github.com/nostr-protocol/nips/blob/master/42.md) and [NIP-77](https://github.com/nostr-protocol/nips/blob/master/77.md) relay on a local port, with a [NIP-46](https://github.com/nostr-protocol/nips/blob/master/46.md) remote signer behind it, for the tests of the Dostr packages.
-It is not published.
+A [NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md), [NIP-42](https://github.com/nostr-protocol/nips/blob/master/42.md) and [NIP-77](https://github.com/nostr-protocol/nips/blob/master/77.md) relay on a local port, with a [NIP-46](https://github.com/nostr-protocol/nips/blob/master/46.md) remote signer behind it, for the tests of Nostr clients.
 
 ```yaml
 dev_dependencies:
@@ -30,7 +29,7 @@ Every socket gets its own AUTH challenge.
 A NEG-OPEN reconciles against the stored events its filter matches.
 
 It refuses an EVENT or an AUTH whose id is not the hash of its payload, or whose signature is not its author's, as a relay does.
-It also refuses an AUTH whose `created_at` is more than ten minutes from now.
+It also refuses an AUTH whose `created_at` is more than ten minutes from now, or whose `relay` tag is not its `url` once normalized as `RelayUrl.tryParse` does.
 A message it cannot read, such as a REQ without an id or without a filter, or a binary frame, gets a NOTICE.
 Pass `verifySignature` to replace the BIP-340 check, for tests that sign with a fake signature.
 The events a test gives it, through `start`, `publish` or `events`, are stored as they are, so it can serve a forged one.

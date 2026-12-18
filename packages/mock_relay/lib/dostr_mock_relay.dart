@@ -1,5 +1,5 @@
 /// A NIP-01, NIP-42 and NIP-77 relay on a local port, and a NIP-46 remote
-/// signer behind it, for the tests of the Dostr packages.
+/// signer behind it, for the tests of Nostr clients.
 ///
 /// ```dart
 /// final relay = MockRelay(requireAuthForRequests: true);

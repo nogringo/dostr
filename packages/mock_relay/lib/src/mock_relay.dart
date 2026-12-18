@@ -12,6 +12,7 @@ import 'package:dostr_relay_url/dostr_relay_url.dart';
 /// A NIP-01, NIP-42 and NIP-77 relay on a local port. It checks the id and
 /// the signature of what a client sends, not of the events a test gives it.
 class MockRelay {
+  /// [port] is the port of [url]. Null picks one nothing listens on.
   MockRelay({
     this.name,
     int? port,
@@ -127,6 +128,7 @@ class MockRelay {
   RelayUrl get url =>
       RelayUrl.parse('ws://127.0.0.1:${_port ??= _reservePort()}');
 
+  /// the sockets of [clients] that are still open
   Iterable<MockRelayClient> get openClients => clients.where((c) => !c.closed);
 
   /// the NIP-11 document served to a GET that accepts `application/nostr+json`
@@ -148,6 +150,7 @@ class MockRelay {
     for (final message in received('EVENT')) Nip01Event.fromJson(message[1]),
   ];
 
+  /// subscriptions that are live on the open sockets
   int get activeSubscriptionCount => openClients.fold(
     0,
     (count, client) => count + client.subscriptions.length,
@@ -213,6 +216,8 @@ class MockRelay {
     }
   }
 
+  /// Stops listening and closes every open socket. [events] and [clients]
+  /// stay, and a new [start] listens on the same [url].
   Future<void> stop() async {
     // stops accepting first: a client reconnecting on its own between the two
     // would survive the stop
@@ -231,6 +236,7 @@ class MockRelay {
   void addEventListener(void Function(Nip01Event event) listener) =>
       _eventListeners.add(listener);
 
+  /// sends [message] to every open socket, as it is
   void sendToAll(List<dynamic> message) {
     for (final client in openClients) {
       client.send(message);
@@ -493,7 +499,7 @@ class MockRelay {
         _invalid(event) ??
         (event.kind == 22242 &&
                 event.getFirstTag('challenge') == client.challenge &&
-                event.getFirstTag('relay') == url &&
+                _isThisRelay(event.getFirstTag('relay')) &&
                 _isRecent(event)
             ? null
             : 'invalid: bad AUTH');
@@ -503,6 +509,10 @@ class MockRelay {
     }
     client.send(['OK', event.id, invalid == null, invalid ?? '']);
   }
+
+  /// NIP-42 lets a relay normalize the url of the `relay` tag
+  bool _isThisRelay(String? relay) =>
+      relay != null && RelayUrl.tryParse(relay) == url;
 
   /// NIP-42: within about ten minutes of now
   static bool _isRecent(Nip01Event event) =>

@@ -792,6 +792,22 @@ void main() {
       expect(relay.acceptedAuths, 0);
     });
 
+    test('an AUTH for the url of the relay written another way does', () async {
+      final relay = await start(MockRelay(challengeOnConnect: true));
+      final client = await Client.connect(relay);
+
+      final ok = await client.authenticate(
+        relay,
+        (tags) => auth([
+          ['relay', '${relay.url.replaceFirst('ws', 'WS')}/'],
+          tags[1],
+        ]),
+      );
+
+      expect(ok[2], isTrue);
+      expect(relay.acceptedAuths, 1);
+    });
+
     test('an AUTH gets no OK while answerAuth is false', () async {
       final relay = await start(
         MockRelay(challengeOnConnect: true, answerAuth: false),
