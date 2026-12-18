@@ -155,7 +155,7 @@ class _BlossomMediaPageState extends State<BlossomMediaPage> {
     try {
       const serverUrls = ["https://nostr.download", "https://cdn.hzrd149.com"];
       // a browser has no file paths: the picked file is read as a stream there
-      final stream = filePath == null
+      final upload = filePath == null
           ? _files.uploadFromStream(
               openRead: file.readAsByteStream,
               contentLength: await file.length(),
@@ -163,31 +163,29 @@ class _BlossomMediaPageState extends State<BlossomMediaPage> {
             )
           : _files.uploadFromFile(filePath: filePath, serverUrls: serverUrls);
 
-      await for (final progress in stream) {
+      await for (final progress in upload.progress) {
         setState(() {
           _uploadProgress = progress.progress;
         });
+      }
 
-        // Check if upload is complete
-        if (progress.isComplete) {
-          final successfulUploads = progress.completedUploads
-              .where((r) => r.success && r.descriptor != null)
-              .toList();
+      final results = await upload.done;
+      final successfulUploads = results
+          .where((r) => r.success && r.descriptor != null)
+          .toList();
 
-          if (successfulUploads.isNotEmpty) {
-            final descriptor = successfulUploads.first.descriptor!;
-            setState(() {
-              _uploadedSha256 = descriptor.sha256;
-              _uploadedUrl = descriptor.url;
-            });
-          } else {
-            setState(() {
-              _uploadError = progress.completedUploads
-                  .map((r) => '${r.serverUrl}: ${r.error}')
-                  .join('\n');
-            });
-          }
-        }
+      if (successfulUploads.isNotEmpty) {
+        final descriptor = successfulUploads.first.descriptor!;
+        setState(() {
+          _uploadedSha256 = descriptor.sha256;
+          _uploadedUrl = descriptor.url;
+        });
+      } else {
+        setState(() {
+          _uploadError = results
+              .map((r) => '${r.serverUrl}: ${r.error}')
+              .join('\n');
+        });
       }
     } catch (e) {
       setState(() {

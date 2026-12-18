@@ -12,6 +12,14 @@ import 'body_upload.dart';
 /// person, and a server could send one without end
 const _refusalBodyLimit = 64 * 1024;
 
+/// how much of an answer that describes a blob, or what a server takes, is
+/// read: a server could send one without end too
+const _answerBodyLimit = 64 * 1024;
+
+/// how much of a list of blobs is read, which a server without pages sends
+/// whole
+const _listBodyLimit = 16 * 1024 * 1024;
+
 bool _isSuccessStatus(int statusCode) => statusCode >= 200 && statusCode < 300;
 
 HttpRequestException _failure(String method, http.Response response, Uri url) =>
@@ -36,6 +44,61 @@ Stream<List<int>> _atMost(
     if (received > maxBytes) throw tooLarge();
     yield chunk;
   }
+}
+
+/// [body], failing with [stalled] once nothing of it came for [timeout] while
+/// it was being read, which stops reading it. A listener that pauses is not
+/// waited on.
+Stream<List<int>> _keptComing(
+  Stream<List<int>> body,
+  Duration timeout,
+  Object Function() stalled,
+) {
+  late final StreamController<List<int>> read;
+  late final StreamSubscription<List<int>> reading;
+  Timer? silence;
+  var gaveUp = false;
+
+  void wait() {
+    silence?.cancel();
+    silence = Timer(timeout, () {
+      gaveUp = true;
+      read.addError(stalled());
+      unawaited(reading.cancel());
+      unawaited(read.close());
+    });
+  }
+
+  read = StreamController(
+    onListen: () {
+      reading = body.listen(
+        (chunk) {
+          wait();
+          read.add(chunk);
+        },
+        onError: read.addError,
+        onDone: () {
+          silence?.cancel();
+          unawaited(read.close());
+        },
+      );
+      wait();
+    },
+    onPause: () {
+      silence?.cancel();
+      reading.pause();
+    },
+    onResume: () {
+      reading.resume();
+      wait();
+    },
+    onCancel: () {
+      silence?.cancel();
+      // a body that stalled may never say it was cancelled either
+      return gaveUp ? null : reading.cancel();
+    },
+  );
+  return read.stream;
 }
 
 /// a body whose bytes do not match its charset must not hide the error
@@ -103,9 +166,11 @@ class _StreamedResponse extends http.StreamedResponse {
 ///
 /// A request that only asks, such as a `GET` or a `HEAD`, fails with a
 /// [TimeoutException] when the server sent no answer within the
-/// `responseTimeout`. The answer may then take as long as it needs to come
-/// whole. With a `maxBytes`, a body that holds more fails with a
-/// [BlossomBlobTooLargeException].
+/// `responseTimeout`. An answer may then take as long as it needs to come
+/// whole, but fails the same once nothing of it came for that long. With a
+/// `maxBytes`, a body that holds more fails with a
+/// [BlossomBlobTooLargeException], and an answer that is not a blob never
+/// holds more than [_answerBodyLimit].
 class BlossomHttp {
   final http.Client _client;
   final BodyUpload? _bodyUpload;
@@ -180,6 +245,26 @@ class BlossomHttp {
     }
   }
 
+  /// [response] with a body that fails with a [TimeoutException] once the
+  /// server sent nothing of it for the response timeout. [abort] then ends
+  /// the request.
+  http.StreamedResponse _alive(
+    http.StreamedResponse response,
+    String method,
+    Uri url,
+    Completer<void> abort,
+  ) {
+    final timeout = _responseTimeout;
+    if (timeout == null) return response;
+    return _StreamedResponse(
+      _keptComing(response.stream, timeout, () {
+        _abort(abort);
+        return TimeoutException('$method $url stopped answering', timeout);
+      }),
+      response,
+    );
+  }
+
   /// The refusal [response] is, with no more than [_refusalBodyLimit] of its
   /// body.
   Future<HttpRequestException> _refusal(
@@ -188,10 +273,14 @@ class BlossomHttp {
     http.StreamedResponse response,
   ) async {
     final body = BytesBuilder(copy: false);
-    await for (final chunk in response.stream) {
-      final room = _refusalBodyLimit - body.length;
-      body.add(chunk.length > room ? chunk.sublist(0, room) : chunk);
-      if (body.length >= _refusalBodyLimit) break;
+    try {
+      await for (final chunk in response.stream) {
+        final room = _refusalBodyLimit - body.length;
+        body.add(chunk.length > room ? chunk.sublist(0, room) : chunk);
+        if (body.length >= _refusalBodyLimit) break;
+      }
+    } on TimeoutException {
+      // the status says what was refused, whatever became of the body
     }
     return _failure(
       method,
@@ -205,22 +294,29 @@ class BlossomHttp {
     );
   }
 
-  /// [response] with a body that takes [maxBytes] at most: it fails with a
-  /// [BlossomBlobTooLargeException] at once when the server says it holds
-  /// more, or once it does. [abort] then ends the request.
+  /// [response] with a body that takes [maxBytes] at most: it fails at once
+  /// when the server says it holds more, or once it does, with a
+  /// [BlossomBlobTooLargeException] when the body is a [blob] and with a
+  /// [http.ClientException] otherwise. [abort] then ends the request.
   http.StreamedResponse _capped(
     http.StreamedResponse response,
     int maxBytes,
     Uri url,
-    Completer<void> abort,
-  ) {
-    BlossomBlobTooLargeException tooLarge([int? contentLength]) {
+    Completer<void> abort, {
+    bool blob = true,
+  }) {
+    Object tooLarge([int? contentLength]) {
       _abort(abort);
-      return BlossomBlobTooLargeException(
-        url: url,
-        maxBytes: maxBytes,
-        contentLength: contentLength,
-      );
+      return blob
+          ? BlossomBlobTooLargeException(
+              url: url,
+              maxBytes: maxBytes,
+              contentLength: contentLength,
+            )
+          : http.ClientException(
+              'The answer holds more than $maxBytes bytes',
+              url,
+            );
     }
 
     final contentLength = response.contentLength;
@@ -239,9 +335,11 @@ class BlossomHttp {
     Map<String, String> headers = const {},
     String? body,
     bool timed = true,
+    bool blob = false,
     int? maxBytes,
     Future<void>? abortTrigger,
   }) async {
+    final limit = blob ? maxBytes : maxBytes ?? _answerBodyLimit;
     final abort = _abortOn(abortTrigger);
     final request = http.AbortableRequest(
       method,
@@ -252,12 +350,19 @@ class BlossomHttp {
 
     _pending.add(abort);
     try {
-      final response = await _answer(request, abort, timed: timed);
+      final response = _alive(
+        await _answer(request, abort, timed: timed),
+        method,
+        url,
+        abort,
+      );
       if (!_isSuccessStatus(response.statusCode)) {
         throw await _refusal(method, url, response);
       }
       return await http.Response.fromStream(
-        maxBytes == null ? response : _capped(response, maxBytes, url, abort),
+        limit == null
+            ? response
+            : _capped(response, limit, url, abort, blob: blob),
       );
     } finally {
       _pending.remove(abort);
@@ -308,6 +413,7 @@ class BlossomHttp {
     Future<void>? abortTrigger,
   }) => _send('OPTIONS', url, abortTrigger: abortTrigger);
 
+  /// Gets a blob, or whatever [url] serves, of [maxBytes] at most.
   Future<http.Response> get({
     required Uri url,
     Map<String, String> headers = const {},
@@ -317,7 +423,21 @@ class BlossomHttp {
     'GET',
     url,
     headers: headers,
+    blob: true,
     maxBytes: maxBytes,
+    abortTrigger: abortTrigger,
+  );
+
+  /// Gets a list of blobs, of which [_listBodyLimit] is read at most.
+  Future<http.Response> getList({
+    required Uri url,
+    Map<String, String> headers = const {},
+    Future<void>? abortTrigger,
+  }) => _send(
+    'GET',
+    url,
+    headers: headers,
+    maxBytes: _listBodyLimit,
     abortTrigger: abortTrigger,
   );
 
@@ -330,8 +450,8 @@ class BlossomHttp {
   /// Uploads [body] without loading it into memory: the body is read as the
   /// connection sends it, or handed to the browser chunk by chunk. The upload
   /// starts on listen, and cancelling the subscription aborts it. The last
-  /// [UploadProgress] carries the response. Nothing times it: the answer
-  /// comes once the body went out, however long that takes.
+  /// [UploadProgress] carries the response. Nothing times the wait for it:
+  /// the answer comes once the body went out, however long that takes.
   Stream<UploadProgress> putStream({
     required Uri url,
     required Stream<List<int>> body,
@@ -365,7 +485,11 @@ class BlossomHttp {
             headers: headers,
             abort: abort.future,
             onSent: sent,
+            maxAnswerBytes: _answerBodyLimit,
           );
+          if (!_isSuccessStatus(response.statusCode)) {
+            throw _failure('PUT', response, url);
+          }
         } else {
           final request =
               _UploadRequest(
@@ -379,12 +503,13 @@ class BlossomHttp {
                 )
                 ..headers.addAll(headers)
                 ..contentLength = contentLength;
+          final answer = _alive(await _client.send(request), 'PUT', url, abort);
+          if (!_isSuccessStatus(answer.statusCode)) {
+            throw await _refusal('PUT', url, answer);
+          }
           response = await http.Response.fromStream(
-            await _client.send(request),
+            _capped(answer, _answerBodyLimit, url, abort, blob: false),
           );
-        }
-        if (!_isSuccessStatus(response.statusCode)) {
-          throw _failure('PUT', response, url);
         }
         progress.add(
           UploadProgress(
@@ -431,7 +556,12 @@ class BlossomHttp {
     _pending.add(abort);
     final http.StreamedResponse response;
     try {
-      final answer = await _answer(request, abort, timed: true);
+      final answer = _alive(
+        await _answer(request, abort, timed: true),
+        'GET',
+        url,
+        abort,
+      );
       if (!_isSuccessStatus(answer.statusCode)) {
         throw await _refusal('GET', url, answer);
       }
@@ -442,6 +572,9 @@ class BlossomHttp {
       _pending.remove(abort);
       rethrow;
     }
+
+    // one that is never listened to is done with once it is aborted
+    unawaited(abort.future.whenComplete(() => _pending.remove(abort)));
 
     late final StreamController<List<int>> body;
     body = StreamController(

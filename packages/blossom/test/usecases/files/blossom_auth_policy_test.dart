@@ -41,10 +41,12 @@ void main() {
   tearDown(() async => server.stop());
 
   Future<String> seed(String content) async {
-    final uploaded = await client.uploadBlob(
-      data: Uint8List.fromList(utf8.encode(content)),
-      serverUrls: [serverUrl],
-    );
+    final uploaded = await client
+        .uploadBlob(
+          data: Uint8List.fromList(utf8.encode(content)),
+          serverUrls: [serverUrl],
+        )
+        .done;
     expect(uploaded.first.success, true);
     server.clearRequests();
     return uploaded.first.descriptor!.sha256;
@@ -108,7 +110,7 @@ void main() {
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       expect(
         server.requests.single.authExpiration,
-        inInclusiveRange(now, now + Blossom.defaultAuthExpiration.inSeconds),
+        inInclusiveRange(now, now + defaultBlossomAuthExpiration.inSeconds),
       );
     });
 
@@ -193,11 +195,13 @@ void main() {
       () async {
         final data = Uint8List.fromList(utf8.encode('mine to attribute'));
 
-        await client.uploadBlob(
-          data: data,
-          serverUrls: [serverUrl],
-          auth: AuthPolicy.require(other),
-        );
+        await client
+            .uploadBlob(
+              data: data,
+              serverUrls: [serverUrl],
+              auth: AuthPolicy.require(other),
+            )
+            .done;
 
         final puts = server.requests.where((r) => r.method == 'PUT').toList();
         expect(puts.single.authPubkey, other.publicKey);
@@ -208,11 +212,13 @@ void main() {
     test('under never() sends no authorization at all', () async {
       final data = Uint8List.fromList(utf8.encode('anonymous upload'));
 
-      await client.uploadBlob(
-        data: data,
-        serverUrls: [serverUrl],
-        auth: const AuthPolicy.never(),
-      );
+      await client
+          .uploadBlob(
+            data: data,
+            serverUrls: [serverUrl],
+            auth: const AuthPolicy.never(),
+          )
+          .done;
 
       expect(server.countRequests(method: 'PUT', hasAuth: true), 0);
     });
@@ -243,10 +249,9 @@ void main() {
       final url = 'http://localhost:${refusing.port}';
       final data = Uint8List.fromList(utf8.encode('a' * 64));
 
-      final uploaded = await refusingClient.uploadBlob(
-        data: data,
-        serverUrls: [url],
-      );
+      final uploaded = await refusingClient
+          .uploadBlob(data: data, serverUrls: [url])
+          .done;
       final sha256 = uploaded.first.descriptor!.sha256;
       refusing.clearRequests();
       refusing.requireAuthForReads = true;

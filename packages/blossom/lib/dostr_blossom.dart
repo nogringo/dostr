@@ -11,6 +11,7 @@
 library;
 
 export 'package:dostr_blossom_url/dostr_blossom_url.dart';
+export 'src/config/blossom_defaults.dart';
 export 'src/domain_layer/entities/blob_upload_progress.dart';
 export 'src/domain_layer/entities/blossom_authorization.dart';
 export 'src/domain_layer/entities/blossom_blob_too_large_exception.dart';
@@ -24,6 +25,7 @@ export 'src/domain_layer/entities/blossom_uri.dart';
 export 'src/domain_layer/entities/file_hash_progress.dart';
 export 'src/domain_layer/entities/http_request_exception.dart';
 export 'src/domain_layer/repositories/blossom_repository.dart';
+export 'src/domain_layer/usecases/files/blob_upload.dart';
 export 'src/domain_layer/usecases/files/blossom.dart';
 export 'src/domain_layer/usecases/files/blossom_exceptions.dart';
 export 'src/domain_layer/usecases/files/files.dart';

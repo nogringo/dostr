@@ -11,6 +11,6 @@ class FileHashProgress {
     this.hash,
   });
 
+  /// how far the hashing went, from 0 to 1
   double get progress => totalBytes > 0 ? processedBytes / totalBytes : 0;
-  double get percentage => progress * 100;
 }

@@ -63,10 +63,9 @@ void main() {
   test('an upload goes to PUT /<sha256> on a server that takes it', () async {
     final servers = _Servers(allow: _everyMethod);
 
-    final results = await servers.blossom.uploadBlob(
-      data: _blob,
-      serverUrls: ['https://a.example'],
-    );
+    final results = await servers.blossom
+        .uploadBlob(data: _blob, serverUrls: ['https://a.example'])
+        .done;
 
     expect(results.single.success, isTrue);
     expect(servers.sent, ['OPTIONS a.example/$_hash', 'PUT a.example/$_hash']);
@@ -78,10 +77,9 @@ void main() {
       'which names the blob in X-SHA-256', () async {
     final servers = _Servers();
 
-    await servers.blossom.uploadBlob(
-      data: _blob,
-      serverUrls: ['https://a.example'],
-    );
+    await servers.blossom
+        .uploadBlob(data: _blob, serverUrls: ['https://a.example'])
+        .done;
 
     expect(servers.sent, ['OPTIONS a.example/$_hash', 'PUT a.example/upload']);
     expect(servers.requests.last.headers['x-sha-256'], _hash);
@@ -90,10 +88,9 @@ void main() {
   test('a method one of the two lists leaves out is not supported', () async {
     final servers = _Servers(allow: _everyMethod, cors: 'GET, HEAD, OPTIONS');
 
-    await servers.blossom.uploadBlob(
-      data: _blob,
-      serverUrls: ['https://a.example'],
-    );
+    await servers.blossom
+        .uploadBlob(data: _blob, serverUrls: ['https://a.example'])
+        .done;
 
     expect(servers.sent.last, 'PUT a.example/upload');
   });
@@ -102,10 +99,9 @@ void main() {
     final servers = _Servers(allow: _everyMethod);
 
     for (var i = 0; i < 2; i++) {
-      await servers.blossom.uploadBlob(
-        data: _blob,
-        serverUrls: ['https://a.example'],
-      );
+      await servers.blossom
+          .uploadBlob(data: _blob, serverUrls: ['https://a.example'])
+          .done;
     }
 
     expect(servers.sent.where((request) => request.startsWith('OPTIONS')), [
@@ -138,9 +134,13 @@ void main() {
       signerFactory: const Bip340SignerFactory(),
     );
 
-    await blossom.uploadBlob(data: _blob, serverUrls: ['https://a.example']);
+    await blossom
+        .uploadBlob(data: _blob, serverUrls: ['https://a.example'])
+        .done;
     busy = false;
-    await blossom.uploadBlob(data: _blob, serverUrls: ['https://a.example']);
+    await blossom
+        .uploadBlob(data: _blob, serverUrls: ['https://a.example'])
+        .done;
 
     expect(sent, [
       'OPTIONS /$_hash',
@@ -186,10 +186,12 @@ void main() {
     () async {
       final servers = _Servers(allow: _everyMethod);
 
-      await servers.blossom.uploadBlob(
-        data: _blob,
-        serverUrls: ['https://a.example', 'https://b.example'],
-      );
+      await servers.blossom
+          .uploadBlob(
+            data: _blob,
+            serverUrls: ['https://a.example', 'https://b.example'],
+          )
+          .done;
 
       expect(servers.sent.where((request) => !request.startsWith('OPTIONS')), [
         'PUT a.example/$_hash',
@@ -203,11 +205,13 @@ void main() {
     () async {
       final servers = _Servers(allow: _everyMethod);
 
-      await servers.blossom.uploadBlob(
-        data: _blob,
-        serverUrls: ['https://a.example'],
-        serverMediaOptimisation: true,
-      );
+      await servers.blossom
+          .uploadBlob(
+            data: _blob,
+            serverUrls: ['https://a.example'],
+            serverMediaOptimisation: true,
+          )
+          .done;
 
       expect(servers.sent, ['PUT a.example/media']);
       expect(servers.requests.single.headers['x-sha-256'], _hash);
@@ -236,13 +240,15 @@ void main() {
     test(
       'an upload is stored by the first and mirrored by the second',
       () async {
-        final results = await blossom.uploadBlob(
-          data: _blob,
-          serverUrls: [
-            'http://localhost:$_firstPort',
-            'http://localhost:$_secondPort',
-          ],
-        );
+        final results = await blossom
+            .uploadBlob(
+              data: _blob,
+              serverUrls: [
+                'http://localhost:$_firstPort',
+                'http://localhost:$_secondPort',
+              ],
+            )
+            .done;
 
         expect(results.map((result) => result.success), [true, true]);
         expect(results.map((result) => result.statusCode), [201, 201]);
@@ -263,11 +269,13 @@ void main() {
     );
 
     test('a hash that is not that of the body is refused', () async {
-      final results = await blossom.uploadBlob(
-        data: _blob,
-        serverUrls: ['http://localhost:$_firstPort'],
-        precomputedSha256: 'ab' * 32,
-      );
+      final results = await blossom
+          .uploadBlob(
+            data: _blob,
+            serverUrls: ['http://localhost:$_firstPort'],
+            precomputedSha256: 'ab' * 32,
+          )
+          .done;
 
       expect(results.single.success, isFalse);
       expect(results.single.statusCode, 409);

@@ -8,7 +8,9 @@ import 'package:crypto/crypto.dart';
 /// upload it took looked like.
 ///
 /// In the `stalled` [mode] it never reads the body of an upload, and in the
-/// `full` one it refuses every upload with a 413.
+/// `full` one it refuses every upload with a 413. In the `verbose` one that
+/// refusal has a body of 1 MiB, and in the `endless` one it answers every
+/// upload with 200 and such a body.
 Future<void> hybridMain(dynamic channel, Object? mode) async {
   final blobs = <String, Uint8List>{};
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -38,6 +40,15 @@ Future<void> hybridMain(dynamic channel, Object? mode) async {
         response
           ..statusCode = HttpStatus.requestEntityTooLarge
           ..headers.set('x-reason', 'The server is full');
+      case 'PUT' when path == '/upload' && mode == 'verbose':
+        await request.drain<void>();
+        response
+          ..statusCode = HttpStatus.requestEntityTooLarge
+          ..headers.set('x-reason', 'The server is full')
+          ..add(Uint8List(1024 * 1024));
+      case 'PUT' when path == '/upload' && mode == 'endless':
+        await request.drain<void>();
+        response.add(Uint8List(1024 * 1024));
       case 'PUT' when path == '/upload':
         final body = BytesBuilder(copy: false);
         await request.forEach(body.add);

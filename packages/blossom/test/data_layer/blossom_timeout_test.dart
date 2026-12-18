@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -23,13 +24,31 @@ final _descriptor = jsonEncode({
 
 /// Servers of which `silent.example` never answers, `unsure.example` never
 /// answers an `OPTIONS`, `slow.example` answers after [_slow], and any other
-/// at once. A `GET` is answered with [_blob],
-/// its second half [tail] after the first, and a write with [_descriptor].
+/// at once. A `GET` is answered with [_blob] in two halves, [pieces] when
+/// given, with [gap] before each one but the first, and a write with
+/// [_descriptor].
+///
+/// `stalling.example` sends the first piece of its answer and nothing more,
+/// to a `GET` as to a write, and `vague.example` refuses with a 404 whose
+/// body does the same.
 class _Servers {
-  final Duration? tail;
+  final int pieces;
+  final Duration? gap;
   final requests = <String>[];
 
-  _Servers({this.tail});
+  _Servers({this.pieces = 2, this.gap});
+
+  Stream<List<int>> _body(List<int> bytes, {required bool stalls}) async* {
+    final size = (bytes.length / pieces).ceil();
+    for (var start = 0; start < bytes.length; start += size) {
+      if (start > 0) {
+        if (stalls) await Completer<void>().future;
+        if (gap case final gap?) await Future<void>.delayed(gap);
+      }
+      final end = start + size;
+      yield bytes.sublist(start, end > bytes.length ? bytes.length : end);
+    }
+  }
 
   late final client = MockClient.streaming((request, _) async {
     final host = request.url.host;
@@ -43,15 +62,17 @@ class _Servers {
     if (request.method == 'OPTIONS') {
       return http.StreamedResponse(const Stream.empty(), 404);
     }
+    final stalls = host == 'stalling.example' || host == 'vague.example';
     if (request.method != 'GET') {
-      return http.StreamedResponse(Stream.value(utf8.encode(_descriptor)), 201);
+      return http.StreamedResponse(
+        _body(utf8.encode(_descriptor), stalls: stalls),
+        201,
+      );
     }
-    final half = _blob.length ~/ 2;
-    return http.StreamedResponse(() async* {
-      yield _blob.sublist(0, half);
-      if (tail case final tail?) await Future<void>.delayed(tail);
-      yield _blob.sublist(half);
-    }(), 200);
+    return http.StreamedResponse(
+      _body(_blob, stalls: stalls),
+      host == 'vague.example' ? 404 : 200,
+    );
   });
 
   Blossom blossom({Duration? responseTimeout = _timeout}) => Blossom(
@@ -92,10 +113,120 @@ void main() {
 
   test('a blob may take longer than the timeout to come whole', () async {
     final blob = await _Servers(
-      tail: _slow,
+      pieces: 8,
+      gap: const Duration(milliseconds: 10),
     ).blossom().getBlob(sha256: _hash, serverUrls: ['https://b.example']);
 
     expect(blob.data, _blob);
+  });
+
+  test('a read moves on from a server that stops answering', () async {
+    final servers = _Servers();
+
+    final blob = await servers.blossom().getBlob(
+      sha256: _hash,
+      serverUrls: ['https://stalling.example', 'https://b.example'],
+    );
+
+    expect(blob.data, _blob);
+    expect(servers.requests, ['GET stalling.example', 'GET b.example']);
+  });
+
+  test('a server that stops answering failed with a timeout', () async {
+    await expectLater(
+      _Servers().blossom().getBlob(
+        sha256: _hash,
+        serverUrls: ['https://stalling.example'],
+      ),
+      throwsA(
+        isA<BlossomRequestException>().having(
+          (e) => e.errors.values.single,
+          'error',
+          isA<TimeoutException>().having((e) => e.duration, 'after', _timeout),
+        ),
+      ),
+    );
+  });
+
+  test(
+    'a stream ends with a timeout once its server stops answering',
+    () async {
+      final stream = await _Servers().blossom().getBlobStream(
+        sha256: _hash,
+        serverUrls: ['https://stalling.example'],
+      );
+
+      final chunks = <List<int>>[];
+      await expectLater(
+        stream.data.forEach(chunks.add),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(chunks.single, _blob.sublist(0, _blob.length ~/ 2));
+    },
+  );
+
+  test('a stream nobody reads for a while is not timed meanwhile', () async {
+    final stream = await _Servers().blossom().getBlobStream(
+      sha256: _hash,
+      serverUrls: ['https://b.example'],
+    );
+
+    final chunks = <int>[];
+    final done = Completer<void>();
+    late final StreamSubscription<Uint8List> reading;
+    reading = stream.data.listen(
+      (chunk) {
+        if (chunks.isEmpty) reading.pause(Future<void>.delayed(_slow));
+        chunks.addAll(chunk);
+      },
+      onError: done.completeError,
+      onDone: done.complete,
+    );
+    await done.future;
+
+    expect(chunks, _blob);
+  });
+
+  test('a download to a file moves on from a server that stops answering, '
+      'and saves nothing of it', () async {
+    final directory = await Directory.systemTemp.createTemp('blossom_stall');
+    addTearDown(() => directory.delete(recursive: true));
+    final path = '${directory.path}/blob';
+
+    await _Servers().blossom().downloadBlobToFile(
+      sha256: _hash,
+      outputPath: path,
+      serverUrls: ['https://stalling.example', 'https://b.example'],
+    );
+
+    expect(await File(path).readAsBytes(), _blob);
+    expect(await directory.list().length, 1);
+  });
+
+  test('a refusal whose body stops coming keeps its status', () async {
+    await expectLater(
+      _Servers().blossom().getBlob(
+        sha256: _hash,
+        serverUrls: ['https://vague.example'],
+      ),
+      throwsA(
+        isA<BlossomRequestException>().having(
+          (e) => e.notFound,
+          'notFound',
+          isTrue,
+        ),
+      ),
+    );
+  });
+
+  test('an upload whose answer stops coming failed', () async {
+    final results = await _Servers()
+        .blossom()
+        .uploadBlob(data: _blob, serverUrls: ['https://stalling.example'])
+        .done;
+
+    expect(results.single.success, isFalse);
+    expect(results.single.error, contains('TimeoutException'));
   });
 
   test('a stream and a check move on from a silent server too', () async {
@@ -126,10 +257,10 @@ void main() {
   });
 
   test('an upload waits past the timeout for its answer', () async {
-    final results = await _Servers().blossom().uploadBlob(
-      data: _blob,
-      serverUrls: ['https://slow.example'],
-    );
+    final results = await _Servers()
+        .blossom()
+        .uploadBlob(data: _blob, serverUrls: ['https://slow.example'])
+        .done;
 
     expect(results.single.success, isTrue);
   });
@@ -146,10 +277,10 @@ void main() {
   test('an upload goes to a server that never said what it takes', () async {
     final servers = _Servers();
 
-    final results = await servers.blossom().uploadBlob(
-      data: _blob,
-      serverUrls: ['https://unsure.example'],
-    );
+    final results = await servers
+        .blossom()
+        .uploadBlob(data: _blob, serverUrls: ['https://unsure.example'])
+        .done;
 
     expect(results.single.success, isTrue);
     expect(servers.requests, ['OPTIONS unsure.example', 'PUT unsure.example']);

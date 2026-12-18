@@ -2,13 +2,13 @@ import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 import 'package:dostr_signer/dostr_signer.dart';
 import 'package:http/http.dart' show RequestAbortedException;
 
-import '../../entities/blob_upload_progress.dart';
 import '../../entities/blossom_blob_too_large_exception.dart';
 import '../../entities/blossom_blobs.dart';
 import '../../entities/blossom_file.dart';
 import '../../entities/blossom_request_exception.dart';
 import '../../entities/blossom_strategies.dart';
 import '../../entities/blossom_uri.dart';
+import 'blob_upload.dart';
 import 'blossom.dart';
 import 'blossom_exceptions.dart';
 
@@ -124,13 +124,14 @@ class Files {
     });
   }
 
-  /// Uploads [file], and says how each server answered. The parameters are
+  /// Uploads [file]: the [BlobUpload] says how each server answered once it
+  /// is [BlobUpload.done], and where it stands meanwhile. The parameters are
   /// those of [Blossom.uploadBlob].
   ///
   /// Without [serverUrls], it goes to the logged-in account's server list
-  /// (kind 10063), and throws a [BlossomNoServerListException] when there is
-  /// none.
-  Future<List<BlobUploadResult>> upload({
+  /// (kind 10063), and [BlobUpload.done] fails with a
+  /// [BlossomNoServerListException] when there is none.
+  BlobUpload upload({
     required BlossomFile file,
     List<String>? serverUrls,
     UploadStrategy strategy = UploadStrategy.mirrorAfterSuccess,
@@ -150,12 +151,11 @@ class Files {
     );
   }
 
-  /// Uploads the file at [filePath], and reports the progress, see
-  /// [Blossom.uploadBlobFromFile].
+  /// Uploads the file at [filePath], see [Blossom.uploadBlobFromFile].
   ///
   /// Native platforms only (Windows, macOS, Linux, Android, iOS). In a
   /// browser, use [uploadFromStream].
-  Stream<BlobUploadProgress> uploadFromFile({
+  BlobUpload uploadFromFile({
     required String filePath,
     List<String>? serverUrls,
     String? contentType,
@@ -177,7 +177,7 @@ class Files {
 
   /// Uploads the [contentLength] bytes [openRead] reads, on every platform,
   /// such as a file the app picked, see [Blossom.uploadBlobFromStream].
-  Stream<BlobUploadProgress> uploadFromStream({
+  BlobUpload uploadFromStream({
     required Stream<List<int>> Function() openRead,
     required int contentLength,
     List<String>? serverUrls,

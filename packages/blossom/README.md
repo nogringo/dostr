@@ -78,7 +78,7 @@ When `serverUrls` names no server url it accepts, it reads that list at once.
 Every server url is normalized with `BlossomServerUrl.tryParse`, from [`dostr_blossom_url`](https://pub.dev/packages/dostr_blossom_url), so an operation talks to each server once however the urls spell it, and a trailing slash, as kind `10063` lists often write it, changes nothing.
 A url it refuses is skipped, as if it were not there: one with user info, which can hide the real host, one with a query, or one whose scheme is not `http` or `https`.
 
-The authorization events are signed automatically and are valid for five minutes (`Blossom.defaultAuthExpiration`), or for the `authExpiration` passed to the `Blossom` constructor.
+The authorization events are signed automatically and are valid for five minutes (`defaultBlossomAuthExpiration`), or for the `authExpiration` passed to the `Blossom` constructor.
 An operation that outlives it, such as a large upload sent to one server after the other, signs a new event when a server refuses the expired one.
 
 One operation signs one event, whatever the number of servers.
@@ -102,21 +102,22 @@ final blob = blossom.getBlob(
 cancel.complete(); // the screen showing it closed
 ```
 
-Cancelling the subscription to an upload stream, such as `uploadBlobFromFile`, aborts that upload too.
+An upload also ends with the `abort()` of its `BlobUpload`, see [uploadBlob](#uploadblob).
 `blossom.abortPending()` ends every operation in flight the same way, and the instance stays usable.
 An operation waiting on a signer, on relays or on the `AuthHandler` ends once that wait is over, without sending anything more.
 
 ## Timeouts
 
-A server that sends no answer within `responseTimeout` failed, with a `TimeoutException`, so a read moves on to the next server instead of waiting on a dead one:
+A server that sends nothing for `responseTimeout` failed, with a `TimeoutException`, so a read moves on to the next server instead of waiting on a dead one:
 
 ```dart
 final blossom = Blossom(responseTimeout: Duration(seconds: 5));
 ```
 
-Without it, `Blossom.defaultResponseTimeout` applies (10 seconds).
-It times the wait for the answer to start, not the blob that follows: a large download takes as long as it needs.
-An upload and a mirror are not timed either, since a server answers them once it has the blob.
+Without it, `defaultBlossomResponseTimeout` applies (10 seconds).
+It times the wait for the answer to start, then each wait for more of it, never the answer as a whole: a large download takes as long as it needs while it keeps coming.
+A blob nobody reads for a while, such as a `BlobStream` whose listener paused, is not timed meanwhile.
+The answer to an upload or to a mirror may take any time to start, since a server gives it once it has the blob.
 End those with an `abortTrigger`.
 
 ## HTTP client
@@ -151,12 +152,16 @@ A download takes whatever size the server sends, unless you give it `maxBytes`.
 A server that serves more bytes than that, or says it will, then fails with a `BlossomBlobTooLargeException`, and the same reads move on to the next server.
 Give one to `getBlob` and `Files.download` for a blob nobody vouches for, such as one named in a note: they hold it in memory.
 The body of a refusal is read up to 64 KiB, which is all an `HttpRequestException` keeps of it.
+An answer that is not a blob has its limit too, whatever the call: 64 KiB for one that describes a blob, as an upload or a mirror gets, and 16 MiB for a list of blobs.
+A server that sends more failed.
+In a browser, the refusal of an upload that holds more than 64 KiB comes without its body.
 
 An operation with no server to talk to throws a `BlossomNoServerListException` before sending anything: the user has no server list (kind `10063`), or one without a server url `BlossomServerUrl.tryParse` accepts, or the call named no server url it accepts and no pubkey to read a list for.
 Its `pubkey` says whose list is missing.
 
 Writes report each server in their results instead: `BlobUploadResult` and `BlobDeleteResult` say whether that server succeeded, and why not, with the `statusCode` it answered and the `reason` of its `X-Reason` header.
-A write never throws for a server that failed, not even when they all did, so check `success`.
+A write never fails for a server that failed, not even when they all did, so check `success`.
+An upload gives its results, and the error that kept it from going on when there is one, through the `done` of its `BlobUpload`.
 An upload succeeded only when the server answered with the blob it holds: a 2xx answer that describes no blob, or another blob than the one sent, is a failure.
 
 Every server url these results and exceptions give is a `BlossomServerUrl`, normalized, so it compares equal to the url `BlossomServerUrl.tryParse` makes from any spelling of that server.
@@ -199,10 +204,9 @@ To upload a blob you can delete later, name the account, or give `Blossom` an `a
 ```dart
 final account = accounts.getLoggedAccount()!;
 
-final results = await blossom.uploadBlob(
-  data: bytes,
-  auth: AuthPolicy.require(account),
-);
+final results = await blossom
+    .uploadBlob(data: bytes, auth: AuthPolicy.require(account))
+    .done;
 await blossom.deleteBlob(sha256: hash, auth: AuthPolicy.require(account));
 ```
 
@@ -247,9 +251,9 @@ final json = await files.download(
   url: 'https://example.com/.well-known/nostr.json',
 );
 
-final results = await files.upload(
-  file: BlossomFile(data: bytes, mimeType: 'image/png'),
-);
+final results = await files
+    .upload(file: BlossomFile(data: bytes, mimeType: 'image/png'))
+    .done;
 ```
 
 A url naming a sha256, with or without a file extension (`https://cdn.example.com/<sha256>.pdf`), goes through Blossom.
@@ -285,7 +289,7 @@ A `blossom:` URI names nothing to fetch, so it only ever gives the blob.
 For a `blossom:` URI, that url ends with the extension of the URI.
 An http url whose blob no server has is asked as it is, as `download` fetches it, and is the answer when it can be read, unless `strict: true`.
 
-`upload` takes the same `strategy` as `Blossom.uploadBlob`.
+`upload` takes the same `strategy` as `Blossom.uploadBlob`, and answers the same `BlobUpload`, as `uploadFromFile` and `uploadFromStream` do.
 A `BlossomFile` that already knows its `sha256` is not hashed again.
 `uploadFromFile` and `downloadToFile` stream from and to disk, so a large file is never held whole in memory.
 `uploadFromStream` uploads a file the app picked, on every platform, as `Blossom.uploadBlobFromStream` does.
@@ -298,6 +302,19 @@ It is ignored for a plain url, which is fetched directly.
 ### uploadBlob
 
 Uploads a blob.
+It answers a `BlobUpload` at once, and the upload goes on whether or not anything listens to it:
+
+```dart
+final upload = blossom.uploadBlob(data: bytes);
+upload.progress.listen((progress) => print(progress.progress)); // from 0 to 1
+final results = await upload.done;
+```
+
+`done` completes with how each server answered, or with an error when the upload could not go on, for want of a server or of somebody to sign it.
+`progress` gives the latest `BlobUploadProgress` first, then each one that follows.
+It closes once the upload is over and never ends with an error, which `done` has.
+`abort()` ends the upload as its `abortTrigger` would.
+
 A server that says it takes `PUT /<sha256>` (BUD-13) is sent the blob there, and any other on `PUT /upload` (BUD-02).
 Each server is asked what it takes with an `OPTIONS` request, once an hour.
 With `serverMediaOptimisation`, the `/media` endpoint is used (BUD-05), and the server's hash differs from the original.
@@ -316,7 +333,7 @@ That blob is the server's, so a server that could not mirror it is sent nothing.
 A large `data` is hashed in another isolate, and with the browser's own SHA-256 on the web, so the app stays responsive meanwhile.
 
 ```dart
-Future<List<BlobUploadResult>> uploadBlob({
+BlobUpload uploadBlob({
   required Uint8List data,
   List<String>? serverUrls,
   String? contentType,
@@ -332,11 +349,11 @@ Future<List<BlobUploadResult>> uploadBlob({
 ### uploadBlobFromFile
 
 Reads the file in chunks, so a large file is never held whole in memory.
-Native platforms only: a browser has no file paths, so there it fails with an `UnsupportedError`.
+Native platforms only: a browser has no file paths, so there its `done` fails with an `UnsupportedError`.
 Upload a picked file with `uploadBlobFromStream` instead.
 
 ```dart
-Stream<BlobUploadProgress> uploadBlobFromFile({
+BlobUpload uploadBlobFromFile({
   required String filePath,
   List<String>? serverUrls,
   String? contentType,
@@ -357,7 +374,7 @@ It takes what a file picker gives, such as `PlatformFile.readAsByteStream` of `f
 
 ```dart
 final file = await FilePicker.pickFile();
-final progress = blossom.uploadBlobFromStream(
+final upload = blossom.uploadBlobFromStream(
   openRead: file!.readAsByteStream,
   contentLength: await file.length(),
 );
@@ -367,7 +384,7 @@ final progress = blossom.uploadBlobFromStream(
 Hashing fails with an `ArgumentError` when it reads another length than `contentLength`.
 
 ```dart
-Stream<BlobUploadProgress> uploadBlobFromStream({
+BlobUpload uploadBlobFromStream({
   required Stream<List<int>> Function() openRead,
   required int contentLength,
   List<String>? serverUrls,
@@ -459,6 +476,10 @@ Like `getBlob`, but streams the data in the chunks the server sends, read as you
 The `BlobStream` gives the `mimeType` and the `contentLength` the server announced, and the bytes as `data`.
 The bytes are checked once they were all read, so other bytes end `data` with a `BlossomHashMismatchException` rather than fall back to the next server.
 With `maxBytes`, a server that says it will serve more is moved on from, and `data` ends with a `BlossomBlobTooLargeException` once one that did not say so serves more.
+A server that stops sending ends `data` with a `TimeoutException`, see [Timeouts](#timeouts).
+
+A `BlobStream` holds its connection until `data` was read to the end, its subscription was cancelled or the `abortTrigger` completed.
+Let go of one you will not read after all with `blob.data.listen(null).cancel()`.
 
 ```dart
 final blob = await blossom.getBlobStream(sha256: hash, serverUrls: servers);
@@ -484,7 +505,8 @@ Lists the blobs a pubkey uploaded, as the first server that answers knows them (
 The endpoint is optional and unrecommended, so many servers do not have it.
 
 A `BlobListPage` holds at most `limit` blobs, the latest upload first, and names the server that answered.
-For the next page, give its `nextCursor` as `cursor` and its `serverUrl` as `serverUrls`, since another server would not know the blob the cursor names:
+For the next page, give its `nextCursor` as `cursor` and its `serverUrl` as `serverUrls`, since another server would not know the blob the cursor names.
+A server that knows nothing of pages sends its whole list each time: the page is cut out of it, so this loop ends on such a server too:
 
 ```dart
 var page = await blossom.listBlobs(pubkey: pubkey, limit: 100);

@@ -172,7 +172,9 @@ abstract class BlossomRepository {
   ///
   /// A page holds at most [limit] blobs, the latest upload first, and starts
   /// after the blob whose sha256 is [cursor]. It names the server that
-  /// answered, which the next page is asked from.
+  /// answered, which the next page is asked from. A server that knows
+  /// nothing of pages sends its whole list each time, and the page is cut
+  /// out of it.
   Future<BlobListPage> listBlobs({
     required String pubkey,
     required List<BlossomServerUrl> serverUrls,

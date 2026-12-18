@@ -68,7 +68,7 @@ void main() {
     await expectLater(
       Blossom(
         httpClient: client,
-      ).uploadBlob(data: _blob, serverUrls: [_server]),
+      ).uploadBlob(data: _blob, serverUrls: [_server]).done,
       throwsStateError,
     );
     expect(client.requests, isEmpty);
@@ -78,11 +78,13 @@ void main() {
     final client = _Client();
     final signer = const Bip340SignerFactory().createWithNewKeyPair();
 
-    final results = await Blossom(httpClient: client).uploadBlob(
-      data: _blob,
-      serverUrls: [_server],
-      auth: AuthPolicy.require(signer),
-    );
+    final results = await Blossom(httpClient: client)
+        .uploadBlob(
+          data: _blob,
+          serverUrls: [_server],
+          auth: AuthPolicy.require(signer),
+        )
+        .done;
 
     expect(results.single.success, isTrue);
     expect(client.requests, ['PUT a.example/upload']);

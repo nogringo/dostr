@@ -51,10 +51,12 @@ void main() {
       final testData = Uint8List.fromList(utf8.encode('Hello, File2'));
 
       // Upload
-      final uploadResponse = await client.upload(
-        file: BlossomFile(data: testData, mimeType: 'text/plain'),
-        serverUrls: ['http://localhost:3010'],
-      );
+      final uploadResponse = await client
+          .upload(
+            file: BlossomFile(data: testData, mimeType: 'text/plain'),
+            serverUrls: ['http://localhost:3010'],
+          )
+          .done;
       expect(uploadResponse.first.success, true);
 
       final sha256 = uploadResponse.first.descriptor!.sha256;
@@ -72,10 +74,12 @@ void main() {
       final testData = Uint8List.fromList(utf8.encode('Hello, File2'));
 
       // Upload
-      final uploadResponse = await client.upload(
-        file: BlossomFile(data: testData, mimeType: 'text/plain'),
-        serverUrls: ['http://localhost:3010'],
-      );
+      final uploadResponse = await client
+          .upload(
+            file: BlossomFile(data: testData, mimeType: 'text/plain'),
+            serverUrls: ['http://localhost:3010'],
+          )
+          .done;
       expect(uploadResponse.first.success, true);
 
       final sha256 = uploadResponse.first.descriptor!.sha256;
@@ -97,12 +101,14 @@ void main() {
     });
 
     test('download goes through blossom for a url with an extension', () async {
-      final uploaded = await client.upload(
-        file: BlossomFile(
-          data: Uint8List.fromList(utf8.encode('with extension')),
-        ),
-        serverUrls: ['http://localhost:3011'],
-      );
+      final uploaded = await client
+          .upload(
+            file: BlossomFile(
+              data: Uint8List.fromList(utf8.encode('with extension')),
+            ),
+            serverUrls: ['http://localhost:3011'],
+          )
+          .done;
       final sha256 = uploaded.single.descriptor!.sha256;
 
       // 3010 does not have it, so only the blossom fallback finds it
@@ -131,23 +137,29 @@ void main() {
 
     test('upload trusts the hash a file gives', () async {
       final given = 'b' * 64;
-      await client.upload(
-        file: BlossomFile(
-          data: Uint8List.fromList(utf8.encode('given hash')),
-          sha256: given,
-        ),
-        serverUrls: ['http://localhost:3010'],
-      );
+      await client
+          .upload(
+            file: BlossomFile(
+              data: Uint8List.fromList(utf8.encode('given hash')),
+              sha256: given,
+            ),
+            serverUrls: ['http://localhost:3010'],
+          )
+          .done;
 
       expect(server.requests.single.authX, given);
     });
 
     test('upload follows the strategy it is given', () async {
-      final results = await client.upload(
-        file: BlossomFile(data: Uint8List.fromList(utf8.encode('strategy'))),
-        serverUrls: ['http://localhost:3010', 'http://localhost:3011'],
-        strategy: UploadStrategy.allSimultaneous,
-      );
+      final results = await client
+          .upload(
+            file: BlossomFile(
+              data: Uint8List.fromList(utf8.encode('strategy')),
+            ),
+            serverUrls: ['http://localhost:3010', 'http://localhost:3011'],
+            strategy: UploadStrategy.allSimultaneous,
+          )
+          .done;
 
       expect(results.map((r) => r.success), [true, true]);
       expect(server2.countRequests(method: 'PUT', path: '/upload'), 1);
@@ -167,10 +179,12 @@ void main() {
       final testData = Uint8List.fromList(utf8.encode('check test'));
 
       // Upload
-      final uploadResponse = await client.upload(
-        file: BlossomFile(data: testData, mimeType: 'text/plain'),
-        serverUrls: ['http://localhost:3010'],
-      );
+      final uploadResponse = await client
+          .upload(
+            file: BlossomFile(data: testData, mimeType: 'text/plain'),
+            serverUrls: ['http://localhost:3010'],
+          )
+          .done;
       expect(uploadResponse.first.success, true);
 
       // check
@@ -211,6 +225,7 @@ void main() {
             contentLength: data.length,
             serverUrls: ['http://localhost:3010'],
           )
+          .progress
           .last;
 
       final descriptor = done.completedUploads.single.descriptor!;
@@ -226,10 +241,13 @@ void main() {
 
       // Upload the file
       final uploadResults = <BlobUploadResult>[];
-      await for (final progress in client.uploadFromFile(
-        filePath: testFile.path,
-        serverUrls: ['http://localhost:3010'],
-      )) {
+      await for (final progress
+          in client
+              .uploadFromFile(
+                filePath: testFile.path,
+                serverUrls: ['http://localhost:3010'],
+              )
+              .progress) {
         if (progress.completedUploads.isNotEmpty) {
           uploadResults.addAll(progress.completedUploads);
         }
@@ -254,10 +272,12 @@ void main() {
       final testContent = 'Test content for Files.downloadToFile';
       final testData = Uint8List.fromList(utf8.encode(testContent));
 
-      final uploadResponse = await client.upload(
-        file: BlossomFile(data: testData, mimeType: 'text/plain'),
-        serverUrls: ['http://localhost:3010'],
-      );
+      final uploadResponse = await client
+          .upload(
+            file: BlossomFile(data: testData, mimeType: 'text/plain'),
+            serverUrls: ['http://localhost:3010'],
+          )
+          .done;
       expect(uploadResponse.first.success, true);
 
       final sha256 = uploadResponse.first.descriptor!.sha256;
@@ -286,11 +306,14 @@ void main() {
 
       // Upload the file
       final uploadResults = <BlobUploadResult>[];
-      await for (final progress in client.uploadFromFile(
-        filePath: uploadFile.path,
-        serverUrls: ['http://localhost:3010'],
-        contentType: 'application/octet-stream',
-      )) {
+      await for (final progress
+          in client
+              .uploadFromFile(
+                filePath: uploadFile.path,
+                serverUrls: ['http://localhost:3010'],
+                contentType: 'application/octet-stream',
+              )
+              .progress) {
         if (progress.completedUploads.isNotEmpty) {
           uploadResults.addAll(progress.completedUploads);
         }
@@ -318,10 +341,12 @@ void main() {
       final testContent = 'Authenticated download via Files';
       final testData = Uint8List.fromList(utf8.encode(testContent));
 
-      final uploadResponse = await client.upload(
-        file: BlossomFile(data: testData, mimeType: 'text/plain'),
-        serverUrls: ['http://localhost:3010'],
-      );
+      final uploadResponse = await client
+          .upload(
+            file: BlossomFile(data: testData, mimeType: 'text/plain'),
+            serverUrls: ['http://localhost:3010'],
+          )
+          .done;
       final sha256 = uploadResponse.first.descriptor!.sha256;
 
       // Download with authentication
@@ -345,11 +370,14 @@ void main() {
 
       // Upload with mirror strategy
       List<BlobUploadResult> uploadResults = const [];
-      await for (final progress in client.uploadFromFile(
-        filePath: testFile.path,
-        serverUrls: ['http://localhost:3010', 'http://localhost:3011'],
-        strategy: UploadStrategy.mirrorAfterSuccess,
-      )) {
+      await for (final progress
+          in client
+              .uploadFromFile(
+                filePath: testFile.path,
+                serverUrls: ['http://localhost:3010', 'http://localhost:3011'],
+                strategy: UploadStrategy.mirrorAfterSuccess,
+              )
+              .progress) {
         if (progress.completedUploads.isNotEmpty) {
           uploadResults = progress.completedUploads;
         }
@@ -380,10 +408,12 @@ void main() {
       final testContent = 'Fallback test via Files';
       final testData = Uint8List.fromList(utf8.encode(testContent));
 
-      final uploadResponse = await client.upload(
-        file: BlossomFile(data: testData, mimeType: 'text/plain'),
-        serverUrls: ['http://localhost:3010'],
-      );
+      final uploadResponse = await client
+          .upload(
+            file: BlossomFile(data: testData, mimeType: 'text/plain'),
+            serverUrls: ['http://localhost:3010'],
+          )
+          .done;
       final sha256 = uploadResponse.first.descriptor!.sha256;
 
       // Try to download with fallback servers
@@ -404,10 +434,12 @@ void main() {
       final testContent = 'Direct download test';
       final testData = Uint8List.fromList(utf8.encode(testContent));
 
-      final uploadResponse = await client.upload(
-        file: BlossomFile(data: testData, mimeType: 'text/plain'),
-        serverUrls: ['http://localhost:3010'],
-      );
+      final uploadResponse = await client
+          .upload(
+            file: BlossomFile(data: testData, mimeType: 'text/plain'),
+            serverUrls: ['http://localhost:3010'],
+          )
+          .done;
       final sha256 = uploadResponse.first.descriptor!.sha256;
 
       // Now download using the full URL (non-blossom style)

@@ -100,11 +100,14 @@ void main() {
   test('a large blob is described to the server before it is sent', () async {
     final server = _CheckingServer();
 
-    final results = await server.blossom().uploadBlob(
-      data: _large,
-      contentType: 'application/zip',
-      serverUrls: [_server],
-    );
+    final results = await server
+        .blossom()
+        .uploadBlob(
+          data: _large,
+          contentType: 'application/zip',
+          serverUrls: [_server],
+        )
+        .done;
 
     expect(results.single.success, isTrue);
     expect(server.sent, ['HEAD /upload', 'PUT /upload']);
@@ -118,7 +121,7 @@ void main() {
   test('a small blob is sent at once', () async {
     final server = _CheckingServer();
 
-    await server.blossom().uploadBlob(data: _small, serverUrls: [_server]);
+    await server.blossom().uploadBlob(data: _small, serverUrls: [_server]).done;
 
     expect(server.sent, ['PUT /upload']);
     expect(server.discoveries, isNot(contains('/upload')));
@@ -128,8 +131,8 @@ void main() {
     final server = _CheckingServer();
     final blossom = server.blossom();
 
-    await blossom.uploadBlob(data: _large, serverUrls: [_server]);
-    await blossom.uploadBlob(data: _large, serverUrls: [_server]);
+    await blossom.uploadBlob(data: _large, serverUrls: [_server]).done;
+    await blossom.uploadBlob(data: _large, serverUrls: [_server]).done;
 
     expect(server.discoveries.where((path) => path == '/upload'), hasLength(1));
     expect(server.sent.where((sent) => sent == 'HEAD /upload'), hasLength(2));
@@ -138,10 +141,10 @@ void main() {
   test('a server that does not say it answers is not asked', () async {
     final server = _CheckingServer(advertises: false);
 
-    final results = await server.blossom().uploadBlob(
-      data: _large,
-      serverUrls: [_server],
-    );
+    final results = await server
+        .blossom()
+        .uploadBlob(data: _large, serverUrls: [_server])
+        .done;
 
     expect(results.single.success, isTrue);
     expect(server.sent, ['PUT /upload']);
@@ -150,10 +153,10 @@ void main() {
   test('a server that says it answers and does not is sent the blob', () async {
     final server = _CheckingServer(answersChecks: false);
 
-    final results = await server.blossom().uploadBlob(
-      data: _large,
-      serverUrls: [_server],
-    );
+    final results = await server
+        .blossom()
+        .uploadBlob(data: _large, serverUrls: [_server])
+        .done;
 
     expect(results.single.success, isTrue);
     expect(server.sent, ['HEAD /upload', 'PUT /upload']);
@@ -162,10 +165,10 @@ void main() {
   test('a blob the server would refuse is not sent', () async {
     final server = _CheckingServer(maxSize: 1024);
 
-    final results = await server.blossom().uploadBlob(
-      data: _large,
-      serverUrls: [_server],
-    );
+    final results = await server
+        .blossom()
+        .uploadBlob(data: _large, serverUrls: [_server])
+        .done;
 
     expect(server.sent, ['HEAD /upload']);
     final result = results.single;
@@ -183,7 +186,8 @@ void main() {
           asked.add(request);
           return _pay(request);
         })
-        .uploadBlob(data: _large, serverUrls: [_server]);
+        .uploadBlob(data: _large, serverUrls: [_server])
+        .done;
 
     expect(results.single.success, isTrue);
     expect(server.sent, ['HEAD /upload', 'PUT /upload']);
@@ -203,7 +207,8 @@ void main() {
           asked.add(request);
           return _pay(request);
         })
-        .uploadBlob(data: _large, serverUrls: [_server]);
+        .uploadBlob(data: _large, serverUrls: [_server])
+        .done;
 
     expect(server.sent, ['HEAD /upload', 'PUT /$_largeHash']);
     expect(asked.single.url, Uri.parse('$_server/$_largeHash'));
@@ -212,10 +217,10 @@ void main() {
   test('without a payment handler, a paid upload sends no body', () async {
     final server = _CheckingServer(wantsPaid: true);
 
-    final results = await server.blossom().uploadBlob(
-      data: _large,
-      serverUrls: [_server],
-    );
+    final results = await server
+        .blossom()
+        .uploadBlob(data: _large, serverUrls: [_server])
+        .done;
 
     expect(server.sent, ['HEAD /upload']);
     expect(results.single.success, isFalse);
@@ -226,11 +231,14 @@ void main() {
     final server = _CheckingServer(wantsAuth: true);
     final signer = const Bip340SignerFactory().createWithNewKeyPair();
 
-    final results = await server.blossom().uploadBlob(
-      data: _large,
-      serverUrls: [_server],
-      auth: AuthPolicy.allow(signer),
-    );
+    final results = await server
+        .blossom()
+        .uploadBlob(
+          data: _large,
+          serverUrls: [_server],
+          auth: AuthPolicy.allow(signer),
+        )
+        .done;
 
     expect(results.single.success, isTrue);
     expect(server.sent, ['HEAD /upload', 'HEAD /upload', 'PUT /upload']);
@@ -249,7 +257,8 @@ void main() {
           data: _large,
           serverUrls: [_server],
           auth: AuthPolicy.allow(signer),
-        );
+        )
+        .done;
 
     expect(results.single.success, isTrue);
     expect(server.sent, ['HEAD /upload', 'HEAD /upload', 'PUT /upload']);
@@ -261,11 +270,14 @@ void main() {
   test('under never(), a server that wants an identity gets no body', () async {
     final server = _CheckingServer(wantsAuth: true);
 
-    final results = await server.blossom().uploadBlob(
-      data: _large,
-      serverUrls: [_server],
-      auth: const AuthPolicy.never(),
-    );
+    final results = await server
+        .blossom()
+        .uploadBlob(
+          data: _large,
+          serverUrls: [_server],
+          auth: const AuthPolicy.never(),
+        )
+        .done;
 
     expect(server.sent, ['HEAD /upload']);
     expect(results.single.success, isFalse);
@@ -275,11 +287,14 @@ void main() {
   test('a media upload asks /media', () async {
     final server = _CheckingServer();
 
-    await server.blossom().uploadBlob(
-      data: _large,
-      serverUrls: [_server],
-      serverMediaOptimisation: true,
-    );
+    await server
+        .blossom()
+        .uploadBlob(
+          data: _large,
+          serverUrls: [_server],
+          serverMediaOptimisation: true,
+        )
+        .done;
 
     expect(server.discoveries, ['/media']);
     expect(server.sent, ['HEAD /media', 'PUT /media']);

@@ -37,27 +37,31 @@ void main() {
   tearDown(() async => server.stop());
 
   test('upload carries the identity the policy names', () async {
-    await files.upload(
-      file: BlossomFile(
-        data: Uint8List.fromList(utf8.encode('through the facade')),
-        mimeType: 'text/plain',
-      ),
-      serverUrls: [serverUrl],
-      auth: AuthPolicy.require(other),
-    );
+    await files
+        .upload(
+          file: BlossomFile(
+            data: Uint8List.fromList(utf8.encode('through the facade')),
+            mimeType: 'text/plain',
+          ),
+          serverUrls: [serverUrl],
+          auth: AuthPolicy.require(other),
+        )
+        .done;
 
     final puts = server.requests.where((r) => r.method == 'PUT').toList();
     expect(puts.single.authPubkey, other.publicKey);
   });
 
   test('download authorises only once the server asks', () async {
-    final uploaded = await files.upload(
-      file: BlossomFile(
-        data: Uint8List.fromList(utf8.encode('facade blob')),
-        mimeType: 'text/plain',
-      ),
-      serverUrls: [serverUrl],
-    );
+    final uploaded = await files
+        .upload(
+          file: BlossomFile(
+            data: Uint8List.fromList(utf8.encode('facade blob')),
+            mimeType: 'text/plain',
+          ),
+          serverUrls: [serverUrl],
+        )
+        .done;
     final sha256 = uploaded.first.descriptor!.sha256;
     server.clearRequests();
     server.requireAuthForReads = true;

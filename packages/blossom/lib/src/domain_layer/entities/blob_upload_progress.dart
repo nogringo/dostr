@@ -4,7 +4,7 @@ import 'blossom_blobs.dart';
 
 enum UploadPhase { hashing, uploading, mirroring }
 
-/// Progress information for blob uploads
+/// Where an upload stands, see `BlobUpload.progress`.
 class BlobUploadProgress {
   /// the server this progress is about, null while hashing and in the
   /// progress about no server, such as the first and the last of an upload
@@ -14,18 +14,21 @@ class BlobUploadProgress {
   final List<BlobUploadResult> completedUploads;
   final bool isComplete;
 
-  final UploadPhase phase; // hashing | uploading | mirroring
+  final UploadPhase phase;
 
   /// the phases this upload goes through, in order, which [progress] splits
   /// evenly. One that turns out to have nothing to do, such as mirroring once
   /// the last server took the blob, is skipped at once.
   final List<UploadPhase> phases;
 
-  final double progressPhase; // 0.0 - 1.0 for current phase
-  final double percentagePhase; // 0.0 - 100.0 for current phase
+  /// how far [phase] went, from 0 to 1
+  final double progressPhase;
 
-  // For mirroring phase
+  /// how many servers are asked to mirror the blob, 0 outside
+  /// [UploadPhase.mirroring]
   final int mirrorsTotal;
+
+  /// how many of them answered so far
   final int mirrorsCompleted;
 
   BlobUploadProgress({
@@ -43,11 +46,6 @@ class BlobUploadProgress {
            ((progressPhase ?? (totalBytes > 0 ? sentBytes / totalBytes : 0))
                    .clamp(0.0, 1.0))
                .toDouble(),
-       percentagePhase =
-           ((progressPhase ?? (totalBytes > 0 ? sentBytes / totalBytes : 0))
-                   .clamp(0.0, 1.0))
-               .toDouble() *
-           100,
        mirrorsTotal = mirrorsTotal ?? 0,
        mirrorsCompleted = mirrorsCompleted ?? 0;
 
@@ -65,14 +63,11 @@ class BlobUploadProgress {
     isComplete: isComplete,
   );
 
-  double get uploadProgress => totalBytes > 0 ? sentBytes / totalBytes : 0;
-
-  /// Overall progress, each of [phases] taking an equal share
+  /// how far the whole upload went, from 0 to 1, each of [phases] taking an
+  /// equal share
   double get progress {
     if (isComplete) return 1;
     final index = phases.indexOf(phase);
     return index < 0 ? progressPhase : (index + progressPhase) / phases.length;
   }
-
-  double get percentage => progress * 100;
 }

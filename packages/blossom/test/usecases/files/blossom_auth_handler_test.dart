@@ -60,10 +60,9 @@ void main() {
       answer = (url) => url == urlA;
       final client = clientWith(handler: true);
 
-      await client.uploadBlob(
-        data: bytes('consented upload'),
-        serverUrls: [urlA, urlB],
-      );
+      await client
+          .uploadBlob(data: bytes('consented upload'), serverUrls: [urlA, urlB])
+          .done;
 
       expect(asked, [(urlA, key.publicKey), (urlB, key.publicKey)]);
       expect(serverA.requests.single.authPubkey, key.publicKey);
@@ -89,10 +88,9 @@ void main() {
     test('signs with a throwaway key when there is no handler', () async {
       final client = clientWith(handler: false);
 
-      await client.uploadBlob(
-        data: bytes('anonymous upload'),
-        serverUrls: [urlA],
-      );
+      await client
+          .uploadBlob(data: bytes('anonymous upload'), serverUrls: [urlA])
+          .done;
 
       final put = serverA.requests.single;
       expect(put.hasAuth, isTrue);
@@ -129,7 +127,7 @@ void main() {
     setUp(() async {
       final seeded = await clientWith(
         handler: false,
-      ).uploadBlob(data: bytes('private blob ' * 300), serverUrls: [urlA]);
+      ).uploadBlob(data: bytes('private blob ' * 300), serverUrls: [urlA]).done;
       sha256 = seeded.single.descriptor!.sha256;
       serverA.requireAuthForReads = true;
       serverA.clearRequests();

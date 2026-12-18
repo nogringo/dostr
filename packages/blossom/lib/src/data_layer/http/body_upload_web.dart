@@ -63,6 +63,7 @@ Future<http.Response> _upload({
   required Map<String, String> headers,
   required Future<void> abort,
   required void Function(int sentBytes) onSent,
+  required int maxAnswerBytes,
 }) async {
   final blob = await _blobOf(body, abort, url);
 
@@ -82,12 +83,42 @@ Future<http.Response> _upload({
   request.upload.onprogress = ((ProgressEvent event) {
     onSent(event.loaded);
   }).toJS;
+  // an answer of more than [maxAnswerBytes] is not kept: a refusal says
+  // enough with its status and its headers, and anything else failed
+  void tooLong() {
+    if (response.isCompleted) return;
+    final status = request.status;
+    if (status >= 200 && status < 300) {
+      fail(
+        http.ClientException(
+          'The answer holds more than $maxAnswerBytes bytes',
+          url,
+        ),
+      );
+    } else {
+      response.complete(
+        http.Response.bytes(
+          Uint8List(0),
+          status,
+          headers: _headersOf(request),
+          reasonPhrase: request.statusText,
+        ),
+      );
+    }
+  }
+
+  request.onprogress = ((ProgressEvent event) {
+    if (event.loaded <= maxAnswerBytes) return;
+    tooLong();
+    request.abort();
+  }).toJS;
   request.onload = ((Event _) {
     if (response.isCompleted) return;
-    final answer = request.response as JSArrayBuffer?;
+    final answer = (request.response as JSArrayBuffer?)?.toDart.asUint8List();
+    if (answer != null && answer.length > maxAnswerBytes) return tooLong();
     response.complete(
       http.Response.bytes(
-        answer?.toDart.asUint8List() ?? Uint8List(0),
+        answer ?? Uint8List(0),
         request.status,
         headers: _headersOf(request),
         reasonPhrase: request.statusText,

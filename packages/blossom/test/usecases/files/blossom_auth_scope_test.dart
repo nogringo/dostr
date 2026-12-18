@@ -31,12 +31,14 @@ List<String> _tags(Map<String, dynamic> event, String name) => [
 
 /// Servers of which only the hosts in [having] have the blob, and which
 /// answer [refusal] to a request without an authorization when it is set.
+/// They list the blobs [listed] names, whatever the page they are asked for.
 class _Servers {
   final Set<String> having;
   final int? refusal;
+  final List<String> listed;
   final requests = <http.Request>[];
 
-  _Servers({this.having = const {}, this.refusal});
+  _Servers({this.having = const {}, this.refusal, this.listed = const []});
 
   late final client = MockClient((request) async {
     if (request.method == 'OPTIONS') return http.Response('', 404);
@@ -46,7 +48,12 @@ class _Servers {
     }
     if (!having.contains(request.url.host)) return http.Response('', 404);
     return http.Response(
-      request.url.path.startsWith('/list/') ? '[]' : '',
+      request.url.path.startsWith('/list/')
+          ? jsonEncode([
+              for (final hash in listed)
+                {'url': 'https://${request.url.host}/$hash', 'sha256': hash},
+            ])
+          : '',
       200,
     );
   });
@@ -218,5 +225,34 @@ void main() {
       'cursor': _hash,
       'limit': '50',
     });
+  });
+
+  test('the pages of a server that knows nothing of pages come to an end, '
+      'each blob once', () async {
+    final hashes = [for (var i = 1; i <= 5; i++) '$i' * 64];
+    final servers = _Servers(having: {'a.example'}, listed: hashes);
+    final blossom = servers.blossom();
+
+    final pages = <List<String>>[];
+    var page = await blossom.listBlobs(
+      pubkey: _owner,
+      serverUrls: ['https://a.example'],
+      limit: 2,
+    );
+    while (page.blobs.isNotEmpty) {
+      pages.add([for (final blob in page.blobs) blob.sha256]);
+      page = await blossom.listBlobs(
+        pubkey: _owner,
+        serverUrls: [page.serverUrl],
+        limit: 2,
+        cursor: page.nextCursor,
+      );
+    }
+
+    expect(pages, [
+      hashes.sublist(0, 2),
+      hashes.sublist(2, 4),
+      hashes.sublist(4),
+    ]);
   });
 }

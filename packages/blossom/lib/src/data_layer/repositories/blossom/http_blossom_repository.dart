@@ -78,6 +78,23 @@ Stream<Uint8List> _verified(
   );
 }
 
+/// The page of [limit] blobs at most that comes after the blob [cursor]
+/// names, cut out of what a server answered. A server that knows nothing of
+/// pages sends its whole list each time, the blob of [cursor] included.
+List<BlobDescriptor> _pageOf(
+  List<BlobDescriptor> blobs,
+  String? cursor,
+  int? limit,
+) {
+  final named = cursor == null
+      ? -1
+      : blobs.indexWhere((blob) => blob.sha256.toLowerCase() == cursor);
+  final page = named < 0 ? blobs : blobs.sublist(named + 1);
+  return limit == null || limit < 0 || page.length <= limit
+      ? page
+      : page.sublist(0, limit);
+}
+
 class HttpBlossomRepository implements BlossomRepository {
   final BlossomHttp _http;
   final BlossomRequests _requests;
@@ -91,9 +108,10 @@ class HttpBlossomRepository implements BlossomRepository {
   /// such a server refused the request. [bodyUpload] sends the body of an
   /// upload in place of [client].
   ///
-  /// A server that sent no answer within [responseTimeout] failed, with a
-  /// [TimeoutException], unless the request is an upload or a mirror, which
-  /// it answers once it has the blob. Without one, a server may take forever.
+  /// A server that sent nothing for [responseTimeout] failed, with a
+  /// [TimeoutException]: before its answer starts, unless the request is an
+  /// upload or a mirror, which it answers once it has the blob, then between
+  /// two parts of that answer. Without one, a server may take forever.
   factory HttpBlossomRepository({
     required http.Client client,
     required FileIO fileIO,
@@ -416,8 +434,9 @@ class HttpBlossomRepository implements BlossomRepository {
     Future<void>? abortTrigger,
   }) {
     final abort = _abortFor(abortTrigger);
+    final after = cursor?.toLowerCase();
     final queryParams = <String, String>{
-      if (cursor != null) 'cursor': cursor.toLowerCase(),
+      'cursor': ?after,
       if (limit != null) 'limit': '$limit',
       if (since != null) 'since': '${since.millisecondsSinceEpoch ~/ 1000}',
       if (until != null) 'until': '${until.millisecondsSinceEpoch ~/ 1000}',
@@ -428,7 +447,7 @@ class HttpBlossomRepository implements BlossomRepository {
         authorization,
         serverUrl,
         abort,
-        (credentials) => _http.get(
+        (credentials) => _http.getList(
           url: serverEndpoint(
             serverUrl,
             'list/$pubkey',
@@ -441,7 +460,11 @@ class HttpBlossomRepository implements BlossomRepository {
       final List<dynamic> json = jsonDecode(response.body);
       return BlobListPage(
         serverUrl: serverUrl,
-        blobs: json.map((j) => BlobDescriptor.fromJson(j)).toList(),
+        blobs: _pageOf(
+          json.map((j) => BlobDescriptor.fromJson(j)).toList(),
+          after,
+          limit,
+        ),
       );
     });
   }

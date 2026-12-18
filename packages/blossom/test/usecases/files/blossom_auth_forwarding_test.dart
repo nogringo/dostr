@@ -35,10 +35,9 @@ void main() {
   /// uploads through a server that demands nothing, so the blob exists before
   /// the reads under test
   Future<String> seedBlob(Uint8List data) async {
-    final uploaded = await client.uploadBlob(
-      data: data,
-      serverUrls: [serverUrl],
-    );
+    final uploaded = await client
+        .uploadBlob(data: data, serverUrls: [serverUrl])
+        .done;
     expect(uploaded.first.success, true);
     server.clearRequests();
     return uploaded.first.descriptor!.sha256;

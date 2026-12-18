@@ -249,11 +249,13 @@ void main() {
       );
       final trigger = Completer<void>();
 
-      final upload = blossom.uploadBlob(
-        data: Uint8List.fromList([1, 2, 3]),
-        serverUrls: _servers,
-        abortTrigger: trigger.future,
-      );
+      final upload = blossom
+          .uploadBlob(
+            data: Uint8List.fromList([1, 2, 3]),
+            serverUrls: _servers,
+            abortTrigger: trigger.future,
+          )
+          .done;
       await _settle();
       trigger.complete();
 
@@ -301,7 +303,7 @@ void main() {
           serverUrls: _servers,
           abortTrigger: trigger.future,
         )
-        .toList();
+        .done;
     data.add([1, 2, 3]);
     await _settle();
     trigger.complete();
@@ -312,6 +314,30 @@ void main() {
     await expectLater(upload, _aborted);
     expect(servers.requests, isEmpty);
   });
+
+  for (final (how, letGo)
+      in <(String, void Function(BlobStream, Completer<void>))>[
+        ('cancelled unread', (stream, _) => stream.data.listen(null).cancel()),
+        ('whose abortTrigger completes', (_, trigger) => trigger.complete()),
+      ]) {
+    test('a stream $how lets go of its request', () async {
+      Future<void>? aborted;
+      final client = MockClient.streaming((request, _) async {
+        aborted = (request as http.Abortable).abortTrigger;
+        return http.StreamedResponse(StreamController<List<int>>().stream, 200);
+      });
+      final trigger = Completer<void>();
+
+      final stream = await _repo(client).getBlobStream(
+        sha256: _sha256,
+        serverUrls: [_servers.first],
+        abortTrigger: trigger.future,
+      );
+      letGo(stream, trigger);
+
+      await aborted!.timeout(const Duration(seconds: 1));
+    });
+  }
 
   test('close aborts the operations in flight', () async {
     final servers = _StalledServers();

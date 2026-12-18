@@ -92,7 +92,8 @@ void main() {
 
       final results = await server
           .blossom((_) async => const BlossomPayment.lightning('preimage'))
-          .uploadBlob(data: _blob, serverUrls: [_server]);
+          .uploadBlob(data: _blob, serverUrls: [_server])
+          .done;
 
       expect(results.single.success, isTrue);
       expect(server.sent, ['PUT /upload', 'PUT /upload']);
@@ -147,7 +148,8 @@ void main() {
 
     final results = await server
         .blossom((_) async => null)
-        .uploadBlob(data: _blob, serverUrls: [_server]);
+        .uploadBlob(data: _blob, serverUrls: [_server])
+        .done;
 
     expect(results.single.success, isFalse);
     expect(results.single.statusCode, 402);

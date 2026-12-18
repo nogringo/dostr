@@ -64,13 +64,15 @@ void main() {
   tearDown(() => accounts.dispose());
 
   test('an upload goes to each server once', () async {
-    await blossom.uploadBlob(data: _blob, serverUrls: _servers);
+    await blossom.uploadBlob(data: _blob, serverUrls: _servers).done;
 
     expect(requests, ['PUT a.example/upload', 'PUT b.example/mirror']);
   });
 
   test('an upload to a server list goes to each server once', () async {
-    await blossom.uploadBlob(data: _blob, pubkeyToFetchUserServerList: _owner);
+    await blossom
+        .uploadBlob(data: _blob, pubkeyToFetchUserServerList: _owner)
+        .done;
 
     expect(requests, ['PUT a.example/upload', 'PUT b.example/mirror']);
   });

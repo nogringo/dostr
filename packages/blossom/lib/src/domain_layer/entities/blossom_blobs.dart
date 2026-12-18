@@ -168,10 +168,16 @@ class BlobResponse {
 }
 
 /// A blob as a server sends it, see `Blossom.getBlobStream`.
+///
+/// It holds its connection until [data] was read to the end, the
+/// subscription to it was cancelled, or the `abortTrigger` it was asked with
+/// completed. One that is not read after all is let go of with
+/// `data.listen(null).cancel()`.
 class BlobStream {
   /// The bytes of the blob, in the chunks the server sends, read as the
   /// listener reads them. Ends with a `BlossomHashMismatchException` when
-  /// they do not hash to the sha256 that was asked for.
+  /// they do not hash to the sha256 that was asked for, and with a
+  /// `TimeoutException` once the server stopped sending them.
   final Stream<Uint8List> data;
   final String? mimeType;
 

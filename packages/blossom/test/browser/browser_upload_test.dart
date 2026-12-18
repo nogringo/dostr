@@ -53,6 +53,7 @@ void main() {
             serverUrls: [url],
             auth: const AuthPolicy.never(),
           )
+          .progress
           .toList()
           .timeout(_wait);
 
@@ -82,32 +83,28 @@ void main() {
     const chunks = 1024;
     final cancel = Completer<void>();
     final progress = <BlobUploadProgress>[];
-    final ended = Completer<Object?>();
-    void end([Object? error]) {
-      if (!ended.isCompleted) ended.complete(error);
-    }
+    var over = false;
 
-    blossom()
-        .uploadBlobFromStream(
-          openRead: () => _read(chunks),
-          contentLength: chunks * _chunk,
-          precomputedSha256: 'a' * 64,
-          serverUrls: [url],
-          strategy: UploadStrategy.firstSuccess,
-          auth: const AuthPolicy.never(),
-          abortTrigger: cancel.future,
-        )
-        .listen(progress.add, onError: end, onDone: end);
+    final upload = blossom().uploadBlobFromStream(
+      openRead: () => _read(chunks),
+      contentLength: chunks * _chunk,
+      precomputedSha256: 'a' * 64,
+      serverUrls: [url],
+      strategy: UploadStrategy.firstSuccess,
+      auth: const AuthPolicy.never(),
+      abortTrigger: cancel.future,
+    );
+    upload.progress.listen(progress.add, onDone: () => over = true);
 
     await Future<void>.delayed(const Duration(seconds: 2));
     expect(progress, isNotEmpty);
     expect(progress.last.sentBytes, lessThan(chunks * _chunk));
-    expect(ended.isCompleted, isFalse);
+    expect(over, isFalse);
 
     cancel.complete();
-    expect(
-      await ended.future.timeout(_wait),
-      isA<http.RequestAbortedException>(),
+    await expectLater(
+      upload.done.timeout(_wait),
+      throwsA(isA<http.RequestAbortedException>()),
     );
   });
 
@@ -120,11 +117,45 @@ void main() {
           serverUrls: [url],
           auth: const AuthPolicy.never(),
         )
+        .done
         .timeout(_wait);
 
     expect(results.single.success, isFalse);
     expect(results.single.statusCode, 413);
     expect(results.single.reason, 'The server is full');
+  });
+
+  test('a refusal with a long body gives its status and its reason', () async {
+    final (url, _) = await server('verbose');
+
+    final results = await blossom()
+        .uploadBlob(
+          data: Uint8List(_chunk),
+          serverUrls: [url],
+          auth: const AuthPolicy.never(),
+        )
+        .done
+        .timeout(_wait);
+
+    expect(results.single.success, isFalse);
+    expect(results.single.statusCode, 413);
+    expect(results.single.reason, 'The server is full');
+  });
+
+  test('an upload answered with more than 64 KiB failed', () async {
+    final (url, _) = await server('endless');
+
+    final results = await blossom()
+        .uploadBlob(
+          data: Uint8List(_chunk),
+          serverUrls: [url],
+          auth: const AuthPolicy.never(),
+        )
+        .done
+        .timeout(_wait);
+
+    expect(results.single.success, isFalse);
+    expect(results.single.error, contains('holds more than 65536 bytes'));
   });
 
   test('a blob is hashed, uploaded and read back', () async {
@@ -139,6 +170,7 @@ void main() {
           serverUrls: [url],
           auth: const AuthPolicy.never(),
         )
+        .done
         .timeout(_wait);
     expect(results.single.descriptor?.sha256, hash);
 
@@ -160,6 +192,7 @@ void main() {
           serverUrls: [url],
           auth: const AuthPolicy.never(),
         )
+        .done
         .timeout(_wait);
 
     expect(results.single.success, isTrue);

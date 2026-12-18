@@ -71,7 +71,7 @@ void main() {
     test('an upload for the logged-in account with $missing', () async {
       final pubkey = login();
       await expectLater(
-        blossomWith(list).uploadBlob(data: Uint8List.fromList([1, 2, 3])),
+        blossomWith(list).uploadBlob(data: Uint8List.fromList([1, 2, 3])).done,
         _noServerList(pubkey),
       );
     });
@@ -79,7 +79,7 @@ void main() {
 
   test('an upload with nobody logged in and no server', () async {
     await expectLater(
-      blossomWith(null).uploadBlob(data: Uint8List.fromList([1, 2, 3])),
+      blossomWith(null).uploadBlob(data: Uint8List.fromList([1, 2, 3])).done,
       _noServerList(null),
     );
   });
@@ -115,18 +115,20 @@ void main() {
       await expectLater(
         blossomWith([
           'https://a.example',
-        ]).uploadBlob(data: data, serverUrls: servers),
+        ]).uploadBlob(data: data, serverUrls: servers).done,
         _noServerList(null),
       );
     });
 
     test('an anonymous upload naming $named', () async {
       await expectLater(
-        blossomWith(null).uploadBlob(
-          data: data,
-          serverUrls: servers,
-          auth: const AuthPolicy.never(),
-        ),
+        blossomWith(null)
+            .uploadBlob(
+              data: data,
+              serverUrls: servers,
+              auth: const AuthPolicy.never(),
+            )
+            .done,
         _noServerList(null),
       );
     });

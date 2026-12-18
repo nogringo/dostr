@@ -51,10 +51,12 @@ void main() {
       final testData = Uint8List.fromList(utf8.encode('Hello, Blossom!'));
 
       // Upload blob
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:${server.port}'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:${server.port}'],
+          )
+          .done;
       expect(uploadResponse.first.success, true);
 
       final sha256 = uploadResponse.first.descriptor!.sha256;
@@ -84,10 +86,12 @@ void main() {
 
       final testData = Uint8List.fromList(utf8.encode('Hello, Created!'));
 
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:$statusServerPort'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:$statusServerPort'],
+          )
+          .done;
 
       expect(uploadResponse.first.success, true);
       expect(uploadResponse.first.descriptor, isNotNull);
@@ -102,10 +106,12 @@ void main() {
       await limitedServer.start();
       addTearDown(limitedServer.stop);
 
-      final uploadResponse = await client.uploadBlob(
-        data: Uint8List.fromList(utf8.encode('more than eight bytes')),
-        serverUrls: ['http://localhost:$statusServerPort'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: Uint8List.fromList(utf8.encode('more than eight bytes')),
+            serverUrls: ['http://localhost:$statusServerPort'],
+          )
+          .done;
 
       expect(uploadResponse.single.success, false);
       expect(uploadResponse.single.statusCode, 413);
@@ -159,10 +165,12 @@ void main() {
       final testData = Uint8List.fromList(utf8.encode('Hello, Blossom!'));
 
       // Upload blob
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:${server.port}'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:${server.port}'],
+          )
+          .done;
       expect(uploadResponse.first.success, true);
 
       final sha256 = uploadResponse.first.descriptor!.sha256;
@@ -201,10 +209,12 @@ void main() {
       final testData = Uint8List.fromList(utf8.encode('Hello World!'));
 
       // Upload blob
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:${server.port}'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:${server.port}'],
+          )
+          .done;
       expect(uploadResponse.first.success, true);
 
       final sha256 = uploadResponse.first.descriptor!.sha256;
@@ -224,12 +234,14 @@ void main() {
     test('Upload media uses media authorization type', () async {
       final testData = Uint8List.fromList(utf8.encode('Hello, Blossom media!'));
 
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:${server.port}'],
-        contentType: 'image/png',
-        serverMediaOptimisation: true,
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:${server.port}'],
+            contentType: 'image/png',
+            serverMediaOptimisation: true,
+          )
+          .done;
 
       expect(uploadResponse.first.success, true);
       expect(uploadResponse.first.descriptor, isNotNull);
@@ -240,14 +252,18 @@ void main() {
       final testData1 = Uint8List.fromList(utf8.encode('Test 1'));
       final testData2 = Uint8List.fromList(utf8.encode('Test 2'));
 
-      await client.uploadBlob(
-        data: testData1,
-        serverUrls: ['http://localhost:${server.port}'],
-      );
-      await client.uploadBlob(
-        data: testData2,
-        serverUrls: ['http://localhost:${server.port}'],
-      );
+      await client
+          .uploadBlob(
+            data: testData1,
+            serverUrls: ['http://localhost:${server.port}'],
+          )
+          .done;
+      await client
+          .uploadBlob(
+            data: testData2,
+            serverUrls: ['http://localhost:${server.port}'],
+          )
+          .done;
 
       final listResponse = await client.listBlobs(
         pubkey: 'test_pubkey',
@@ -263,10 +279,12 @@ void main() {
       final testData = Uint8List.fromList(utf8.encode('Hello, Blossom!'));
 
       // Upload blob
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:${server.port}'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:${server.port}'],
+          )
+          .done;
       expect(uploadResponse.first.success, true);
 
       final sha256 = uploadResponse.first.descriptor!.sha256;
@@ -298,10 +316,12 @@ void main() {
 
       final testData = Uint8List.fromList(utf8.encode('Delete accepted'));
 
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:$statusServerPort'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:$statusServerPort'],
+          )
+          .done;
       expect(uploadResponse.first.success, true);
 
       final deleteResponse = await client.deleteBlob(
@@ -358,10 +378,12 @@ void main() {
     });
 
     test('mirrorToServers takes a blob url with an extension', () async {
-      final uploaded = await client.uploadBlob(
-        data: Uint8List.fromList(utf8.encode('mirror with extension')),
-        serverUrls: ['http://localhost:$primaryServerPort'],
-      );
+      final uploaded = await client
+          .uploadBlob(
+            data: Uint8List.fromList(utf8.encode('mirror with extension')),
+            serverUrls: ['http://localhost:$primaryServerPort'],
+          )
+          .done;
       final sha256 = uploaded.single.descriptor!.sha256;
 
       final mirrored = await client.mirrorToServers(
@@ -378,10 +400,12 @@ void main() {
     test('a server url with a trailing slash', () async {
       const base = 'http://localhost:$primaryServerPort/';
 
-      final uploaded = await client.uploadBlob(
-        data: Uint8List.fromList(utf8.encode('trailing slash')),
-        serverUrls: [base],
-      );
+      final uploaded = await client
+          .uploadBlob(
+            data: Uint8List.fromList(utf8.encode('trailing slash')),
+            serverUrls: [base],
+          )
+          .done;
       expect(uploaded.single.success, true, reason: uploaded.single.error);
       final sha256 = uploaded.single.descriptor!.sha256;
 
@@ -448,15 +472,17 @@ void main() {
       final testData = Uint8List.fromList(utf8.encode('strategy test'));
 
       // Upload blob
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: [
-          'http://dead.example.com',
-          'http://localhost:${server2.port}',
-          'http://localhost:${server.port}',
-        ],
-        strategy: UploadStrategy.firstSuccess,
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: [
+              'http://dead.example.com',
+              'http://localhost:${server2.port}',
+              'http://localhost:${server.port}',
+            ],
+            strategy: UploadStrategy.firstSuccess,
+          )
+          .done;
       // Assert results by server URL instead of relying on order
       final dead = uploadResponse.firstWhere(
         (r) => r.serverUrl == 'http://dead.example.com',
@@ -498,15 +524,17 @@ void main() {
         final testData = Uint8List.fromList(utf8.encode(myData));
 
         // Upload blob
-        final uploadResponse = await client.uploadBlob(
-          data: testData,
-          serverUrls: [
-            'http://dead.example.com',
-            'http://localhost:${server2.port}',
-            'http://localhost:${server.port}',
-          ],
-          strategy: UploadStrategy.mirrorAfterSuccess,
-        );
+        final uploadResponse = await client
+            .uploadBlob(
+              data: testData,
+              serverUrls: [
+                'http://dead.example.com',
+                'http://localhost:${server2.port}',
+                'http://localhost:${server.port}',
+              ],
+              strategy: UploadStrategy.mirrorAfterSuccess,
+            )
+            .done;
         // Assert results by server URL instead of relying on order
         final dead = uploadResponse.firstWhere(
           (r) => r.serverUrl == 'http://dead.example.com',
@@ -551,15 +579,17 @@ void main() {
       final testData = Uint8List.fromList(utf8.encode(myData));
 
       // Upload blob
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: [
-          'http://dead.example.com',
-          'http://localhost:${server2.port}',
-          'http://localhost:${server.port}',
-        ],
-        strategy: UploadStrategy.allSimultaneous,
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: [
+              'http://dead.example.com',
+              'http://localhost:${server2.port}',
+              'http://localhost:${server.port}',
+            ],
+            strategy: UploadStrategy.allSimultaneous,
+          )
+          .done;
       // Assert results by server URL instead of relying on order
       final dead = uploadResponse.firstWhere(
         (r) => r.serverUrl == 'http://dead.example.com',
@@ -611,10 +641,12 @@ void main() {
       ); // 5MB test file
 
       // Upload the test file
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:${server.port}'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:${server.port}'],
+          )
+          .done;
 
       expect(uploadResponse.first.success, true);
       final sha256 = uploadResponse.first.descriptor!.sha256;
@@ -654,10 +686,12 @@ void main() {
         List.generate(1024 * 1024, (i) => i % 256),
       );
 
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:${server.port}'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:${server.port}'],
+          )
+          .done;
 
       expect(uploadResponse.first.success, true);
       final sha256 = uploadResponse.first.descriptor!.sha256;
@@ -702,10 +736,12 @@ void main() {
           List.generate(2 * 1024 * 1024, (i) => i % 256),
         ); // 2MB test file
 
-        final uploadResponse = await client.uploadBlob(
-          data: testData,
-          serverUrls: ['http://localhost:${server.port}'],
-        );
+        final uploadResponse = await client
+            .uploadBlob(
+              data: testData,
+              serverUrls: ['http://localhost:${server.port}'],
+            )
+            .done;
 
         final sha256 = uploadResponse.first.descriptor!.sha256;
 
@@ -732,10 +768,12 @@ void main() {
         List.generate(2 * 1024 * 1024, (i) => i % 256),
       ); // 2MB test file
 
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:${server.port}'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:${server.port}'],
+          )
+          .done;
 
       final sha256 = uploadResponse.first.descriptor!.sha256;
 
@@ -761,14 +799,16 @@ void main() {
       'mirrors a media upload as the blob the server answered with',
       () async {
         const content = 'media to mirror';
-        final results = await client.uploadBlob(
-          data: Uint8List.fromList(utf8.encode(content)),
-          serverUrls: [
-            'http://localhost:$primaryServerPort',
-            'http://localhost:$secondaryServerPort',
-          ],
-          serverMediaOptimisation: true,
-        );
+        final results = await client
+            .uploadBlob(
+              data: Uint8List.fromList(utf8.encode(content)),
+              serverUrls: [
+                'http://localhost:$primaryServerPort',
+                'http://localhost:$secondaryServerPort',
+              ],
+              serverMediaOptimisation: true,
+            )
+            .done;
 
         expect(results, hasLength(2));
         expect(results.map((r) => r.success), [
@@ -804,10 +844,12 @@ void main() {
         final testData = Uint8List.fromList(utf8.encode(myData));
 
         // Upload blob to first server only
-        final uploadResponse = await client.uploadBlob(
-          data: testData,
-          serverUrls: ['http://localhost:$primaryServerPort'],
-        );
+        final uploadResponse = await client
+            .uploadBlob(
+              data: testData,
+              serverUrls: ['http://localhost:$primaryServerPort'],
+            )
+            .done;
         expect(uploadResponse.first.success, true);
 
         final sha256 = uploadResponse.first.descriptor!.sha256;
@@ -851,10 +893,12 @@ void main() {
       final myData = "mirror created status test";
       final testData = Uint8List.fromList(utf8.encode(myData));
 
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:$primaryServerPort'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:$primaryServerPort'],
+          )
+          .done;
       expect(uploadResponse.first.success, true);
 
       final sha256 = uploadResponse.first.descriptor!.sha256;
@@ -878,10 +922,12 @@ void main() {
         final testData = Uint8List.fromList(utf8.encode(myData));
 
         // Upload to first server
-        final uploadResponse = await client.uploadBlob(
-          data: testData,
-          serverUrls: ['http://localhost:$primaryServerPort'],
-        );
+        final uploadResponse = await client
+            .uploadBlob(
+              data: testData,
+              serverUrls: ['http://localhost:$primaryServerPort'],
+            )
+            .done;
         expect(uploadResponse.first.success, true);
 
         final sha256 = uploadResponse.first.descriptor!.sha256;
@@ -926,10 +972,12 @@ void main() {
       final testData = Uint8List.fromList(utf8.encode(myData));
 
       // Upload blob to first server
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:$primaryServerPort'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:$primaryServerPort'],
+          )
+          .done;
       expect(uploadResponse.first.success, true);
 
       final sha256 = uploadResponse.first.descriptor!.sha256;
@@ -1029,10 +1077,13 @@ void main() {
 
       // Upload the file
       final uploadResults = <BlobUploadResult>[];
-      await for (final progress in client.uploadBlobFromFile(
-        filePath: testFile.path,
-        serverUrls: ['http://localhost:$primaryServerPort'],
-      )) {
+      await for (final progress
+          in client
+              .uploadBlobFromFile(
+                filePath: testFile.path,
+                serverUrls: ['http://localhost:$primaryServerPort'],
+              )
+              .progress) {
         if (progress.completedUploads.isNotEmpty) {
           uploadResults.addAll(progress.completedUploads);
         }
@@ -1058,12 +1109,15 @@ void main() {
       await testFile.writeAsString(testContent);
 
       final uploadResults = <BlobUploadResult>[];
-      await for (final progress in client.uploadBlobFromFile(
-        filePath: testFile.path,
-        serverUrls: ['http://localhost:$primaryServerPort'],
-        contentType: 'image/png',
-        serverMediaOptimisation: true,
-      )) {
+      await for (final progress
+          in client
+              .uploadBlobFromFile(
+                filePath: testFile.path,
+                serverUrls: ['http://localhost:$primaryServerPort'],
+                contentType: 'image/png',
+                serverMediaOptimisation: true,
+              )
+              .progress) {
         uploadResults.addAll(progress.completedUploads);
       }
 
@@ -1082,10 +1136,13 @@ void main() {
 
         final events = <BlobUploadProgress>[];
 
-        await for (final progress in client.uploadBlobFromFile(
-          filePath: testFile.path,
-          serverUrls: ['http://localhost:$primaryServerPort'],
-        )) {
+        await for (final progress
+            in client
+                .uploadBlobFromFile(
+                  filePath: testFile.path,
+                  serverUrls: ['http://localhost:$primaryServerPort'],
+                )
+                .progress) {
           events.add(progress);
         }
 
@@ -1108,24 +1165,24 @@ void main() {
         expect(events.where((e) => e.phase == UploadPhase.mirroring), isEmpty);
         for (final event in events) {
           expect(event.phases, [UploadPhase.hashing, UploadPhase.uploading]);
-          final share = 100 / event.phases.length;
+          final share = 1 / event.phases.length;
           final index = event.phases.indexOf(event.phase);
           expect(
-            event.percentage,
+            event.progress,
             inInclusiveRange(index * share, (index + 1) * share),
           );
         }
         for (var i = 1; i < events.length; i++) {
           expect(
-            events[i].percentage,
-            greaterThanOrEqualTo(events[i - 1].percentage),
+            events[i].progress,
+            greaterThanOrEqualTo(events[i - 1].progress),
           );
         }
 
         final lastEvent = events.last;
         expect(lastEvent.isComplete, isTrue);
         expect(lastEvent.phase, equals(UploadPhase.uploading));
-        expect(lastEvent.percentage, closeTo(100, 0.000001));
+        expect(lastEvent.progress, 1);
         expect(lastEvent.completedUploads.any((u) => u.success), isTrue);
 
         expect(
@@ -1161,6 +1218,7 @@ void main() {
                   .convert(await testFile.readAsBytes())
                   .toString(),
             )
+            .progress
             .toList();
 
         final pending = events.where((e) => !e.isComplete).toList();
@@ -1171,9 +1229,9 @@ void main() {
         for (final event in pending.where(
           (e) => e.phase == UploadPhase.uploading,
         )) {
-          expect(event.percentage, inInclusiveRange(0, 50));
+          expect(event.progress, inInclusiveRange(0, 0.5));
         }
-        expect(events.last.percentage, 100);
+        expect(events.last.progress, 1);
       },
     );
 
@@ -1195,6 +1253,7 @@ void main() {
               contentLength: data.length,
               serverUrls: ['http://localhost:$primaryServerPort'],
             )
+            .progress
             .toList();
 
         expect(events.first.phase, UploadPhase.hashing);
@@ -1202,7 +1261,7 @@ void main() {
           UploadPhase.hashing,
           UploadPhase.uploading,
         ]);
-        expect(events.last.percentage, 100);
+        expect(events.last.progress, 1);
         final result = events.last.completedUploads.single;
         expect(result.success, isTrue);
         expect(
@@ -1239,6 +1298,7 @@ void main() {
               strategy: UploadStrategy.allSimultaneous,
               precomputedSha256: crypto.sha256.convert(data).toString(),
             )
+            .progress
             .toList();
 
         expect(events.where((e) => e.phase == UploadPhase.hashing), isEmpty);
@@ -1260,7 +1320,7 @@ void main() {
                 contentLength: 4,
                 serverUrls: ['http://localhost:$primaryServerPort'],
               )
-              .toList(),
+              .done,
           throwsArgumentError,
         );
         expect(server.requests, isEmpty);
@@ -1272,10 +1332,12 @@ void main() {
       final testContent = 'Test content for download to file';
       final testData = Uint8List.fromList(utf8.encode(testContent));
 
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:$primaryServerPort'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:$primaryServerPort'],
+          )
+          .done;
       expect(uploadResponse.first.success, true);
 
       final sha256 = uploadResponse.first.descriptor!.sha256;
@@ -1296,10 +1358,12 @@ void main() {
 
     test('directDownloadToFile streams a url to disk', () async {
       final testContent = 'Test content for direct download to file';
-      final uploadResponse = await client.uploadBlob(
-        data: Uint8List.fromList(utf8.encode(testContent)),
-        serverUrls: ['http://localhost:$primaryServerPort'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: Uint8List.fromList(utf8.encode(testContent)),
+            serverUrls: ['http://localhost:$primaryServerPort'],
+          )
+          .done;
       final sha256 = uploadResponse.first.descriptor!.sha256;
 
       final downloadFile = File('${tempDir.path}/test_direct_download.txt');
@@ -1321,11 +1385,14 @@ void main() {
 
       // Upload the file
       final uploadResults = <BlobUploadResult>[];
-      await for (final progress in client.uploadBlobFromFile(
-        filePath: uploadFile.path,
-        serverUrls: ['http://localhost:$primaryServerPort'],
-        contentType: 'application/octet-stream',
-      )) {
+      await for (final progress
+          in client
+              .uploadBlobFromFile(
+                filePath: uploadFile.path,
+                serverUrls: ['http://localhost:$primaryServerPort'],
+                contentType: 'application/octet-stream',
+              )
+              .progress) {
         if (progress.completedUploads.isNotEmpty) {
           uploadResults.addAll(progress.completedUploads);
         }
@@ -1353,10 +1420,12 @@ void main() {
       final testContent = 'Authenticated download test';
       final testData = Uint8List.fromList(utf8.encode(testContent));
 
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:$primaryServerPort'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:$primaryServerPort'],
+          )
+          .done;
       final sha256 = uploadResponse.first.descriptor!.sha256;
 
       // Download with authentication
@@ -1382,14 +1451,17 @@ void main() {
 
         // Upload with mirror strategy
         List<BlobUploadResult> uploadResults = const [];
-        await for (final progress in client.uploadBlobFromFile(
-          filePath: testFile.path,
-          serverUrls: [
-            'http://localhost:$primaryServerPort',
-            'http://localhost:$secondaryServerPort',
-          ],
-          strategy: UploadStrategy.mirrorAfterSuccess,
-        )) {
+        await for (final progress
+            in client
+                .uploadBlobFromFile(
+                  filePath: testFile.path,
+                  serverUrls: [
+                    'http://localhost:$primaryServerPort',
+                    'http://localhost:$secondaryServerPort',
+                  ],
+                  strategy: UploadStrategy.mirrorAfterSuccess,
+                )
+                .progress) {
           if (progress.completedUploads.isNotEmpty) {
             uploadResults = progress.completedUploads;
           }
@@ -1423,14 +1495,17 @@ void main() {
         await testFile.writeAsString('Mirror progress test');
 
         final events = <BlobUploadProgress>[];
-        await for (final progress in client.uploadBlobFromFile(
-          filePath: testFile.path,
-          serverUrls: [
-            'http://localhost:$primaryServerPort',
-            'http://localhost:$secondaryServerPort',
-          ],
-          strategy: UploadStrategy.mirrorAfterSuccess,
-        )) {
+        await for (final progress
+            in client
+                .uploadBlobFromFile(
+                  filePath: testFile.path,
+                  serverUrls: [
+                    'http://localhost:$primaryServerPort',
+                    'http://localhost:$secondaryServerPort',
+                  ],
+                  strategy: UploadStrategy.mirrorAfterSuccess,
+                )
+                .progress) {
           events.add(progress);
         }
 
@@ -1469,10 +1544,12 @@ void main() {
       final testContent = 'Fallback test';
       final testData = Uint8List.fromList(utf8.encode(testContent));
 
-      final uploadResponse = await client.uploadBlob(
-        data: testData,
-        serverUrls: ['http://localhost:$primaryServerPort'],
-      );
+      final uploadResponse = await client
+          .uploadBlob(
+            data: testData,
+            serverUrls: ['http://localhost:$primaryServerPort'],
+          )
+          .done;
       final sha256 = uploadResponse.first.descriptor!.sha256;
 
       // Try to download with fallback servers
@@ -1501,10 +1578,12 @@ void main() {
           utf8.encode('Temporary signer test'),
         );
 
-        final uploadResponse = await blossomFor(accountsNoLogin).uploadBlob(
-          data: testData,
-          serverUrls: ['http://localhost:${server.port}'],
-        );
+        final uploadResponse = await blossomFor(accountsNoLogin)
+            .uploadBlob(
+              data: testData,
+              serverUrls: ['http://localhost:${server.port}'],
+            )
+            .done;
 
         expect(uploadResponse.first.success, true);
         expect(uploadResponse.first.descriptor, isNotNull);
