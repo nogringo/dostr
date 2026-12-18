@@ -1,6 +1,6 @@
 name: dostr_nip77
 description: NIP-77 negentropy sync for Nostr, on top of dostr_core, with the Negentropy V1 codec of dostr_negentropy under it.
-version: 0.1.0
+version: 0.2.0
 homepage: https://github.com/nogringo/dostr
 repository: https://github.com/nogringo/dostr
 

@@ -51,7 +51,7 @@ dependencies:
   dostr_nip19: ^0.1.0
   dostr_nip46: ^0.2.0
   dostr_nip49: ^0.1.0
-  dostr_nip77: ^0.1.0
+  dostr_nip77: ^0.2.0
   dostr_rust_verifier: ^0.1.0
   dostr_signer: ^0.2.0
 
