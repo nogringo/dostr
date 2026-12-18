@@ -266,7 +266,7 @@ void main() {
           .done;
 
       final listResponse = await client.listBlobs(
-        pubkey: 'test_pubkey',
+        pubkey: mockUploader,
         serverUrls: ['http://localhost:${server.port}'],
       );
 
@@ -416,7 +416,7 @@ void main() {
       final blob = await client.getBlob(sha256: sha256, serverUrls: [base]);
       expect(utf8.decode(blob.data), 'trailing slash');
       final page = await client.listBlobs(
-        pubkey: 'test_pubkey',
+        pubkey: mockUploader,
         serverUrls: [base],
       );
       expect(page.blobs, isNotEmpty);
@@ -1020,7 +1020,7 @@ void main() {
     test('report', () async {
       await client.report(
         serverUrl: 'http://localhost:${server.port}',
-        sha256: "some_sha256",
+        sha256: 'ab' * 32,
         eventId: "some_event_id",
         reportMsg: "some_report_msg",
         reportType: "malware",
@@ -1032,7 +1032,7 @@ void main() {
     test('a report of a blob seen in no event has no e tag', () async {
       await client.report(
         serverUrl: 'http://localhost:${server.port}',
-        sha256: "some_sha256",
+        sha256: 'ab' * 32,
         reportMsg: "some_report_msg",
         reportType: "malware",
       );

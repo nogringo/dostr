@@ -25,15 +25,15 @@ Set<String> _methods(String? header) => {
     if (method.trim().isNotEmpty) method.trim().toUpperCase(),
 };
 
-/// Whether a server refused the request's authorization, or the lack of one.
-/// BUD-11 says 401 and some servers say 403. Whether a replay could change
-/// anything is for [BlossomAuthorization.onRefusal] to say.
 /// Whether a refusal says the server is busy or broken for now, rather than
 /// what it supports.
 bool _mayPass(HttpRequestException refusal) =>
     refusal.statusCode == 429 ||
     (refusal.statusCode >= 500 && refusal.statusCode != 501);
 
+/// Whether a server refused the request's authorization, or the lack of one.
+/// BUD-11 says 401 and some servers say 403. Whether a replay could change
+/// anything is for [BlossomAuthorization.onRefusal] to say.
 bool _isAuthRefusal(Object error) =>
     error is HttpRequestException &&
     (error.statusCode == 401 || error.statusCode == 403);

@@ -83,6 +83,10 @@ Future<http.Response> _upload({
   request.upload.onprogress = ((ProgressEvent event) {
     onSent(event.loaded);
   }).toJS;
+  // a last progress short of the whole would leave the answer timed
+  request.upload.onload = ((Event _) {
+    onSent(blob.size);
+  }).toJS;
   // an answer of more than [maxAnswerBytes] is not kept: a refusal says
   // enough with its status and its headers, and anything else failed
   void tooLong() {
@@ -133,6 +137,7 @@ Future<http.Response> _upload({
   }).toJS;
   unawaited(abort.then((_) => request.abort()));
 
+  onSent(0);
   request.send(blob);
   return response.future;
 }

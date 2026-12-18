@@ -10,6 +10,10 @@ import 'package:shelf_router/shelf_router.dart';
 
 /// One request the server received, so a test can assert on what was sent
 /// rather than only on what came back.
+/// the pubkey the mock server says uploaded every blob
+const mockUploader =
+    '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
+
 class MockBlossomRequest {
   final String method;
   final String path;
@@ -332,7 +336,7 @@ class MockBlossomServer {
       _blobs[sha256] = _BlobEntry(
         data: data,
         contentType: contentType,
-        uploader: 'test_pubkey',
+        uploader: mockUploader,
         uploadedAt: DateTime.now(),
       );
 
@@ -365,7 +369,7 @@ class MockBlossomServer {
       _blobs[sha256] = _BlobEntry(
         data: data,
         contentType: contentType,
-        uploader: 'test_pubkey',
+        uploader: mockUploader,
         uploadedAt: DateTime.now(),
       );
 
@@ -485,7 +489,7 @@ class MockBlossomServer {
           contentType:
               response.headers.contentType?.toString() ??
               'application/octet-stream',
-          uploader: 'test_pubkey',
+          uploader: mockUploader,
           uploadedAt: DateTime.now(),
         );
 
@@ -567,7 +571,7 @@ class MockBlossomServer {
           data: data,
           contentType:
               request.headers['content-type'] ?? 'application/octet-stream',
-          uploader: 'test_pubkey',
+          uploader: mockUploader,
           uploadedAt: DateTime.now(),
         );
         return _descriptor(sha256, status: known ? 200 : 201);
@@ -605,7 +609,7 @@ class MockBlossomServer {
               contentType:
                   response.headers.contentType?.toString() ??
                   'application/octet-stream',
-              uploader: 'test_pubkey',
+              uploader: mockUploader,
               uploadedAt: DateTime.now(),
             );
             return _descriptor(sha256, status: known ? 200 : 201);

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -19,6 +20,28 @@ const _answerBodyLimit = 64 * 1024;
 /// how much of a list of blobs is read, which a server without pages sends
 /// whole
 const _listBodyLimit = 16 * 1024 * 1024;
+
+/// the most of a body handed to the connection at once, so that what went
+/// out is known often enough to tell a slow connection from a dead one
+const _bodyPieceSize = 16 * 1024;
+
+/// [body] in pieces of [_bodyPieceSize] at most
+Stream<List<int>> _inPieces(Stream<List<int>> body) async* {
+  await for (final chunk in body) {
+    if (chunk.length <= _bodyPieceSize) {
+      yield chunk;
+      continue;
+    }
+    final bytes = chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+    for (var start = 0; start < bytes.length; start += _bodyPieceSize) {
+      yield Uint8List.sublistView(
+        bytes,
+        start,
+        min(start + _bodyPieceSize, bytes.length),
+      );
+    }
+  }
+}
 
 bool _isSuccessStatus(int statusCode) => statusCode >= 200 && statusCode < 300;
 
@@ -171,6 +194,9 @@ class _StreamedResponse extends http.StreamedResponse {
 /// `maxBytes`, a body that holds more fails with a
 /// [BlossomBlobTooLargeException], and an answer that is not a blob never
 /// holds more than [_answerBodyLimit].
+///
+/// An upload fails with a [TimeoutException] too once nothing of its body
+/// went out for the `responseTimeout`, see [putStream].
 class BlossomHttp {
   final http.Client _client;
   final BodyUpload? _bodyUpload;
@@ -450,8 +476,12 @@ class BlossomHttp {
   /// Uploads [body] without loading it into memory: the body is read as the
   /// connection sends it, or handed to the browser chunk by chunk. The upload
   /// starts on listen, and cancelling the subscription aborts it. The last
-  /// [UploadProgress] carries the response. Nothing times the wait for it:
-  /// the answer comes once the body went out, however long that takes.
+  /// [UploadProgress] carries the response.
+  ///
+  /// It fails with a [TimeoutException] once nothing of the body went out
+  /// for the response timeout, the wait for the connection included: the
+  /// server is not taking it. Nothing times the wait for the answer once the
+  /// body went out, however long that takes.
   Stream<UploadProgress> putStream({
     required Uri url,
     required Stream<List<int>> body,
@@ -463,23 +493,51 @@ class BlossomHttp {
     late final StreamController<UploadProgress> progress;
 
     Future<void> upload() async {
+      final bodyUpload = _bodyUpload;
+      final timeout = _responseTimeout;
+      final stalled = Completer<http.Response>();
+      stalled.future.ignore();
+      Timer? silence;
       var sentBytes = 0;
+      var bodyLeft = true;
+
+      /// waits for more of the body to go out, while some of it is left
+      void wait() {
+        silence?.cancel();
+        if (timeout == null || !bodyLeft) return;
+        silence = Timer(timeout, () {
+          _abort(abort);
+          if (stalled.isCompleted) return;
+          stalled.completeError(
+            TimeoutException('PUT $url stopped taking the blob', timeout),
+          );
+        });
+      }
+
       void sent(int bytes) {
+        final more = bytes != sentBytes;
         sentBytes = bytes;
+        if (bytes >= contentLength) bodyLeft = false;
+        wait();
         // a client may still pull the body after an early response
-        if (progress.isClosed) return;
+        if (!more || progress.isClosed) return;
         progress.add(
           UploadProgress(sentBytes: bytes, totalBytes: contentLength),
         );
       }
 
-      progress.add(UploadProgress(sentBytes: 0, totalBytes: contentLength));
-      _pending.add(abort);
-      try {
-        final bodyUpload = _bodyUpload;
-        final http.Response response;
+      Stream<List<int>> goingOut() async* {
+        await for (final piece in _inPieces(body)) {
+          sent(sentBytes + piece.length);
+          yield piece;
+        }
+        bodyLeft = false;
+        silence?.cancel();
+      }
+
+      Future<http.Response> answer() async {
         if (bodyUpload != null) {
-          response = await bodyUpload(
+          final response = await bodyUpload(
             url: url,
             body: body,
             headers: headers,
@@ -490,27 +548,30 @@ class BlossomHttp {
           if (!_isSuccessStatus(response.statusCode)) {
             throw _failure('PUT', response, url);
           }
-        } else {
-          final request =
-              _UploadRequest(
-                  'PUT',
-                  url,
-                  body.map((chunk) {
-                    sent(sentBytes + chunk.length);
-                    return chunk;
-                  }),
-                  abortTrigger: abort.future,
-                )
-                ..headers.addAll(headers)
-                ..contentLength = contentLength;
-          final answer = _alive(await _client.send(request), 'PUT', url, abort);
-          if (!_isSuccessStatus(answer.statusCode)) {
-            throw await _refusal('PUT', url, answer);
-          }
-          response = await http.Response.fromStream(
-            _capped(answer, _answerBodyLimit, url, abort, blob: false),
-          );
+          return response;
         }
+        final request =
+            _UploadRequest('PUT', url, goingOut(), abortTrigger: abort.future)
+              ..headers.addAll(headers)
+              ..contentLength = contentLength;
+        final answer = _alive(await _client.send(request), 'PUT', url, abort);
+        if (!_isSuccessStatus(answer.statusCode)) {
+          throw await _refusal('PUT', url, answer);
+        }
+        return http.Response.fromStream(
+          _capped(answer, _answerBodyLimit, url, abort, blob: false),
+        );
+      }
+
+      progress.add(UploadProgress(sentBytes: 0, totalBytes: contentLength));
+      _pending.add(abort);
+      try {
+        // a body upload says when the body starts going out, a client is
+        // timed from the connection on
+        if (bodyUpload == null) wait();
+        // some clients ignore the abortTrigger, and the timeout holds with
+        // them
+        final response = await Future.any([answer(), stalled.future]);
         progress.add(
           UploadProgress(
             sentBytes: sentBytes,
@@ -524,6 +585,8 @@ class BlossomHttp {
         _abort(abort);
         progress.addError(error, stackTrace);
       } finally {
+        bodyLeft = false;
+        silence?.cancel();
         _pending.remove(abort);
         unawaited(progress.close());
       }

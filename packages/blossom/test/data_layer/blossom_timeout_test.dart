@@ -22,9 +22,9 @@ final _descriptor = jsonEncode({
   'sha256': _hash,
 });
 
-/// Servers of which `silent.example` never answers, `unsure.example` never
-/// answers an `OPTIONS`, `slow.example` answers after [_slow], and any other
-/// at once. A `GET` is answered with [_blob] in two halves, [pieces] when
+/// Servers of which `silent.example` never answers, `deaf.example` never
+/// reads what it is sent either, `unsure.example` never answers an `OPTIONS`,
+/// `slow.example` answers after [_slow], and any other at once. A `GET` is answered with [_blob] in two halves, [pieces] when
 /// given, with [gap] before each one but the first, and a write with
 /// [_descriptor].
 ///
@@ -50,9 +50,13 @@ class _Servers {
     }
   }
 
-  late final client = MockClient.streaming((request, _) async {
+  late final client = MockClient.streaming((request, body) async {
     final host = request.url.host;
     requests.add('${request.method} $host');
+    if (host == 'deaf.example') {
+      return Completer<http.StreamedResponse>().future;
+    }
+    await body.drain<void>();
     if (host == 'silent.example' ||
         (host == 'unsure.example' && request.method == 'OPTIONS')) {
       return Completer<http.StreamedResponse>().future;
@@ -263,6 +267,41 @@ void main() {
         .done;
 
     expect(results.single.success, isTrue);
+  });
+
+  test(
+    'an upload moves on from a server that does not take the blob',
+    () async {
+      final results = await _Servers()
+          .blossom()
+          .uploadBlob(
+            data: _blob,
+            serverUrls: ['https://deaf.example', 'https://b.example'],
+            strategy: UploadStrategy.firstSuccess,
+          )
+          .done;
+
+      expect(results.map((result) => result.success), [false, true]);
+      expect(results.first.statusCode, isNull);
+      expect(results.first.error, contains('TimeoutException'));
+    },
+  );
+
+  test('without a timeout, an upload waits on such a server', () async {
+    final upload = _Servers()
+        .blossom(responseTimeout: null)
+        .uploadBlob(data: _blob, serverUrls: ['https://deaf.example']);
+
+    var over = false;
+    upload.done.whenComplete(() => over = true).ignore();
+    await Future<void>.delayed(_slow);
+    expect(over, isFalse);
+
+    upload.abort();
+    await expectLater(
+      upload.done,
+      throwsA(isA<http.RequestAbortedException>()),
+    );
   });
 
   test('a mirror waits past the timeout for its answer', () async {

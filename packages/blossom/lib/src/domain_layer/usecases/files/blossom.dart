@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -27,10 +28,29 @@ import 'blob_upload.dart';
 import 'blossom_auth_plan.dart';
 import 'blossom_exceptions.dart';
 
+/// Sends the blob [sha256] as [plan] says, until [abortTrigger] completes.
+typedef _UploadStart =
+    Stream<BlobUploadProgress> Function(
+      BlossomAuthPlan plan,
+      String sha256,
+      Future<void> abortTrigger,
+    );
+
 /// The servers in [pubkey]'s Blossom server list (kind 10063, BUD-03), or
 /// null when they have none.
 typedef BlossomServerListResolver =
     Future<List<String>?> Function(String pubkey);
+
+final _hex64 = RegExp(r'^[0-9a-f]{64}$');
+
+/// [value] in lowercase, as the paths and the events want it, or a
+/// [FormatException] when it is not the 64 hex characters of a [what]: it
+/// goes into the path of a request as it is.
+String _hex(String value, String what) {
+  final hex = value.toLowerCase();
+  if (!_hex64.hasMatch(hex)) throw FormatException('Not a $what', value);
+  return hex;
+}
 
 /// The servers of [servers] that [BlossomServerUrl.tryParse] accepts,
 /// normalized, less those [seen] or an earlier one already names. The ones it
@@ -99,6 +119,9 @@ Stream<FileHashProgress> _hashOf(
 /// Every operation takes an `abortTrigger`. Once it completes, with a value
 /// or an error, that operation ends with a `RequestAbortedException` (from
 /// `package:http`) as [abortPending] would end it, and the others go on.
+///
+/// A sha256 or a pubkey that is not 64 hex characters fails with a
+/// [FormatException] before anything is sent.
 class Blossom {
   /// kind of the authorization events [BUD-11]
   static const kBlossomAuthorization = blossomAuthorizationKind;
@@ -150,7 +173,8 @@ class Blossom {
   /// answer as a whole: a large blob takes as long as it needs while it keeps
   /// coming. The answer to an upload or to a mirror may take any time to
   /// start, since a server gives it once it has the blob: end those with an
-  /// `abortTrigger`.
+  /// `abortTrigger`. An upload is timed while its body goes out instead, and
+  /// failed once the server took nothing of it for that long.
   ///
   /// [authExpiration] is how long a signed kind 24242 event stays valid,
   /// [defaultBlossomAuthExpiration] unless given. An operation that outlives
@@ -337,7 +361,7 @@ class Blossom {
     )
     read,
   }) async {
-    final hash = sha256.toLowerCase();
+    final hash = _hex(sha256, 'sha256');
     final abort = _abortFor(abortTrigger);
     final plan = await _readAuthPlan(
       auth: auth,
@@ -449,7 +473,7 @@ class Blossom {
     String? pubkeyToFetchUserServerList,
     Future<void>? abortTrigger,
   }) async {
-    final hash = sha256.toLowerCase();
+    final hash = _hex(sha256, 'sha256');
     final plan = await _uploadAuthPlan(
       auth: auth,
       sha256: hash,
@@ -532,7 +556,7 @@ class Blossom {
         hash: await _blossomImpl.computeHash(data),
       );
     },
-    upload: (plan, hash) => _blossomImpl.uploadBlob(
+    upload: (plan, hash, abortTrigger) => _blossomImpl.uploadBlob(
       sha256: hash,
       dataStreamFactory: () => Stream.value(data),
       contentLength: data.length,
@@ -579,7 +603,7 @@ class Blossom {
     Future<void>? abortTrigger,
   }) => _upload(
     hash: () => _blossomImpl.computeFileHash(filePath),
-    upload: (plan, hash) => _blossomImpl.uploadBlobFromFile(
+    upload: (plan, hash, abortTrigger) => _blossomImpl.uploadBlobFromFile(
       sha256: hash,
       filePath: filePath,
       serverUrls: plan.servers,
@@ -632,7 +656,7 @@ class Blossom {
     Future<void>? abortTrigger,
   }) => _upload(
     hash: () => _hashOf(openRead(), contentLength),
-    upload: (plan, hash) => _blossomImpl.uploadBlob(
+    upload: (plan, hash, abortTrigger) => _blossomImpl.uploadBlob(
       sha256: hash,
       dataStreamFactory: openRead,
       contentLength: contentLength,
@@ -656,14 +680,11 @@ class Blossom {
     abortTrigger: abortTrigger,
   );
 
-  /// Starts the upload [_uploadWithProgress] describes.
+  /// Starts the upload [_uploadWithProgress] describes, which the
+  /// [BlobUpload.abort] of what it answers ends as [abortTrigger] does.
   BlobUpload _upload({
     required Stream<FileHashProgress> Function() hash,
-    required Stream<BlobUploadProgress> Function(
-      BlossomAuthPlan plan,
-      String sha256,
-    )
-    upload,
+    required _UploadStart upload,
     required List<String>? serverUrls,
     required UploadStrategy strategy,
     required bool serverMediaOptimisation,
@@ -671,40 +692,51 @@ class Blossom {
     required String? pubkeyToFetchUserServerList,
     required String? precomputedSha256,
     required Future<void>? abortTrigger,
-  }) => BlobUpload(
-    _uploadWithProgress(
-      hash: hash,
-      upload: upload,
-      serverUrls: serverUrls,
-      strategy: strategy,
-      serverMediaOptimisation: serverMediaOptimisation,
-      auth: auth,
-      pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
-      precomputedSha256: precomputedSha256,
-      abortTrigger: abortTrigger,
-    ),
-  );
+  }) {
+    final aborted = Completer<void>();
+    void abort() {
+      if (!aborted.isCompleted) aborted.complete();
+    }
+
+    if (abortTrigger != null) {
+      unawaited(
+        abortTrigger.then((_) => abort(), onError: (Object _) => abort()),
+      );
+    }
+    return BlobUpload(
+      _uploadWithProgress(
+        hash: hash,
+        upload: upload,
+        serverUrls: serverUrls,
+        strategy: strategy,
+        serverMediaOptimisation: serverMediaOptimisation,
+        auth: auth,
+        pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
+        precomputedSha256: precomputedSha256,
+        abortTrigger: aborted.future,
+      ),
+      onAbort: abort,
+    );
+  }
 
   /// Hashes with [hash] unless [precomputedSha256] is given, then runs
   /// [upload] on the servers and authorization the hash resolves, the hashing
   /// taking the first share of the progress.
   Stream<BlobUploadProgress> _uploadWithProgress({
     required Stream<FileHashProgress> Function() hash,
-    required Stream<BlobUploadProgress> Function(
-      BlossomAuthPlan plan,
-      String sha256,
-    )
-    upload,
+    required _UploadStart upload,
     required List<String>? serverUrls,
     required UploadStrategy strategy,
     required bool serverMediaOptimisation,
     required AuthPolicy? auth,
     required String? pubkeyToFetchUserServerList,
     required String? precomputedSha256,
-    required Future<void>? abortTrigger,
+    required Future<void> abortTrigger,
   }) async* {
     final abort = _abortFor(abortTrigger);
-    String? blobHash = precomputedSha256?.toLowerCase();
+    String? blobHash = precomputedSha256 == null
+        ? null
+        : _hex(precomputedSha256, 'sha256');
     final hashes = blobHash == null;
 
     if (hashes) {
@@ -748,7 +780,7 @@ class Blossom {
       abort: abort,
     );
 
-    final uploading = upload(plan, blobHash);
+    final uploading = upload(plan, blobHash, abortTrigger);
     yield* hashes
         ? uploading.map(
             (progress) =>
@@ -984,6 +1016,7 @@ class Blossom {
     DateTime? until,
     Future<void>? abortTrigger,
   }) async {
+    final uploader = _hex(pubkey, 'pubkey');
     final plan = await _auth.plan(
       auth: auth,
       authorisesByDefault: true,
@@ -995,13 +1028,13 @@ class Blossom {
         servers: servers,
       ),
       resolveServers: () async => serverUrls == null
-          ? await _userServerList(pubkey)
+          ? await _userServerList(uploader)
           : _givenServers(serverUrls),
       abort: _abortFor(abortTrigger),
     );
 
     return _blossomImpl.listBlobs(
-      pubkey: pubkey,
+      pubkey: uploader,
       cursor: cursor,
       limit: limit,
       since: since,
@@ -1031,7 +1064,7 @@ class Blossom {
     String? pubkeyToFetchUserServerList,
     Future<void>? abortTrigger,
   }) async {
-    final hash = sha256.toLowerCase();
+    final hash = _hex(sha256, 'sha256');
     if (auth == null && _auth.defaultAccount() == null) {
       throw BlossomAuthUnavailableException(null, "delete");
     }
@@ -1127,7 +1160,7 @@ class Blossom {
     AuthPolicy? auth,
     Future<void>? abortTrigger,
   }) async {
-    final hash = sha256.toLowerCase();
+    final hash = _hex(sha256, 'sha256');
     final server = BlossomServerUrl.parse(serverUrl);
     final abort = _abortFor(abortTrigger);
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;

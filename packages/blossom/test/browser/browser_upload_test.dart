@@ -32,8 +32,11 @@ void main() {
     return (events.current as String, events);
   }
 
-  Blossom blossom({http.Client? httpClient}) {
-    final blossom = Blossom(httpClient: httpClient);
+  Blossom blossom({http.Client? httpClient, Duration? responseTimeout}) {
+    final blossom = Blossom(
+      httpClient: httpClient,
+      responseTimeout: responseTimeout,
+    );
     addTearDown(blossom.close);
     return blossom;
   }
@@ -106,6 +109,26 @@ void main() {
       upload.done.timeout(_wait),
       throwsA(isA<http.RequestAbortedException>()),
     );
+  });
+
+  test('an upload failed once a server stopped taking the blob', () async {
+    final (url, _) = await server('stalled');
+    const chunks = 1024;
+
+    final results = await blossom(responseTimeout: const Duration(seconds: 1))
+        .uploadBlobFromStream(
+          openRead: () => _read(chunks),
+          contentLength: chunks * _chunk,
+          precomputedSha256: 'a' * 64,
+          serverUrls: [url],
+          strategy: UploadStrategy.firstSuccess,
+          auth: const AuthPolicy.never(),
+        )
+        .done
+        .timeout(_wait);
+
+    expect(results.single.success, isFalse);
+    expect(results.single.error, contains('TimeoutException'));
   });
 
   test('a refusal gives its status and its reason', () async {

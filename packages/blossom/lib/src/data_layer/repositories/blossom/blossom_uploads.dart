@@ -246,16 +246,42 @@ class BlossomUploads {
     yield upload.done;
   }
 
+  /// Sends the blob to every server at once. Each progress is about one
+  /// server, and says how far they all went together: the mean of how far
+  /// each one went, a server that answered being done.
   Stream<BlobUploadProgress> _uploadToAll(
     _Upload upload,
     List<BlossomServerUrl> serverUrls,
   ) async* {
     yield upload.progress(sentBytes: 0, progressPhase: 0);
 
+    final shares = <BlossomServerUrl, double>{};
+    BlobUploadProgress together(
+      BlossomServerUrl serverUrl,
+      BlobUploadProgress progress,
+    ) {
+      final answered = upload.results.any(
+        (result) => result.serverUrl == serverUrl,
+      );
+      shares[serverUrl] = answered ? 1 : progress.progressPhase;
+      return upload.progress(
+        server: serverUrl,
+        sentBytes: progress.sentBytes,
+        progressPhase:
+            shares.values.fold(0.0, (sum, share) => sum + share) /
+            serverUrls.length,
+      );
+    }
+
     final caught = _Caught();
     yield* caught.from(
       StreamGroup.merge(
-        serverUrls.map((serverUrl) => _uploadAttempt(upload, serverUrl)),
+        serverUrls.map(
+          (serverUrl) => _uploadAttempt(
+            upload,
+            serverUrl,
+          ).map((progress) => together(serverUrl, progress)),
+        ),
       ),
     );
     caught.raiseIfAny();

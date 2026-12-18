@@ -53,6 +53,55 @@ void main() {
     expect(client.requests, ['GET a.example/$_hash']);
   });
 
+  test('a sha256 or a pubkey that is not 64 hex characters is refused '
+      'before anything is sent', () async {
+    final client = _Client();
+    final blossom = Blossom(
+      httpClient: client,
+      signerFactory: const Bip340SignerFactory(),
+    );
+    final path = '../list/${'ab' * 32}';
+    final refused = throwsFormatException;
+
+    await expectLater(
+      blossom.getBlob(sha256: path, serverUrls: [_server]),
+      refused,
+    );
+    await expectLater(
+      blossom.checkBlob(sha256: '$_hash/x', serverUrls: [_server]),
+      refused,
+    );
+    await expectLater(
+      blossom.deleteBlob(
+        sha256: path,
+        serverUrls: [_server],
+        auth: const AuthPolicy.never(),
+      ),
+      refused,
+    );
+    await expectLater(
+      blossom.listBlobs(pubkey: 'npub1abc', serverUrls: [_server]),
+      refused,
+    );
+    await expectLater(
+      blossom
+          .uploadBlob(
+            data: _blob,
+            serverUrls: [_server],
+            precomputedSha256: 'abc',
+          )
+          .done,
+      refused,
+    );
+    expect(client.requests, isEmpty);
+
+    final blob = await blossom.getBlob(
+      sha256: _hash.toUpperCase(),
+      serverUrls: [_server],
+    );
+    expect(blob.data, _blob);
+  });
+
   test('without a server list, a pubkey has none', () async {
     await expectLater(
       Blossom(

@@ -86,6 +86,7 @@ The event names the domain of each of them in a `server` tag (BUD-11), so a serv
 A read that moves on to a user's server list therefore signs a second event for those servers, when it authorises at all.
 
 A hash is sent in lowercase, in the paths and in the events, however the call spells it.
+A `sha256` or a `pubkey` that is not 64 hex characters fails with a `FormatException` before anything is sent, since it goes into the path of a request.
 
 ## Cancelling
 
@@ -119,6 +120,9 @@ It times the wait for the answer to start, then each wait for more of it, never 
 A blob nobody reads for a while, such as a `BlobStream` whose listener paused, is not timed meanwhile.
 The answer to an upload or to a mirror may take any time to start, since a server gives it once it has the blob.
 End those with an `abortTrigger`.
+
+An upload is timed while its body goes out instead: a server that cannot be reached, or that takes nothing of the body for `responseTimeout`, failed with a `TimeoutException` too, and the upload moves on to the next server.
+What the connection holds in its buffers counts as gone out, so a server that stops reading a small blob is not told from one that is slow to answer.
 
 ## HTTP client
 
@@ -182,7 +186,7 @@ final response = await blossom.getBlob(
 | policy | what goes out | what a server learns |
 | --- | --- | --- |
 | `AuthPolicy.never()` | no authorization, ever | nothing. A server that refuses without one simply does not serve the request |
-| `AuthPolicy.allow(a)` | nothing at first, then the signed event once a server answered 401 | who you are, but only after that server asked |
+| `AuthPolicy.allow(a)` | nothing at first, then the signed event once a server answered 401, or 403 as some do | who you are, but only after that server refused the request without it |
 | `AuthPolicy.require(a)` | the signed event on the first request | who you are, as soon as you ask it for anything |
 
 The account does not have to be one of `accounts`.
@@ -313,7 +317,8 @@ final results = await upload.done;
 `done` completes with how each server answered, or with an error when the upload could not go on, for want of a server or of somebody to sign it.
 `progress` gives the latest `BlobUploadProgress` first, then each one that follows.
 It closes once the upload is over and never ends with an error, which `done` has.
-`abort()` ends the upload as its `abortTrigger` would.
+With `UploadStrategy.allSimultaneous`, each one is about one server, named by its `currentServer`, and its `progress` says how far the servers went together.
+`abort()` ends the upload as its `abortTrigger` would, the requests it waits on included.
 
 A server that says it takes `PUT /<sha256>` (BUD-13) is sent the blob there, and any other on `PUT /upload` (BUD-02).
 Each server is asked what it takes with an `OPTIONS` request, once an hour.

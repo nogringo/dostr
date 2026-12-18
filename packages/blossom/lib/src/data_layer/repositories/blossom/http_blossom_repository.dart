@@ -111,7 +111,9 @@ class HttpBlossomRepository implements BlossomRepository {
   /// A server that sent nothing for [responseTimeout] failed, with a
   /// [TimeoutException]: before its answer starts, unless the request is an
   /// upload or a mirror, which it answers once it has the blob, then between
-  /// two parts of that answer. Without one, a server may take forever.
+  /// two parts of that answer. A server that took nothing of the body of an
+  /// upload for that long failed the same. Without one, a server may take
+  /// forever.
   factory HttpBlossomRepository({
     required http.Client client,
     required FileIO fileIO,

@@ -152,6 +152,121 @@ void main() {
     expect(server.aborted, ['PUT /upload']);
   });
 
+  test('abort ends a mirror the upload waits on, as an abortTrigger does, '
+      'without an uncaught error', () async {
+    final errors = <Object>[];
+    final aborted = <String>[];
+    final mirroring = Completer<void>();
+    final client = MockClient.streaming((request, body) async {
+      if (request.method == 'OPTIONS') {
+        return http.StreamedResponse(const Stream.empty(), 404);
+      }
+      await body.drain<void>();
+      if (request.url.path == '/mirror') {
+        mirroring.complete();
+        await (request as http.Abortable).abortTrigger!;
+        aborted.add('${request.method} ${request.url.host}');
+        throw http.RequestAbortedException(request.url);
+      }
+      return http.StreamedResponse(
+        Stream.value(
+          utf8.encode(jsonEncode({'url': '$_server/$_hash', 'sha256': _hash})),
+        ),
+        200,
+      );
+    });
+
+    await runZonedGuarded(() async {
+      final upload = Blossom(
+        httpClient: client,
+        signerFactory: const Bip340SignerFactory(),
+      ).uploadBlob(data: _blob, serverUrls: [_server, 'https://b.example']);
+      await mirroring.future;
+
+      upload.abort();
+
+      await expectLater(
+        upload.done,
+        throwsA(isA<http.RequestAbortedException>()),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }, (error, _) => errors.add(error));
+
+    expect(aborted, ['PUT b.example']);
+    expect(errors, isEmpty);
+  });
+
+  test('an upload to every server at once says how far they went together, '
+      'and never goes back', () async {
+    final client = MockClient.streaming((request, body) async {
+      if (request.method == 'OPTIONS') {
+        return http.StreamedResponse(const Stream.empty(), 404);
+      }
+      final pace = request.url.host == 'a.example' ? 2 : 5;
+      await for (final _ in body) {
+        await Future<void>.delayed(Duration(milliseconds: pace));
+      }
+      return http.StreamedResponse(
+        Stream.value(
+          utf8.encode(jsonEncode({'url': '$_server/$_hash', 'sha256': _hash})),
+        ),
+        200,
+      );
+    });
+
+    final upload =
+        Blossom(
+          httpClient: client,
+          signerFactory: const Bip340SignerFactory(),
+        ).uploadBlobFromStream(
+          openRead: () => Stream.fromIterable([
+            for (final byte in _blob) [byte],
+          ]),
+          contentLength: _blob.length,
+          precomputedSha256: _hash,
+          serverUrls: [_server, 'https://b.example'],
+          strategy: UploadStrategy.allSimultaneous,
+        );
+    final progress = await upload.progress
+        .map((progress) => progress.progress)
+        .toList();
+
+    expect(progress.first, 0);
+    expect(progress.last, 1);
+    expect(progress.toSet().length, greaterThan(_blob.length));
+    for (var i = 1; i < progress.length; i++) {
+      expect(progress[i], greaterThanOrEqualTo(progress[i - 1]));
+    }
+  });
+
+  test('a large blob held in memory goes out in pieces', () async {
+    final blob = Uint8List(40 * 1024);
+    final hash = sha256.convert(blob).toString();
+    final client = MockClient.streaming((request, body) async {
+      if (request.method == 'OPTIONS') {
+        return http.StreamedResponse(const Stream.empty(), 404);
+      }
+      expect(await body.expand((piece) => piece).length, blob.length);
+      return http.StreamedResponse(
+        Stream.value(
+          utf8.encode(jsonEncode({'url': '$_server/$hash', 'sha256': hash})),
+        ),
+        200,
+      );
+    });
+
+    final upload = Blossom(
+      httpClient: client,
+      signerFactory: const Bip340SignerFactory(),
+    ).uploadBlob(data: blob, serverUrls: [_server], precomputedSha256: hash);
+    final sent = await upload.progress
+        .map((progress) => progress.sentBytes)
+        .toList();
+
+    expect(sent.toSet(), {0, 16 * 1024, 32 * 1024, 40 * 1024});
+    expect((await upload.done).single.success, isTrue);
+  });
+
   test('abort does nothing once the upload is over', () async {
     final upload = _Server().upload();
     final results = await upload.done;

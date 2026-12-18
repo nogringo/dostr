@@ -9,6 +9,9 @@ class BlobUploadProgress {
   /// the server this progress is about, null while hashing and in the
   /// progress about no server, such as the first and the last of an upload
   final BlossomServerUrl? currentServer;
+
+  /// how many bytes went out to [currentServer], of the [totalBytes] of the
+  /// blob
   final int sentBytes;
   final int totalBytes;
   final List<BlobUploadResult> completedUploads;
@@ -21,7 +24,8 @@ class BlobUploadProgress {
   /// the last server took the blob, is skipped at once.
   final List<UploadPhase> phases;
 
-  /// how far [phase] went, from 0 to 1
+  /// how far [phase] went, from 0 to 1. With `UploadStrategy.allSimultaneous`
+  /// it is the mean over the servers, one that answered being done.
   final double progressPhase;
 
   /// how many servers are asked to mirror the blob, 0 outside

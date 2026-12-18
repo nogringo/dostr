@@ -15,10 +15,14 @@ final class BlobUpload {
   final _progress = StreamController<BlobUploadProgress>.broadcast();
   final _done = Completer<List<BlobUploadResult>>();
   late final StreamSubscription<BlobUploadProgress> _uploading;
+  final void Function()? _onAbort;
   BlobUploadProgress? _latest;
 
   /// Starts [upload], whose last progress says how each server answered.
-  BlobUpload(Stream<BlobUploadProgress> upload) {
+  /// [onAbort] ends what [upload] waits on when [abort] is called, such as a
+  /// request a cancelled stream would let finish.
+  BlobUpload(Stream<BlobUploadProgress> upload, {void Function()? onAbort})
+    : _onAbort = onAbort {
     // an upload nobody waits on has nobody to fail in front of
     _done.future.ignore();
     _uploading = upload.listen(
@@ -71,12 +75,15 @@ final class BlobUpload {
   /// `RequestAbortedException` once it was aborted.
   Future<List<BlobUploadResult>> get done => _done.future;
 
-  /// Ends the upload, as its `abortTrigger` would: the request it waits on
-  /// is aborted, no other server is tried, and [done] completes with a
-  /// `RequestAbortedException`. Does nothing once the upload is over.
+  /// Ends the upload, as its `abortTrigger` would: the requests it waits on
+  /// are aborted, a mirror included, no other server is tried, and [done]
+  /// completes with a `RequestAbortedException`. Does nothing once the upload
+  /// is over.
   void abort() {
     if (_done.isCompleted) return;
-    unawaited(_uploading.cancel());
+    _onAbort?.call();
+    // the requests it aborted end with an error nobody is left to hear
+    _uploading.cancel().ignore();
     _end(RequestAbortedException());
   }
 }
