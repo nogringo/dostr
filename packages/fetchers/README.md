@@ -136,6 +136,7 @@ final resolution = await resolveUrlSet(UrlSet.dm(bob), lists);
 ```
 
 `dmRelays` and `blossomServers` must find the write relays with `nip65`.
+Leave `blossomServers` out when no set reads `UrlSet.blossom`: without it, a Blossom server list throws an `UnsupportedError`.
 Pass a `PrivateRelaysFetcher` as `privateRelays`, with the same `nip65`, to read `UrlSet.private` too: a list its owner has no signer here to decrypt is `unavailable`, so the set is resolved again later.
 Without it, a private relay list throws an `UnsupportedError`.
 
@@ -168,7 +169,6 @@ final eventFetcher = EventFetcher(
   urlLists: fetcherUrlListWatchFn(
     nip65: nip65,
     dmRelays: DmRelaysFetcher(reqs: reqs, nip65Fetcher: nip65),
-    blossomServers: BlossomServersFetcher(reqs: reqs, nip65Fetcher: nip65),
   ),
 );
 

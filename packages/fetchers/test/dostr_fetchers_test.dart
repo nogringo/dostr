@@ -1507,6 +1507,25 @@ void main() {
       expect((lookup as UrlListUnavailable).reason, contains('no signer'));
     });
 
+    test('rejects Blossom server lists without blossomServers', () async {
+      final url = await startRelay([]);
+      final nip65 = Nip65Fetcher(reqs: reqs, relays: [url]);
+      final lists = fetcherUrlListFn(
+        nip65: nip65,
+        dmRelays: DmRelaysFetcher(
+          reqs: reqs,
+          relays: [url],
+          nip65Fetcher: nip65,
+        ),
+      );
+
+      expect(lists(alice, UrlListKind.blossom), throwsUnsupportedError);
+      expect(
+        await lists(alice, UrlListKind.dm),
+        const UrlListLookup.notFound(),
+      );
+    });
+
     test('rejects private relay lists without privateRelays', () async {
       final lists = listsOn(await startRelay([]));
 
@@ -1760,6 +1779,16 @@ void main() {
         (lookups.single as UrlListUnavailable).reason,
         contains('no signer'),
       );
+    });
+
+    test('rejects Blossom server lists without blossomServers', () {
+      final nip65 = Nip65Fetcher(reqs: reqs);
+      final watch = fetcherUrlListWatchFn(
+        nip65: nip65,
+        dmRelays: DmRelaysFetcher(reqs: reqs, nip65Fetcher: nip65),
+      );
+
+      expect(watch(alice, UrlListKind.blossom), emitsError(isUnsupportedError));
     });
 
     test('rejects private relay lists without privateRelays', () async {

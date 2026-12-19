@@ -15,12 +15,14 @@ import 'replaceable_lookup.dart';
 ///
 /// [dmRelays], [blossomServers] and [privateRelays] find the write relays
 /// with [nip65], which must be their `nip65Fetcher`. A private relay list
-/// (kind 10013) its owner has no signer here to decrypt is unavailable, and
-/// without [privateRelays] it throws an [UnsupportedError].
+/// (kind 10013) its owner has no signer here to decrypt is unavailable.
+/// Without [blossomServers], a Blossom server list (kind 10063) throws an
+/// [UnsupportedError], and so does a private relay list without
+/// [privateRelays].
 UrlListFn fetcherUrlListFn({
   required Nip65Fetcher nip65,
   required DmRelaysFetcher dmRelays,
-  required BlossomServersFetcher blossomServers,
+  BlossomServersFetcher? blossomServers,
   PrivateRelaysFetcher? privateRelays,
 }) {
   _requireNip65(nip65, {
@@ -34,7 +36,7 @@ UrlListFn fetcherUrlListFn({
     UrlListKind.nip65 => _urls(await nip65.lookup(pubkey), allRelaysOf),
     UrlListKind.dm => _urls(await dmRelays.lookup(pubkey), dmRelaysOf),
     UrlListKind.blossom => _urls(
-      await blossomServers.lookup(pubkey),
+      await (blossomServers ?? (throw _noBlossomServers)).lookup(pubkey),
       blossomServersOf,
     ),
     UrlListKind.private => await _privateUrls(
@@ -51,12 +53,13 @@ UrlListFn fetcherUrlListFn({
 /// [dmRelays], [blossomServers] and [privateRelays] ask the write relays as
 /// soon as [nip65] finds them. Each private relay list version comes once
 /// decrypted, and the list is unavailable when none could be. Without
-/// [privateRelays], a private relay list (kind 10013) emits an
-/// [UnsupportedError].
+/// [blossomServers], a Blossom server list (kind 10063) emits an
+/// [UnsupportedError], and so does a private relay list (kind 10013) without
+/// [privateRelays].
 UrlListWatchFn fetcherUrlListWatchFn({
   required Nip65Fetcher nip65,
   required DmRelaysFetcher dmRelays,
-  required BlossomServersFetcher blossomServers,
+  BlossomServersFetcher? blossomServers,
   PrivateRelaysFetcher? privateRelays,
 }) {
   _requireNip65(nip65, {
@@ -69,13 +72,19 @@ UrlListWatchFn fetcherUrlListWatchFn({
     UrlListKind.inbox => _watchUrls(pubkey, nip65, readRelaysOf),
     UrlListKind.nip65 => _watchUrls(pubkey, nip65, allRelaysOf),
     UrlListKind.dm => _watchUrls(pubkey, dmRelays, dmRelaysOf),
-    UrlListKind.blossom => _watchUrls(pubkey, blossomServers, blossomServersOf),
+    UrlListKind.blossom =>
+      blossomServers == null
+          ? Stream.error(_noBlossomServers)
+          : _watchUrls(pubkey, blossomServers, blossomServersOf),
     UrlListKind.private =>
       privateRelays == null
           ? Stream.error(_noPrivateRelays)
           : _watchPrivateUrls(pubkey, privateRelays),
   };
 }
+
+UnsupportedError get _noBlossomServers =>
+    UnsupportedError('Blossom server lists need a blossomServers fetcher');
 
 UnsupportedError get _noPrivateRelays =>
     UnsupportedError('private relay lists need a privateRelays fetcher');

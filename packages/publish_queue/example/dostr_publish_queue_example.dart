@@ -22,7 +22,6 @@ Future<void> main() async {
     relayListFn: fetcherUrlListFn(
       nip65: nip65,
       dmRelays: DmRelaysFetcher(reqs: reqs, nip65Fetcher: nip65),
-      blossomServers: BlossomServersFetcher(reqs: reqs, nip65Fetcher: nip65),
     ),
   )..start();
 
