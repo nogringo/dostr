@@ -57,8 +57,12 @@ Future<void> main() async {
   );
 
   // The default data protection keychain needs an entitlement ad-hoc signing can't grant.
+  // Without it every app shares one keychain, so the accountName keeps ours apart.
   const secureStorage = FlutterSecureStorage(
-    mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+    mOptions: MacOsOptions(
+      accountName: 'dostr_demo',
+      usesDataProtectionKeychain: false,
+    ),
   );
   dostrFlutter = DostrFlutter(
     accounts: accounts,

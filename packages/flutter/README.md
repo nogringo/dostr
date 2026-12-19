@@ -116,10 +116,25 @@ Pass a `metadata` (`Metadata.fromEvent(event)`) when you already have the profil
 `saveAccountsState()` saves them.
 `NLogin`, `NSwitchAccount` and `NUserProfile` call it themselves, so call it only after changing `accounts` from your own code.
 
-The accounts are written to [`flutter_secure_storage`](https://pub.dev/packages/flutter_secure_storage), private keys included, under `accountsKey` (`ndk_flutter_accounts`, or `dev_ndk_flutter_accounts` in debug builds).
+The accounts are written to [`flutter_secure_storage`](https://pub.dev/packages/flutter_secure_storage), private keys included, under `defaultAccountsKey` (`ndk_flutter_accounts`, or `dev_ndk_flutter_accounts` in debug builds).
+Pass an `accountsKey` to save them under a key of your own, used as it is in debug builds too.
 Pass a `FlutterSecureStorage` as `storage` to change its options.
 NIP-07, NIP-46 and NIP-55 accounts come back without asking the signer again.
 An account with any other external signer is not saved.
+
+On macOS, an app that turns the data protection keychain off, as an ad-hoc signed build must, shares its keychain with the other apps.
+Give the storage an `accountName` of your own there, or your app and another one using `dostr_flutter` can restore each other's accounts:
+
+```dart
+const storage = FlutterSecureStorage(
+  mOptions: MacOsOptions(
+    accountName: 'com.example.myapp',
+    usesDataProtectionKeychain: false,
+  ),
+);
+```
+
+Changing the `accountName` or the `accountsKey` of an app already in use logs its users out: the accounts saved before are no longer read, and stay in the keychain.
 
 ## Coming from `ndk_flutter`
 
@@ -127,6 +142,7 @@ An account with any other external signer is not saved.
 `NdkFlutter` is now `DostrFlutter`, and the widgets take it as `dostrFlutter` instead of `ndkFlutter`.
 `NdkEventSigner`, `NdkEventSignerFactory` and `NdkEventVerifier` are now `DostrSigner`, `DostrSignerFactory` and `DostrEventVerifier`.
 Saved accounts are still read from `ndk_flutter_accounts`, so users stay logged in.
+The constant `accountsKey` is now `defaultAccountsKey`.
 `restoreAccountsState` skips a saved account of a kind it does not know, instead of throwing a `StateError`.
 `Metadata.pubKey` is now `pubkey`.
 

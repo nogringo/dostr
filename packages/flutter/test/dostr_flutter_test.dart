@@ -228,7 +228,7 @@ void main() {
     test('restores a legacy amber account as a NIP-55 one', () async {
       final restored = TestDostrFlutter(
         storage: {
-          accountsKey: jsonEncode({
+          defaultAccountsKey: jsonEncode({
             'loggedAccount': bobPubkey,
             'accounts': [
               {
@@ -252,7 +252,7 @@ void main() {
     test('derives the pubkey of a private key account from the key', () async {
       final restored = TestDostrFlutter(
         storage: {
-          accountsKey: jsonEncode({
+          defaultAccountsKey: jsonEncode({
             'loggedAccount': alicePubkey,
             'accounts': [
               {
@@ -275,7 +275,7 @@ void main() {
     test('skips an account of a kind it does not know', () async {
       final restored = TestDostrFlutter(
         storage: {
-          accountsKey: jsonEncode({
+          defaultAccountsKey: jsonEncode({
             'loggedAccount': bobPubkey,
             'accounts': [
               {'kind': 'future', 'pubkey': carolPubkey, 'signerSeed': 'seed'},
@@ -300,7 +300,7 @@ void main() {
     test('skips an account with an invalid key', () async {
       final restored = TestDostrFlutter(
         storage: {
-          accountsKey: jsonEncode({
+          defaultAccountsKey: jsonEncode({
             'loggedAccount': bobPubkey,
             'accounts': [
               {'kind': 'nip07', 'pubkey': 'pubkey', 'signerSeed': null},
@@ -321,7 +321,7 @@ void main() {
     test('keeps an account that is already logged in', () async {
       final restored = TestDostrFlutter(
         storage: {
-          accountsKey: jsonEncode({
+          defaultAccountsKey: jsonEncode({
             'loggedAccount': alicePubkey,
             'accounts': [
               {
@@ -344,7 +344,7 @@ void main() {
     test('stays logged out when the logged account is not saved', () async {
       final restored = TestDostrFlutter(
         storage: {
-          accountsKey: jsonEncode({
+          defaultAccountsKey: jsonEncode({
             'loggedAccount': alicePubkey,
             'accounts': [
               {'kind': 'pubkey', 'pubkey': bobPubkey, 'signerSeed': null},
@@ -358,6 +358,28 @@ void main() {
 
       expect(restored.accounts.hasAccount(bobPubkey), isTrue);
       expect(restored.accounts.isNotLoggedIn, isTrue);
+    });
+
+    test('keeps apps that share a storage apart by accountsKey', () async {
+      final storage = <String, String>{};
+      final first = TestDostrFlutter(storage: storage, accountsKey: 'first');
+      addTearDown(first.dispose);
+      first.accounts.loginPrivateKey(privkey: alicePrivateKey);
+      await first.dostrFlutter.saveAccountsState();
+      expect(storage.keys, ['first']);
+
+      final second = TestDostrFlutter(storage: storage, accountsKey: 'second');
+      addTearDown(second.dispose);
+      await second.dostrFlutter.restoreAccountsState();
+      expect(second.accounts.accounts, isEmpty);
+
+      final restarted = TestDostrFlutter(
+        storage: storage,
+        accountsKey: 'first',
+      );
+      addTearDown(restarted.dispose);
+      await restarted.dostrFlutter.restoreAccountsState();
+      expect(restarted.accounts.loggedPubkey, alicePubkey);
     });
 
     test('does nothing without a saved state', () async {

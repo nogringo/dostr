@@ -9,8 +9,6 @@ import 'package:dostr_nip55/dostr_nip55.dart';
 import 'package:dostr_noble/dostr_noble.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-import 'config.dart';
-
 /// Writes the logged accounts of [accounts] to [storage] under [accountsKey],
 /// and logs them in again. A restored NIP-46 signer reaches its bunker through
 /// [relayReqs] and [relayPublishes], and passes its auth challenges to
@@ -20,6 +18,7 @@ import 'config.dart';
 /// logged in.
 class AccountsStorage {
   final FlutterSecureStorage storage;
+  final String accountsKey;
   final Accounts accounts;
   final RelayReqs relayReqs;
   final RelayPublishes relayPublishes;
@@ -27,6 +26,7 @@ class AccountsStorage {
 
   AccountsStorage({
     required this.storage,
+    required this.accountsKey,
     required this.accounts,
     required this.relayReqs,
     required this.relayPublishes,

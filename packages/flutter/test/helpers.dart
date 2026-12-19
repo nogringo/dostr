@@ -42,8 +42,10 @@ class FakeMetadataFetcher extends MetadataFetcher {
 /// A [DostrFlutter] that never reaches a relay, with its secure storage in
 /// [storage], and whose NIP-05 documents are [nip05Response].
 class TestDostrFlutter {
-  TestDostrFlutter({Map<String, String>? storage})
-    : storage = storage ?? <String, String>{} {
+  TestDostrFlutter({
+    Map<String, String>? storage,
+    String accountsKey = defaultAccountsKey,
+  }) : storage = storage ?? <String, String>{} {
     FlutterSecureStorage.setMockInitialValues(this.storage);
     final relayReqs = RelayReqs(
       relayManager: _relayManager,
@@ -59,6 +61,7 @@ class TestDostrFlutter {
         httpClient: MockClient((_) async => nip05Response),
       ),
       npubSeparator: '...',
+      accountsKey: accountsKey,
     );
   }
 
@@ -82,10 +85,11 @@ class TestDostrFlutter {
   }
 
   /// The accounts [DostrFlutter.saveAccountsState] wrote, or null.
-  Map<String, dynamic>? get savedState => switch (storage[accountsKey]) {
-    final String json => jsonDecode(json) as Map<String, dynamic>,
-    null => null,
-  };
+  Map<String, dynamic>? get savedState =>
+      switch (storage[dostrFlutter.accountsKey]) {
+        final String json => jsonDecode(json) as Map<String, dynamic>,
+        null => null,
+      };
 
   Future<void> dispose() async {
     await accounts.dispose();

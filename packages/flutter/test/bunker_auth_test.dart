@@ -58,7 +58,7 @@ void main() {
     );
     dostr = TestDostrFlutter(
       storage: {
-        accountsKey: jsonEncode({
+        defaultAccountsKey: jsonEncode({
           'loggedAccount': MockRemoteSigner.userPublicKey,
           'accounts': [
             {

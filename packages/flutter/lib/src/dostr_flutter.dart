@@ -9,6 +9,7 @@ import 'package:dostr_nip46/dostr_nip46.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'accounts_storage.dart';
+import 'config.dart';
 import 'models/metadata.dart';
 
 class DostrFlutter {
@@ -29,6 +30,9 @@ class DostrFlutter {
   /// NIP-46 connections, signed with the factory of [accounts]
   final Bunkers bunkers;
 
+  /// the key of the saved accounts in the secure storage
+  final String accountsKey;
+
   final String npubSeparator;
   final int npubPrefixLength;
   final int npubSuffixLength;
@@ -40,6 +44,9 @@ class DostrFlutter {
   /// [metadataFetcher] given with a [nip65Fetcher] must find its write relays
   /// with it. [nip05Resolver] defaults to one that keeps what it resolved in
   /// memory.
+  ///
+  /// On macOS without the data protection keychain, apps can read each other's
+  /// [storage]: give it an `accountName` of your own, or set [accountsKey].
   DostrFlutter({
     required this.accounts,
     required this.relayReqs,
@@ -51,6 +58,7 @@ class DostrFlutter {
     this.npubPrefixLength = 10,
     this.npubSuffixLength = 4,
     FlutterSecureStorage? storage,
+    this.accountsKey = defaultAccountsKey,
   }) : metadataFetcher = _metadataFetcher(
          relayReqs,
          nip65Fetcher,
@@ -64,6 +72,7 @@ class DostrFlutter {
        ) {
     _accountsStorage = AccountsStorage(
       storage: storage ?? const FlutterSecureStorage(),
+      accountsKey: accountsKey,
       accounts: accounts,
       relayReqs: relayReqs,
       relayPublishes: relayPublishes,
