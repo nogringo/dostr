@@ -81,3 +81,15 @@ To read an account's events from the relays it writes to, and publish where its 
 On native platforms `RustEventVerifier` from [`dostr_rust_verifier`](https://pub.dev/packages/dostr_rust_verifier) is much faster.
 It needs the Rust toolchain, see its README.
 On the web, `WebEventVerifier` from [`dostr_noble`](https://pub.dev/packages/dostr_noble) is much faster.
+
+## With a coding agent
+
+An agent working in your app's repository sees none of these pages.
+The [`dostr-core` skill](../skills/README.md) gives it the setup, the requests, the signers and which package covers which NIP.
+Install it from your project, with Node.js:
+
+```bash
+npx skills add nogringo/dostr --skill dostr-core
+```
+
+Add `-g` to install it for every project.

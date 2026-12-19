@@ -1,0 +1,11 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Dostr",
+  "description": "Dart packages for building Nostr applications: relay connections, REQ and EVENT on chosen relays, the outbox model, signers, accounts and one package per NIP.",
+  "excludeFolders": ["doc/library-development", "packages/demo", "test"],
+  "rules": [
+    "Dostr has no facade: add only the packages you use and wire them yourself, starting with dostr_core.",
+    "Keep one RelayManager for the whole app and build every RelayReqs, RelayPublishes and fetcher on it.",
+    "Code written for the ndk package does not compile against Dostr: doc/coming-from-ndk.md lists what moved and what changed."
+  ]
+}
