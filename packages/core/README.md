@@ -80,6 +80,10 @@ final events = await req.events.toList();
 final outcomes = await req.done;
 ```
 
+`reqs.req` returns a `RelayReq`.
+Its `events` is a `Stream<RelayReqEvent>`, and its `done` a `Future<Map<RelayUrl, RelayRequestOutcome>>`.
+Each `RelayRequestOutcome` has a `status`, which is a `RelayRequestStatus`, the `message` of a CLOSED, and the `failure` that kept the REQ from being sent.
+
 Without `timeout`, a query ends after `defaultQueryTimeout` (10 seconds).
 A relay that never sends its EOSE cannot hold it open.
 
@@ -135,8 +139,9 @@ outcomes.forEach((url, outcome) {
 });
 ```
 
+- `publishes.publish` returns a `RelayPublish`, and its `done` is a `Future<Map<RelayUrl, RelayPublishOutcome>>`.
 - Each relay gets the event once, even when the list names it twice.
-- The `RelayPublishOutcome` of a relay is `pending` until it answers. It then becomes `accepted` or `refused`, with the `message` of its OK, `failed`, with the reason in `failure`, or `timedOut`.
+- The `status` of the `RelayPublishOutcome` of a relay, a `RelayPublishStatus`, is `pending` until it answers. It then becomes `accepted` or `refused`, with the `message` of its OK, `failed`, with the reason in `failure`, or `timedOut`.
 - A relay that cannot be reached fails right away, with the reason in `failure`, rather than waiting for the timeout.
 - When a connection goes away after its relay took the event but before its OK, the event goes out again once the connection is back. It fails with `RelayFailureKind.connectionLost` once nothing will bring that connection back, see [Reconnecting](#reconnecting).
 - `done` completes once every relay answered, or after `timeout`, which leaves the others `timedOut`. `outcomes` and `outcomesStream` show the answers as they come, keyed by relay url as in `RelayReqs`. To move on once one relay accepted the event, wait on `outcomesStream`: the publish goes on for the others.

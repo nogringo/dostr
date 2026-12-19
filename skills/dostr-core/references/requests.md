@@ -14,9 +14,11 @@ final req = reqs.req(
 await for (final received in req.events) {
   print('${received.relayUrl}: ${received.event.content}');
 }
-final outcomes = await req.done; // per relay: eose, closed, notSent, disconnected, timedOut, cancelled
+final outcomes = await req.done; // Map<RelayUrl, RelayRequestOutcome>
 ```
 
+- `reqs.req` returns a `RelayReq`: `events` is a `Stream<RelayReqEvent>` (`event`, `relayUrl`), `done` a `Future<Map<RelayUrl, RelayRequestOutcome>>`.
+- Each `RelayRequestOutcome` has a `status` (`RelayRequestStatus`: `eose`, `closed`, `notSent`, `disconnected`, `timedOut` or `cancelled` once done), the `message` of a CLOSED, and a `failure` when `notSent`.
 - `closeOnEose: false` makes it a subscription; `req.close()` or cancelling the listener sends CLOSE.
 - Without `timeout`, a query ends after `defaultQueryTimeout` (10 s); a subscription has none unless given one.
 - Relays are `RelayUrl`s: `RelayUrl.parse(url)` throws on a url that is not a relay's, `RelayUrl.tryParse(url)` returns null, and `urls.map(RelayUrl.tryParse).nonNulls` drops them. A `RelayUrl` is a `String`.
@@ -33,7 +35,8 @@ final outcomes = await publishes
 ```
 
 The event must be signed. No retry, no cache.
-Each `RelayPublishOutcome` has `accepted`, the `message` of the relay's OK, and a `failure` when the event never reached the relay or its connection went away for good before the OK.
+`publishes.publish` returns a `RelayPublish`.
+Each `RelayPublishOutcome` has a `status` (`RelayPublishStatus`), `accepted`, the `message` of the relay's OK, and a `failure` when the event never reached the relay or its connection went away for good before the OK.
 
 ## Outbox model (`dostr_fetchers` + `dostr_url_set`)
 
