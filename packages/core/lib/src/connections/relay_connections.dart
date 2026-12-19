@@ -372,6 +372,12 @@ class RelayConnections {
     final url = key.url;
     NostrTransport? transport;
     bool ownsTransport() => _isCurrent(connection, transport);
+    void checkStillWanted() {
+      if (_suspended) throw StateError("suspended while connecting");
+      if (!identical(relays[key], connection)) {
+        throw StateError('Connection was removed while connecting');
+      }
+    }
 
     connection.attempts.tryingToConnect();
     notifyChanged();
@@ -400,10 +406,7 @@ class RelayConnections {
         elapsed.start();
         final Object? notOpen;
         try {
-          if (_suspended) throw StateError("suspended while connecting");
-          if (!identical(relays[key], connection)) {
-            throw StateError('Connection was removed while connecting');
-          }
+          checkStillWanted();
           transport = nostrTransportFactory(url);
           connection.relayTransport = transport;
           // Start listening immediately so we don't miss early frames such as
@@ -426,7 +429,8 @@ class RelayConnections {
         final wait = backoff.next();
         if (elapsed.elapsed + wait >= connectTimeout) throw notOpen;
         await connection.close();
-        await Future<void>.delayed(wait);
+        checkStillWanted();
+        await connection.waitToRetry(wait);
       }
     } catch (error) {
       logger.info(() => "Could not connect to $url: $error");

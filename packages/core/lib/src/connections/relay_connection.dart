@@ -47,6 +47,9 @@ class RelayConnection {
   /// the opening of a socket under way, which completes with why it failed
   Future<RelayFailure?>? opening;
 
+  /// ends the wait of [waitToRetry] early
+  void Function()? _endWait;
+
   /// the bringing back of a connection whose socket dropped, owned by
   /// `RelayRevivals`
   Revival? revival;
@@ -81,9 +84,22 @@ class RelayConnection {
     );
   }
 
+  /// Waits for [duration] before the next try of [opening], or until [close].
+  Future<void> waitToRetry(Duration duration) {
+    final over = Completer<void>();
+    final timer = Timer(duration, over.complete);
+    _endWait = () {
+      timer.cancel();
+      if (!over.isCompleted) over.complete();
+    };
+    return over.future;
+  }
+
   /// Retires the current socket right away, and completes once it is closed.
-  /// Never throws.
+  /// Ends [waitToRetry]. Never throws.
   Future<void> close() {
+    _endWait?.call();
+    _endWait = null;
     final streamSubscription = _streamSubscription;
     final transport = relayTransport;
 

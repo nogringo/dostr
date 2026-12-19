@@ -72,6 +72,22 @@ class _Factory {
   }
 }
 
+/// Runs [body], and returns every timer started from there.
+List<Timer> _timersOf(void Function() body) {
+  final timers = <Timer>[];
+  runZoned(
+    body,
+    zoneSpecification: ZoneSpecification(
+      createTimer: (_, parent, zone, duration, callback) {
+        final timer = parent.createTimer(zone, duration, callback);
+        timers.add(timer);
+        return timer;
+      },
+    ),
+  );
+  return timers;
+}
+
 void main() {
   const url = 'wss://relay.example';
   final key = RelayConnectionKey.anonymous(RelayUrl.parse(url));
@@ -263,6 +279,74 @@ void main() {
 
     expect(elapsed.elapsed, lessThan(const Duration(milliseconds: 1500)));
     expect(factory.created.where((t) => !t.closed), isEmpty);
+  });
+
+  group('the wait of a refused connect for its next try', () {
+    late Future<bool> connecting;
+    late List<Timer> timers;
+    Iterable<Timer> pending() => timers.where((timer) => timer.isActive);
+
+    setUp(() async {
+      factory.openNext = false;
+      factory.readyGate = Completer<void>();
+      timers = _timersOf(() => connecting = connect());
+      await pumpEventQueue();
+    });
+
+    Future<void> refuse() async {
+      factory.readyGate!.complete();
+      await pumpEventQueue();
+    }
+
+    test('ends with dispose', () async {
+      await refuse();
+      expect(pending(), hasLength(1));
+
+      await manager.dispose();
+
+      expect(pending(), isEmpty);
+      expect(await connecting, isFalse);
+      expect(factory.created, hasLength(1));
+    });
+
+    test('ends with its connection', () async {
+      await refuse();
+
+      await manager.closeConnection(key);
+
+      expect(pending(), isEmpty);
+      expect(await connecting, isFalse);
+      expect(factory.created, hasLength(1));
+    });
+
+    test('does not start once disposed while the socket closes', () async {
+      final closeGate = factory.created.single.closeGate = Completer<void>();
+      await refuse();
+
+      final disposing = manager.dispose();
+      closeGate.complete();
+      await disposing;
+      await pumpEventQueue();
+
+      expect(pending(), isEmpty);
+      expect(await connecting, isFalse);
+      expect(factory.created, hasLength(1));
+    });
+
+    test('ends with suspend, and resume tries again at once', () async {
+      await refuse();
+
+      await manager.suspend();
+      expect(pending(), isEmpty);
+
+      factory.openNext = true;
+      await manager.resume();
+      await pumpEventQueue();
+
+      expect(manager.connectivities[key]?.isConnected, isTrue);
+      expect(factory.created, hasLength(2));
+      expect(replays(factory.created.last), 1);
+    });
   });
 
   test('a socket ending while it opens waits for the backoff', () async {
