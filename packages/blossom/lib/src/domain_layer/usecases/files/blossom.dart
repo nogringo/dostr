@@ -28,11 +28,13 @@ import 'blob_upload.dart';
 import 'blossom_auth_plan.dart';
 import 'blossom_exceptions.dart';
 
-/// Sends the blob [sha256] as [plan] says, until [abortTrigger] completes.
+/// Sends the blob [sha256] as [plan] says, its mirrors authorised by
+/// [mirrorAuthorization] when there is one, until [abortTrigger] completes.
 typedef _UploadStart =
     Stream<BlobUploadProgress> Function(
       BlossomAuthPlan plan,
       String sha256,
+      BlossomMirrorAuthorization? mirrorAuthorization,
       Future<void> abortTrigger,
     );
 
@@ -51,6 +53,12 @@ String _hex(String value, String what) {
   if (!_hex64.hasMatch(hex)) throw FormatException('Not a $what', value);
   return hex;
 }
+
+/// [pubkeys] in lowercase, each once, or a [FormatException] for one that is
+/// not a pubkey
+List<String> _pubkeys(List<String>? pubkeys) => {
+  for (final pubkey in pubkeys ?? const <String>[]) _hex(pubkey, 'pubkey'),
+}.toList();
 
 /// The servers of [servers] that [BlossomServerUrl.tryParse] accepts,
 /// normalized, less those [seen] or an earlier one already names. The ones it
@@ -267,7 +275,8 @@ class Blossom {
       OperationAbort(() => _aborts, trigger);
 
   /// The four read operations authorise the same way: a `get` event naming the
-  /// blob, and anonymous unless the caller asked otherwise.
+  /// blob, and anonymous unless the caller asked otherwise. With [anyBlob] the
+  /// event names no blob, and the reads that follow use it again.
   ///
   /// They start with [serverUrls], else with [pubkeyToFetchUserServerList]'s
   /// list. Given both, that list is read only once none of [serverUrls] served
@@ -277,6 +286,7 @@ class Blossom {
   Future<BlossomAuthPlan> _readAuthPlan({
     required AuthPolicy? auth,
     required String sha256,
+    required bool anyBlob,
     required List<String>? serverUrls,
     required String? pubkeyToFetchUserServerList,
     required OperationAbort abort,
@@ -292,9 +302,10 @@ class Blossom {
         content: "get",
         pubkey: pubkey,
         type: "get",
-        blobSha256: sha256,
+        blobSha256: anyBlob ? null : sha256,
         servers: servers,
       ),
+      keepsSignature: anyBlob,
       resolveServers: () async {
         final given = _distinctServers(serverUrls ?? const [], tried);
         if (given.isNotEmpty) return given;
@@ -351,6 +362,7 @@ class Blossom {
   Future<T> _readBlob<T>({
     required String sha256,
     required AuthPolicy? auth,
+    required bool authForAnyBlob,
     required List<String>? serverUrls,
     required String? pubkeyToFetchUserServerList,
     required Future<void>? abortTrigger,
@@ -366,6 +378,7 @@ class Blossom {
     final plan = await _readAuthPlan(
       auth: auth,
       sha256: hash,
+      anyBlob: authForAnyBlob,
       serverUrls: serverUrls,
       pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
       abort: abort,
@@ -378,13 +391,18 @@ class Blossom {
   }
 
   /// An event authorising a [type] write of the blob [sha256], such as an
-  /// `upload` or a `media` one
-  BlossomAuthEventBuilder _writeEvent(String type, String sha256) =>
+  /// `upload` or a `media` one, which the servers keep for [pinFor]
+  BlossomAuthEventBuilder _writeEvent(
+    String type,
+    String sha256, [
+    List<String> pinFor = const [],
+  ]) =>
       (pubkey, servers) => _auth.event(
         content: type,
         pubkey: pubkey,
         type: type,
         blobSha256: sha256,
+        pinFor: pinFor,
         servers: servers,
       );
 
@@ -394,6 +412,7 @@ class Blossom {
     required AuthPolicy? auth,
     required String sha256,
     required bool media,
+    required List<String> pinFor,
     required List<String>? serverUrls,
     required String? pubkeyToFetchUserServerList,
     required OperationAbort abort,
@@ -403,7 +422,7 @@ class Blossom {
       auth: auth,
       authorisesByDefault: true,
       operation: authType,
-      buildEvent: _writeEvent(authType, sha256),
+      buildEvent: _writeEvent(authType, sha256, pinFor),
       resolveServers: () => _resolveWriteServers(
         serverUrls: serverUrls,
         explicitPubkey: pubkeyToFetchUserServerList,
@@ -419,8 +438,10 @@ class Blossom {
   BlossomMirrorAuthorization? _mirrorAuthorization(
     BlossomAuthPlan plan, {
     required bool media,
+    required List<String> pinFor,
   }) => media
-      ? (sha256) => plan.authorize(_writeEvent("upload", sha256), plan.servers)
+      ? (sha256) =>
+            plan.authorize(_writeEvent("upload", sha256, pinFor), plan.servers)
       : null;
 
   /// The servers a write talks to, each once: an explicit list, else an
@@ -462,7 +483,8 @@ class Blossom {
   ///
   /// Only a hint: BUD-06 is optional, so a server without it answers something
   /// like 404, and an accepted check does not promise the upload. A server
-  /// that wants the upload paid answers 402 [BUD-07].
+  /// that wants the upload paid answers 402 [BUD-07], and one that would not
+  /// keep the blob for one of [pinFor] answers 403 [BUD Blob pinning].
   Future<List<BlobUploadCheck>> checkUpload({
     required String sha256,
     required int contentLength,
@@ -471,6 +493,7 @@ class Blossom {
     bool serverMediaOptimisation = false,
     AuthPolicy? auth,
     String? pubkeyToFetchUserServerList,
+    List<String>? pinFor,
     Future<void>? abortTrigger,
   }) async {
     final hash = _hex(sha256, 'sha256');
@@ -478,6 +501,7 @@ class Blossom {
       auth: auth,
       sha256: hash,
       media: serverMediaOptimisation,
+      pinFor: _pubkeys(pinFor),
       serverUrls: serverUrls,
       pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
       abort: _abortFor(abortTrigger),
@@ -533,6 +557,14 @@ class Blossom {
   /// belongs to nobody: a server that deletes a blob for its uploader alone
   /// will not delete that one, so name the account to keep that right.
   ///
+  /// [pinFor] names the pubkeys the servers keep the blob for, each in a `p`
+  /// tag of the authorization [BUD Blob pinning], such as the user whose
+  /// inbox servers the blob is sent to [BUD Inbox servers]. A server keeps it
+  /// for them and not for who signs the upload, and one that refuses one of
+  /// them answers 403. Without [pinFor], or with an empty one, it keeps the
+  /// blob for who signs the upload. A server that knows nothing of pins
+  /// ignores the tags.
+  ///
   /// [BlobUpload.done] fails with a [BlossomAuthUnavailableException],
   /// before anything is sent, if [auth] requires an identity that cannot
   /// sign or no server may see.
@@ -545,6 +577,7 @@ class Blossom {
     AuthPolicy? auth,
     String? pubkeyToFetchUserServerList,
     String? precomputedSha256,
+    List<String>? pinFor,
     Future<void>? abortTrigger,
   }) => _upload(
     hash: () async* {
@@ -556,27 +589,26 @@ class Blossom {
         hash: await _blossomImpl.computeHash(data),
       );
     },
-    upload: (plan, hash, abortTrigger) => _blossomImpl.uploadBlob(
-      sha256: hash,
-      dataStreamFactory: () => Stream.value(data),
-      contentLength: data.length,
-      serverUrls: plan.servers,
-      authorization: plan.authorization,
-      contentType: contentType,
-      strategy: strategy,
-      serverMediaOptimisation: serverMediaOptimisation,
-      mirrorAuthorization: _mirrorAuthorization(
-        plan,
-        media: serverMediaOptimisation,
-      ),
-      abortTrigger: abortTrigger,
-    ),
+    upload: (plan, hash, mirrorAuthorization, abortTrigger) =>
+        _blossomImpl.uploadBlob(
+          sha256: hash,
+          dataStreamFactory: () => Stream.value(data),
+          contentLength: data.length,
+          serverUrls: plan.servers,
+          authorization: plan.authorization,
+          contentType: contentType,
+          strategy: strategy,
+          serverMediaOptimisation: serverMediaOptimisation,
+          mirrorAuthorization: mirrorAuthorization,
+          abortTrigger: abortTrigger,
+        ),
     serverUrls: serverUrls,
     strategy: strategy,
     serverMediaOptimisation: serverMediaOptimisation,
     auth: auth,
     pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
     precomputedSha256: precomputedSha256,
+    pinFor: pinFor,
     abortTrigger: abortTrigger,
   );
 
@@ -600,29 +632,29 @@ class Blossom {
     AuthPolicy? auth,
     String? pubkeyToFetchUserServerList,
     String? precomputedSha256,
+    List<String>? pinFor,
     Future<void>? abortTrigger,
   }) => _upload(
     hash: () => _blossomImpl.computeFileHash(filePath),
-    upload: (plan, hash, abortTrigger) => _blossomImpl.uploadBlobFromFile(
-      sha256: hash,
-      filePath: filePath,
-      serverUrls: plan.servers,
-      authorization: plan.authorization,
-      contentType: contentType,
-      strategy: strategy,
-      serverMediaOptimisation: serverMediaOptimisation,
-      mirrorAuthorization: _mirrorAuthorization(
-        plan,
-        media: serverMediaOptimisation,
-      ),
-      abortTrigger: abortTrigger,
-    ),
+    upload: (plan, hash, mirrorAuthorization, abortTrigger) =>
+        _blossomImpl.uploadBlobFromFile(
+          sha256: hash,
+          filePath: filePath,
+          serverUrls: plan.servers,
+          authorization: plan.authorization,
+          contentType: contentType,
+          strategy: strategy,
+          serverMediaOptimisation: serverMediaOptimisation,
+          mirrorAuthorization: mirrorAuthorization,
+          abortTrigger: abortTrigger,
+        ),
     serverUrls: serverUrls,
     strategy: strategy,
     serverMediaOptimisation: serverMediaOptimisation,
     auth: auth,
     pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
     precomputedSha256: precomputedSha256,
+    pinFor: pinFor,
     abortTrigger: abortTrigger,
   );
 
@@ -653,30 +685,30 @@ class Blossom {
     AuthPolicy? auth,
     String? pubkeyToFetchUserServerList,
     String? precomputedSha256,
+    List<String>? pinFor,
     Future<void>? abortTrigger,
   }) => _upload(
     hash: () => _hashOf(openRead(), contentLength),
-    upload: (plan, hash, abortTrigger) => _blossomImpl.uploadBlob(
-      sha256: hash,
-      dataStreamFactory: openRead,
-      contentLength: contentLength,
-      serverUrls: plan.servers,
-      authorization: plan.authorization,
-      contentType: contentType,
-      strategy: strategy,
-      serverMediaOptimisation: serverMediaOptimisation,
-      mirrorAuthorization: _mirrorAuthorization(
-        plan,
-        media: serverMediaOptimisation,
-      ),
-      abortTrigger: abortTrigger,
-    ),
+    upload: (plan, hash, mirrorAuthorization, abortTrigger) =>
+        _blossomImpl.uploadBlob(
+          sha256: hash,
+          dataStreamFactory: openRead,
+          contentLength: contentLength,
+          serverUrls: plan.servers,
+          authorization: plan.authorization,
+          contentType: contentType,
+          strategy: strategy,
+          serverMediaOptimisation: serverMediaOptimisation,
+          mirrorAuthorization: mirrorAuthorization,
+          abortTrigger: abortTrigger,
+        ),
     serverUrls: serverUrls,
     strategy: strategy,
     serverMediaOptimisation: serverMediaOptimisation,
     auth: auth,
     pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
     precomputedSha256: precomputedSha256,
+    pinFor: pinFor,
     abortTrigger: abortTrigger,
   );
 
@@ -691,6 +723,7 @@ class Blossom {
     required AuthPolicy? auth,
     required String? pubkeyToFetchUserServerList,
     required String? precomputedSha256,
+    required List<String>? pinFor,
     required Future<void>? abortTrigger,
   }) {
     final aborted = Completer<void>();
@@ -713,6 +746,7 @@ class Blossom {
         auth: auth,
         pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
         precomputedSha256: precomputedSha256,
+        pinFor: pinFor,
         abortTrigger: aborted.future,
       ),
       onAbort: abort,
@@ -731,9 +765,11 @@ class Blossom {
     required AuthPolicy? auth,
     required String? pubkeyToFetchUserServerList,
     required String? precomputedSha256,
+    required List<String>? pinFor,
     required Future<void> abortTrigger,
   }) async* {
     final abort = _abortFor(abortTrigger);
+    final pinned = _pubkeys(pinFor);
     String? blobHash = precomputedSha256 == null
         ? null
         : _hex(precomputedSha256, 'sha256');
@@ -775,12 +811,22 @@ class Blossom {
       auth: auth,
       sha256: blobHash,
       media: serverMediaOptimisation,
+      pinFor: pinned,
       serverUrls: serverUrls,
       pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
       abort: abort,
     );
 
-    final uploading = upload(plan, blobHash, abortTrigger);
+    final uploading = upload(
+      plan,
+      blobHash,
+      _mirrorAuthorization(
+        plan,
+        media: serverMediaOptimisation,
+        pinFor: pinned,
+      ),
+      abortTrigger,
+    );
     yield* hashes
         ? uploading.map(
             (progress) =>
@@ -802,6 +848,9 @@ class Blossom {
   /// on the servers an [AuthHandler] agrees to, or as a throwaway key when
   /// there is no handler or no account.
   ///
+  /// [pinFor] names the pubkeys the servers keep the blob for, as in
+  /// [uploadBlob].
+  ///
   /// Throws a [FormatException] if [blossomUrl] names no sha256, and a
   /// [BlossomNoServerListException] if [targetServerUrls] names no server
   /// [BlossomServerUrl.tryParse] accepts.
@@ -809,6 +858,7 @@ class Blossom {
     required Uri blossomUrl,
     required List<String> targetServerUrls,
     AuthPolicy? auth,
+    List<String>? pinFor,
     Future<void>? abortTrigger,
   }) async {
     final sha256Match = sha256MatchIn(blossomUrl.toString());
@@ -822,7 +872,7 @@ class Blossom {
       auth: auth,
       authorisesByDefault: true,
       operation: "upload",
-      buildEvent: _writeEvent("upload", hash),
+      buildEvent: _writeEvent("upload", hash, _pubkeys(pinFor)),
       resolveServers: () async => _givenServers(targetServerUrls),
       abort: _abortFor(abortTrigger),
     );
@@ -857,9 +907,18 @@ class Blossom {
   ///
   /// [auth] says which identity the download may be attributed to, see
   /// [AuthPolicy]. Without it the download stays anonymous.
+  ///
+  /// With [authForAnyBlob], the authorization names no blob [BUD-11], so its
+  /// servers take it for any blob they serve that identity, and it is kept:
+  /// until it expires, the reads that ask for the same as the same identity
+  /// on the same servers send it again rather than sign another. Reading one
+  /// blob after the other from a server that serves them to their recipient
+  /// alone, such as an inbox server [BUD Inbox servers], then costs one
+  /// signature, where a remote signer would prompt for each blob.
   Future<BlobResponse> getBlob({
     required String sha256,
     AuthPolicy? auth,
+    bool authForAnyBlob = false,
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
     int? maxBytes,
@@ -867,6 +926,7 @@ class Blossom {
   }) => _readBlob(
     sha256: sha256,
     auth: auth,
+    authForAnyBlob: authForAnyBlob,
     serverUrls: serverUrls,
     pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
     abortTrigger: abortTrigger,
@@ -890,11 +950,13 @@ class Blossom {
   /// [maxBytes] is that of [getBlob], for the disk this time.
   ///
   /// [auth] says which identity the download may be attributed to, see
-  /// [AuthPolicy]. Without it the download stays anonymous.
+  /// [AuthPolicy]. Without it the download stays anonymous. [authForAnyBlob]
+  /// is that of [getBlob].
   Future<void> downloadBlobToFile({
     required String sha256,
     required String outputPath,
     AuthPolicy? auth,
+    bool authForAnyBlob = false,
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
     int? maxBytes,
@@ -902,6 +964,7 @@ class Blossom {
   }) => _readBlob(
     sha256: sha256,
     auth: auth,
+    authForAnyBlob: authForAnyBlob,
     serverUrls: serverUrls,
     pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
     abortTrigger: abortTrigger,
@@ -923,16 +986,19 @@ class Blossom {
   /// Servers resolve as in [getBlob].
   ///
   /// [auth] says which identity the check may be attributed to, see
-  /// [AuthPolicy]. Without it the check stays anonymous.
+  /// [AuthPolicy]. Without it the check stays anonymous. [authForAnyBlob] is
+  /// that of [getBlob].
   Future<String> checkBlob({
     required String sha256,
     AuthPolicy? auth,
+    bool authForAnyBlob = false,
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
     Future<void>? abortTrigger,
   }) => _readBlob(
     sha256: sha256,
     auth: auth,
+    authForAnyBlob: authForAnyBlob,
     serverUrls: serverUrls,
     pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
     abortTrigger: abortTrigger,
@@ -963,10 +1029,12 @@ class Blossom {
   /// `data.listen(null).cancel()`.
   ///
   /// [auth] says which identity the download may be attributed to, see
-  /// [AuthPolicy]. Without it the download stays anonymous.
+  /// [AuthPolicy]. Without it the download stays anonymous. [authForAnyBlob]
+  /// is that of [getBlob].
   Future<BlobStream> getBlobStream({
     required String sha256,
     AuthPolicy? auth,
+    bool authForAnyBlob = false,
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
     int? maxBytes,
@@ -974,6 +1042,7 @@ class Blossom {
   }) => _readBlob(
     sha256: sha256,
     auth: auth,
+    authForAnyBlob: authForAnyBlob,
     serverUrls: serverUrls,
     pubkeyToFetchUserServerList: pubkeyToFetchUserServerList,
     abortTrigger: abortTrigger,

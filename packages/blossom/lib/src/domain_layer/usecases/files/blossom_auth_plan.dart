@@ -4,6 +4,7 @@ import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 import 'package:dostr_nip01/dostr_nip01.dart';
 import 'package:dostr_signer/dostr_signer.dart';
 
+import '../../entities/authorization_expiration.dart';
 import '../../entities/blossom_authorization.dart';
 import '../../entities/operation_abort.dart';
 import 'blossom_exceptions.dart';
@@ -38,6 +39,32 @@ typedef BlossomAuthorize =
 /// [servers] less those an [AuthHandler] keeps an upfront authorization from
 typedef _ServerFilter =
     Future<List<BlossomServerUrl>> Function(List<BlossomServerUrl> servers);
+
+/// A signature the plans that come next use again until it expires, one
+/// signature being shared by those that ask for it at once.
+class _KeptSignature {
+  Nip01Event? _latest;
+  Future<Nip01Event>? _pending;
+
+  bool get isStale {
+    final latest = _latest;
+    return _pending == null && (latest == null || authorizationExpired(latest));
+  }
+
+  /// A signature that failed is forgotten, a declined one too: whoever waited
+  /// on it fails with it, and the next plan asks again.
+  Future<Nip01Event> get(BlossomAuthorizationSigner sign) {
+    final pending = _pending;
+    if (pending != null) return pending;
+    final latest = _latest;
+    if (latest != null && !authorizationExpired(latest)) {
+      return Future.value(latest);
+    }
+    return _pending = sign()
+        .then((event) => _latest = event)
+        .whenComplete(() => _pending = null);
+  }
+}
 
 /// What one blossom operation does about its authorization, and the servers
 /// it may talk to.
@@ -77,6 +104,9 @@ class BlossomAuthPlanner {
   final AuthHandler? _authHandler;
   final Duration _authExpiration;
 
+  /// by operation, pubkey and domains, see [plan]
+  final Map<String, _KeptSignature> _keptSignatures = {};
+
   /// [accounts] gives the logged-in account, [signerFactory] makes the
   /// throwaway keys, [authHandler] says which servers may see an account,
   /// and a signed event stays valid for [authExpiration].
@@ -98,12 +128,16 @@ class BlossomAuthPlanner {
   /// receives it cannot use it on a server the operation never meant
   /// [BUD-11]. Its [content] may end with one or two spaces more, so that a
   /// server older than BUD-11 reads the header too.
+  ///
+  /// It names each of [pinFor] in a `p` tag, the pubkeys a server keeps the
+  /// blob of a write for [BUD Blob pinning].
   Nip01Event event({
     required String content,
     required String pubkey,
     required String type,
     required List<BlossomServerUrl> servers,
     String? blobSha256,
+    List<String> pinFor = const [],
   }) {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final domains = {for (final server in servers) Uri.parse(server).host};
@@ -117,6 +151,7 @@ class BlossomAuthPlanner {
         tags: [
           ["t", type],
           if (blobSha256 != null) ["x", blobSha256],
+          for (final pinner in pinFor) ["p", pinner],
           ["expiration", "${now + _authExpiration.inSeconds}"],
           for (final domain in domains) ["server", domain],
         ],
@@ -156,6 +191,11 @@ class BlossomAuthPlanner {
   /// [resolveServers] served the operation. It is read then, or right away
   /// when the [AuthHandler] keeps every first server from the identity.
   ///
+  /// With [keepsSignature], what [buildEvent] makes depends on nothing but
+  /// who signs it and on which servers, so its signature is kept: until it
+  /// expires, the plans of the same [operation] as the same pubkey on the
+  /// same servers send it again rather than sign another.
+  ///
   /// Throws [BlossomAuthUnavailableException], before anything is sent, when
   /// [auth] requires an identity that cannot sign or that no server may see.
   Future<BlossomAuthPlan> plan({
@@ -166,7 +206,25 @@ class BlossomAuthPlanner {
     required Future<List<BlossomServerUrl>> Function() resolveServers,
     required OperationAbort abort,
     Future<List<BlossomServerUrl>> Function()? resolveNextServers,
+    bool keepsSignature = false,
   }) async {
+    Future<Nip01Event> signAs(
+      NostrSigner account,
+      BlossomAuthEventBuilder build,
+      List<BlossomServerUrl> scope,
+    ) {
+      Future<Nip01Event> sign() =>
+          account.sign(build(account.publicKey, scope));
+      if (!keepsSignature) return sign();
+
+      final domains = {for (final server in scope) Uri.parse(server).host};
+      final key = [operation, account.publicKey, ...domains.toList()..sort()];
+      _keptSignatures.removeWhere((_, signature) => signature.isStale);
+      return _keptSignatures
+          .putIfAbsent(key.join(' '), _KeptSignature.new)
+          .get(sign);
+    }
+
     final fallback = authorisesByDefault ? defaultAccount() : null;
     final throwaway = auth == null && authorisesByDefault && fallback == null;
     final policy =
@@ -201,13 +259,9 @@ class BlossomAuthPlanner {
           throw BlossomAuthUnavailableException(account.publicKey, operation);
         }
         servers = admitted;
-        Future<Nip01Event> sign(
-          BlossomAuthEventBuilder build,
-          List<BlossomServerUrl> scope,
-        ) => account.sign(build(account.publicKey, scope));
         authorize = (build, scope) async => BlossomAuthorization.upfront(
-          await sign(build, scope),
-          renew: () => sign(build, scope),
+          await signAs(account, build, scope),
+          renew: () => signAs(account, build, scope),
         );
 
       case AuthPolicyAllow(signer: final account):
@@ -221,7 +275,7 @@ class BlossomAuthPlanner {
         ) async {
           if (declined case final cancelled?) throw cancelled;
           try {
-            return await account.sign(build(account.publicKey, scope));
+            return await signAs(account, build, scope);
           } on SignerRequestCancelledException catch (cancelled) {
             declined = cancelled;
             rethrow;

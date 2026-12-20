@@ -9,7 +9,7 @@ It signs through [`dostr_signer`](https://pub.dev/packages/dostr_signer), which 
 
 ```yaml
 dependencies:
-  dostr_blossom: ^0.1.0
+  dostr_blossom: ^0.1.1
   dostr_accounts: ^0.1.0
   dostr_bip340: ^0.1.0
   dostr_core: ^0.1.0
@@ -84,6 +84,7 @@ An operation that outlives it, such as a large upload sent to one server after t
 One operation signs one event, whatever the number of servers.
 The event names the domain of each of them in a `server` tag (BUD-11), so a server that receives it cannot use it on a server the operation never meant.
 A read that moves on to a user's server list therefore signs a second event for those servers, when it authorises at all.
+A read given `authForAnyBlob` signs one event for every blob of its servers instead, see [Pins and inbox servers](#pins-and-inbox-servers).
 
 The event is sent as base64url without padding, as BUD-11 asks.
 Its `content` ends with up to two spaces that make its JSON a multiple of 3 bytes, so the header is also the padded base64 that a server older than BUD-11 asks for.
@@ -243,6 +244,49 @@ Without a handler, such a server refused the request: the 402 is in the `Blossom
 `checkUpload` and `checkBlob` pay nothing.
 A 402 there says that the upload or the download that follows wants paying.
 
+## Pins and inbox servers
+
+A server that pins blobs keeps a blob for the pubkeys that asked it to, and may serve it to them alone ([Blob pinning](https://openspecs.uid.ovh/spec/npub1kg4sdvz3l4fr99n2jdz2vdxe2mpacva87hkdetv76ywacsfq5leqquw5te/bud-blob-pinning), a draft BUD).
+`pinFor` names those pubkeys on an upload, an upload check or a mirror, each in a `p` tag of the authorization:
+
+```dart
+final results = await blossom
+    .uploadBlob(data: bytes, serverUrls: inboxServers, pinFor: [recipient])
+    .done;
+```
+
+The servers then keep the blob for `recipient`, and not for who signed the upload: a throwaway key unless you say otherwise, see [Server authentication](#server-authentication-bud-11).
+A server that refuses one of the pubkeys answers 403, and one that knows nothing of pins ignores them.
+Without `pinFor`, or with an empty one, a server that pins keeps the blob for who signed the upload.
+The mirrors of the upload name the same pubkeys, as does the `HEAD /upload` that describes a large blob first.
+
+That is how a blob is sent to somebody ([Inbox servers](https://openspecs.uid.ovh/spec/npub1kg4sdvz3l4fr99n2jdz2vdxe2mpacva87hkdetv76ywacsfq5leqquw5te/bud-inbox-servers), a draft BUD): upload it to the servers of their inbox server list (kind `11708`), or of their server list (kind `10063`) when they have none, and name them in `pinFor`.
+An inbox server list holds `server` tags like a server list, so `blossomServersOf` reads it, and an `OutboxFetcher` of [`dostr_fetchers`](https://pub.dev/packages/dostr_fetchers) fetches it:
+
+```dart
+final inboxLists = OutboxFetcher(reqs: reqs, kind: 11708, nip65Fetcher: nip65);
+final inboxList = await inboxLists.fetch(recipient);
+final inboxServers = inboxList == null ? null : blossomServersOf(inboxList);
+```
+
+The recipient reads what they were sent from their own inbox servers, which serve it to nobody else, so name the account with `AuthPolicy.require`.
+With `authForAnyBlob`, the `get` authorization names no blob (BUD-11), and the servers it names take it for any blob they serve that account:
+
+```dart
+final blob = await blossom.getBlob(
+  sha256: hash,
+  serverUrls: inboxServers,
+  auth: AuthPolicy.require(account),
+  authForAnyBlob: true,
+);
+```
+
+`Blossom` keeps that authorization: until it expires, the reads that ask for the same as the same account on the same servers send it again rather than sign another.
+With a remote signer, that is one prompt for the blobs read within five minutes, where each blob had its own.
+A longer `authExpiration` given to the constructor makes it last longer, as it does every authorization.
+Reads asked for at once wait on one signature, and a signature the user declined fails those reads alone: the next one asks again.
+Under `AuthPolicy.allow` each read still goes out bare first, and only the signature is spared.
+
 ## Files
 
 `Files` uploads, downloads and deletes files with a simpler API than `Blossom`: it takes any url, and goes through Blossom only when the url names a blob.
@@ -303,6 +347,7 @@ A `BlossomFile` that already knows its `sha256` is not hashed again.
 
 Every method takes the same `auth` parameter as `Blossom`, see [Server authentication](#server-authentication-bud-11).
 It is ignored for a plain url, which is fetched directly.
+The uploads take the same `pinFor`, and the reads the same `authForAnyBlob`, see [Pins and inbox servers](#pins-and-inbox-servers).
 
 ## Methods
 
@@ -350,6 +395,7 @@ BlobUpload uploadBlob({
   AuthPolicy? auth,
   String? pubkeyToFetchUserServerList,
   String? precomputedSha256,
+  List<String>? pinFor,
   Future<void>? abortTrigger,
 })
 ```
@@ -370,6 +416,7 @@ BlobUpload uploadBlobFromFile({
   AuthPolicy? auth,
   String? pubkeyToFetchUserServerList,
   String? precomputedSha256,
+  List<String>? pinFor,
   Future<void>? abortTrigger,
 })
 ```
@@ -402,6 +449,7 @@ BlobUpload uploadBlobFromStream({
   AuthPolicy? auth,
   String? pubkeyToFetchUserServerList,
   String? precomputedSha256,
+  List<String>? pinFor,
   Future<void>? abortTrigger,
 })
 ```
@@ -423,6 +471,7 @@ Future<List<BlobUploadCheck>> checkUpload({
   bool serverMediaOptimisation = false,
   AuthPolicy? auth,
   String? pubkeyToFetchUserServerList,
+  List<String>? pinFor,
   Future<void>? abortTrigger,
 })
 ```
@@ -437,6 +486,7 @@ With `maxBytes`, a server that serves more bytes than that is moved on from too.
 Future<BlobResponse> getBlob({
   required String sha256,
   AuthPolicy? auth,
+  bool authForAnyBlob = false,
   List<String>? serverUrls,
   String? pubkeyToFetchUserServerList,
   int? maxBytes,
@@ -456,6 +506,7 @@ Future<void> downloadBlobToFile({
   required String sha256,
   required String outputPath,
   AuthPolicy? auth,
+  bool authForAnyBlob = false,
   List<String>? serverUrls,
   String? pubkeyToFetchUserServerList,
   int? maxBytes,
@@ -472,6 +523,7 @@ Useful for a video player that takes a url.
 Future<String> checkBlob({
   required String sha256,
   AuthPolicy? auth,
+  bool authForAnyBlob = false,
   List<String>? serverUrls,
   String? pubkeyToFetchUserServerList,
   Future<void>? abortTrigger,
@@ -500,6 +552,7 @@ await for (final chunk in blob.data) {
 Future<BlobStream> getBlobStream({
   required String sha256,
   AuthPolicy? auth,
+  bool authForAnyBlob = false,
   List<String>? serverUrls,
   String? pubkeyToFetchUserServerList,
   int? maxBytes,
@@ -569,6 +622,7 @@ Future<List<BlobUploadResult>> mirrorToServers({
   required Uri blossomUrl,
   required List<String> targetServerUrls,
   AuthPolicy? auth,
+  List<String>? pinFor,
   Future<void>? abortTrigger,
 })
 ```

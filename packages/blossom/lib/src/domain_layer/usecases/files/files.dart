@@ -137,6 +137,7 @@ class Files {
     UploadStrategy strategy = UploadStrategy.mirrorAfterSuccess,
     bool serverMediaOptimisation = false,
     AuthPolicy? auth,
+    List<String>? pinFor,
     Future<void>? abortTrigger,
   }) {
     return _blossom.uploadBlob(
@@ -147,6 +148,7 @@ class Files {
       serverMediaOptimisation: serverMediaOptimisation,
       auth: auth,
       precomputedSha256: file.sha256,
+      pinFor: pinFor,
       abortTrigger: abortTrigger,
     );
   }
@@ -162,6 +164,7 @@ class Files {
     UploadStrategy strategy = UploadStrategy.mirrorAfterSuccess,
     bool serverMediaOptimisation = false,
     AuthPolicy? auth,
+    List<String>? pinFor,
     Future<void>? abortTrigger,
   }) {
     return _blossom.uploadBlobFromFile(
@@ -171,6 +174,7 @@ class Files {
       strategy: strategy,
       serverMediaOptimisation: serverMediaOptimisation,
       auth: auth,
+      pinFor: pinFor,
       abortTrigger: abortTrigger,
     );
   }
@@ -185,6 +189,7 @@ class Files {
     UploadStrategy strategy = UploadStrategy.mirrorAfterSuccess,
     bool serverMediaOptimisation = false,
     AuthPolicy? auth,
+    List<String>? pinFor,
     Future<void>? abortTrigger,
   }) {
     return _blossom.uploadBlobFromStream(
@@ -195,6 +200,7 @@ class Files {
       strategy: strategy,
       serverMediaOptimisation: serverMediaOptimisation,
       auth: auth,
+      pinFor: pinFor,
       abortTrigger: abortTrigger,
     );
   }
@@ -244,12 +250,14 @@ class Files {
   /// (`sz`) is read up to that size, or up to [maxBytes] when that is less.
   ///
   /// [auth] says which identity the download may be attributed to, see
-  /// [AuthPolicy]. A url fetched as it is never gets it.
+  /// [AuthPolicy]. A url fetched as it is never gets it. [authForAnyBlob] is
+  /// that of [Blossom.getBlob].
   Future<BlobResponse> download({
     required String url,
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
     AuthPolicy? auth,
+    bool authForAnyBlob = false,
     bool strict = false,
     int? maxBytes,
     Future<void>? abortTrigger,
@@ -273,6 +281,7 @@ class Files {
           serverUrls: servers,
           pubkeyToFetchUserServerList: owner,
           auth: auth,
+          authForAnyBlob: authForAnyBlob,
           maxBytes: _limitOf(blob, maxBytes),
           abortTrigger: abortTrigger,
         ),
@@ -307,11 +316,13 @@ class Files {
   /// [maxBytes] is that of [download], for the disk this time.
   ///
   /// [auth] says which identity the download may be attributed to, see
-  /// [AuthPolicy]. A url fetched as it is never gets it.
+  /// [AuthPolicy]. A url fetched as it is never gets it. [authForAnyBlob] is
+  /// that of [Blossom.getBlob].
   Future<bool> downloadToFile({
     required String url,
     required String outputPath,
     AuthPolicy? auth,
+    bool authForAnyBlob = false,
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
     bool strict = false,
@@ -338,6 +349,7 @@ class Files {
           sha256: blob.sha256,
           outputPath: outputPath,
           auth: auth,
+          authForAnyBlob: authForAnyBlob,
           serverUrls: servers,
           pubkeyToFetchUserServerList: owner,
           maxBytes: _limitOf(blob, maxBytes),
@@ -377,12 +389,14 @@ class Files {
   /// fails.
   ///
   /// [auth] says which identity the check may be attributed to, see
-  /// [AuthPolicy]. A url asked as it is never gets it.
+  /// [AuthPolicy]. A url asked as it is never gets it. [authForAnyBlob] is
+  /// that of [Blossom.getBlob].
   Future<String> checkUrl({
     required String url,
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
     AuthPolicy? auth,
+    bool authForAnyBlob = false,
     bool strict = false,
     Future<void>? abortTrigger,
   }) async {
@@ -400,6 +414,7 @@ class Files {
           serverUrls: servers,
           pubkeyToFetchUserServerList: owner,
           auth: auth,
+          authForAnyBlob: authForAnyBlob,
           abortTrigger: abortTrigger,
         ),
       );

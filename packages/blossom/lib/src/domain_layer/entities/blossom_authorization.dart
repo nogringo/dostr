@@ -1,22 +1,13 @@
 import 'package:dostr_nip01/dostr_nip01.dart';
 import 'package:dostr_signer/dostr_signer.dart';
 
+import 'authorization_expiration.dart';
+
 /// Signs the kind 24242 event an operation authorises itself with.
 typedef BlossomAuthorizationSigner = Future<Nip01Event> Function();
 
 /// Whether [serverUrl] may be sent the signed event, see `AuthHandler`.
 typedef BlossomAuthorizationConsent = Future<bool> Function(String serverUrl);
-
-/// leeway for a server whose clock runs ahead of ours
-const _expiryMargin = Duration(seconds: 30);
-
-/// whether [event]'s NIP-40 `expiration` passed, or is about to [BUD-11]
-bool _expired(Nip01Event event) {
-  final expiration = int.tryParse(event.getFirstTag('expiration') ?? '');
-  if (expiration == null) return false;
-  final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-  return expiration <= now + _expiryMargin.inSeconds;
-}
 
 /// What a blossom operation does about the `Authorization` header, and when.
 ///
@@ -94,7 +85,9 @@ class _SharedSignature {
     final pending = _pending;
     if (pending != null) return pending;
     final current = latest;
-    if (current != null && !_expired(current)) return Future.value(current);
+    if (current != null && !authorizationExpired(current)) {
+      return Future.value(current);
+    }
 
     return _pending = _sign().then(
       (event) {
@@ -158,7 +151,7 @@ class BlossomAuthorizationUpfront extends BlossomAuthorization {
     if (renewals == null) return refused == null ? _first : null;
     if (refused != null &&
         identical(refused, renewals.latest) &&
-        !_expired(refused)) {
+        !authorizationExpired(refused)) {
       return null;
     }
     return renewals.get();
@@ -201,7 +194,8 @@ class BlossomAuthorizationOnRefusal extends BlossomAuthorization {
         return null;
       }
       _refusedBy.add(serverUrl);
-    } else if (identical(refused, _signature.latest) && !_expired(refused)) {
+    } else if (identical(refused, _signature.latest) &&
+        !authorizationExpired(refused)) {
       return null;
     }
     return _signature.get();

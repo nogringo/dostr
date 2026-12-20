@@ -1,3 +1,8 @@
+## 0.1.1
+
+ - `Blossom.uploadBlob`, `uploadBlobFromFile`, `uploadBlobFromStream`, `checkUpload` and `mirrorToServers`, and `Files.upload`, `uploadFromFile` and `uploadFromStream`, take a `pinFor`: the pubkeys the servers keep the blob for, each in a `p` tag of the authorization (the Blob pinning BUD, a draft), which is how a blob is sent to somebody's inbox servers (the Inbox servers BUD, a draft). A pubkey that is not 64 hex characters throws a `FormatException` before anything is sent.
+ - `Blossom.getBlob`, `getBlobStream`, `downloadBlobToFile` and `checkBlob`, and `Files.download`, `downloadToFile` and `checkUrl`, take an `authForAnyBlob`: the `get` authorization then names no blob (BUD-11), and the reads that ask for the same as the same identity on the same servers send it again until it expires. Reading one blob after the other from a server that asks for an authorization, such as an inbox server, then signs once, where it signed once per blob.
+
 ## 0.1.0
 
  - Initial release, moved out of the `ndk` package. Build `Blossom` from the accounts, the signer factory, the `AuthHandler` and a function that reads a user's server list, and `Files` from a `Blossom`.

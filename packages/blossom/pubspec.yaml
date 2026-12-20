@@ -1,6 +1,6 @@
 name: dostr_blossom
 description: Blossom file storage for Nostr, to upload, download, mirror and delete blobs on a user's Blossom servers.
-version: 0.1.0
+version: 0.1.1
 homepage: https://github.com/nogringo/dostr
 repository: https://github.com/nogringo/dostr
 
