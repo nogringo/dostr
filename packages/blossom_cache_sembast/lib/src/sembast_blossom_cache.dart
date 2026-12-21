@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -9,6 +10,8 @@ import 'package:sembast/sembast.dart';
 
 final _keyPattern = RegExp(r'^[0-9a-f]{64}$');
 const _partSuffix = '.tmp';
+
+typedef _Use = ({int usedAt, String sha256});
 
 /// A [BlossomCache] that keeps the bytes of each blob in a file named by its
 /// sha256, and its descriptor in a sembast store. Native and server only.
@@ -29,6 +32,9 @@ const _partSuffix = '.tmp';
 /// never evicts the blob it stored, so a pinned blob or the last one put can
 /// keep the cache above [maxBytes]. The times of use survive a restart.
 ///
+/// Eviction skips a blob whose file the system refuses to delete, such as one
+/// being read on Windows, and tries it again the next time.
+///
 /// Closing the database is up to the caller.
 class SembastBlossomCache extends BlossomCache {
   /// The store [open] uses when given no `storeName`, the one
@@ -43,10 +49,14 @@ class SembastBlossomCache extends BlossomCache {
   /// The size in bytes past which the cache evicts, or `null` for no limit.
   final int? maxBytes;
 
-  // The size of all the blobs, read from the store again after a failed
-  // write.
+  // What the store holds, read from it again after a failed write.
+  var _loaded = false;
   var _size = 0;
-  var _sizeKnown = false;
+  // Least recently used first.
+  final _unpinned = SplayTreeSet<_Use>((a, b) {
+    final order = a.usedAt.compareTo(b.usedAt);
+    return order != 0 ? order : a.sha256.compareTo(b.sha256);
+  });
 
   SembastBlossomCache._(this._db, this._store, this._directory, this.maxBytes);
 
@@ -173,24 +183,19 @@ class SembastBlossomCache extends BlossomCache {
   Future<bool> delete(String sha256) async {
     checkSha256Hex(sha256);
     return _write((txn) async {
-      final record = _store.record(sha256);
-      final value = await record.get(txn);
-      await _deleteIfExists(_file(sha256));
-      if (value == null) return false;
-      await record.delete(txn);
-      _size -= value['size'] as int;
-      return true;
+      final existed = await _store.record(sha256).exists(txn);
+      await _remove(txn, sha256);
+      return existed;
     });
   }
 
+  /// Removes every blob no holder pins, and returns how many.
+  ///
+  /// When the system refuses to delete a file, its blob stays, the others are
+  /// removed, and this then throws the [FileSystemException].
   @override
-  Future<int> deleteUnpinned() => _write((txn) async {
-    final unpinned = await _unpinned(txn);
-    for (final record in unpinned) {
-      await _remove(txn, record);
-    }
-    return unpinned.length;
-  });
+  Future<int> deleteUnpinned() =>
+      _removeAll((_) async => [for (final use in _unpinned) use.sha256]);
 
   @override
   Future<bool> pin(
@@ -247,17 +252,20 @@ class SembastBlossomCache extends BlossomCache {
   @override
   Future<int> usage() => _write((_) async => _size);
 
+  /// Removes every blob and its metadata, pinned ones included.
+  ///
+  /// When the system refuses to delete a file, its blob stays, the others are
+  /// removed, and this then throws the [FileSystemException].
   @override
-  Future<void> clearAllLocalData() => _write((txn) async {
-    await _store.delete(txn);
-    _size = 0;
-    // The parts of puts still running stay: their blobs land afterwards.
-    await for (final entity in _directory.list(followLinks: false)) {
-      if (entity is File && _keyPattern.hasMatch(p.basename(entity.path))) {
-        await _deleteIfExists(entity);
-      }
-    }
-  });
+  Future<void> clearAllLocalData() => _removeAll(
+    (txn) async => {
+      ...await _store.findKeys(txn),
+      // The parts of puts still running stay: their blobs land afterwards.
+      await for (final entity in _directory.list(followLinks: false))
+        if (entity is File && _keyPattern.hasMatch(p.basename(entity.path)))
+          p.basename(entity.path),
+    },
+  );
 
   Future<CachedBlob> _commit(
     File part,
@@ -280,14 +288,13 @@ class SembastBlossomCache extends BlossomCache {
         storedAt: now,
         pinnedBy: {...?previous?.pinnedBy, ?pinBy},
       );
-      await _store.record(key).put(txn, _record(descriptor, usedAt: now));
-      if (previous == null) _size += size;
+      await _set(txn, key, _record(descriptor, usedAt: now));
       await _evict(txn, keep: key);
       return descriptor;
     });
   }
 
-  Future<void> _reconcile() => _write((txn) async {
+  Future<void> _reconcile() => _db.transaction((txn) async {
     final records = {
       for (final record in await _store.find(txn)) record.key: record.value,
     };
@@ -309,69 +316,117 @@ class SembastBlossomCache extends BlossomCache {
         await _store.record(key).put(txn, _fromFileBlossomCache(key, value));
       }
     }
-    _size = await _totalSize(txn);
+    await _load(txn);
     await _evict(txn);
   });
 
   Future<T> _write<T>(Future<T> Function(Transaction txn) action) async {
     try {
       return await _db.transaction((txn) async {
-        if (!_sizeKnown) {
-          _size = await _totalSize(txn);
-          _sizeKnown = true;
-        }
-        return action(txn);
+        if (!_loaded) await _load(txn);
+        // The next transaction may start before the catch below runs.
+        _loaded = false;
+        final result = await action(txn);
+        _loaded = true;
+        return result;
       });
     } catch (_) {
-      _sizeKnown = false;
+      _loaded = false;
       rethrow;
     }
   }
 
-  Future<int> _totalSize(Transaction txn) async {
-    var total = 0;
+  Future<void> _load(Transaction txn) async {
+    _size = 0;
+    _unpinned.clear();
     for (final record in await _store.find(txn)) {
-      total += record.value['size'] as int;
+      _track(record.key, record.value);
     }
-    return total;
+    _loaded = true;
+  }
+
+  void _track(String key, Map<String, Object?> value) {
+    _size += value['size'] as int;
+    if (!_isPinned(value)) _unpinned.add(_useOf(key, value));
+  }
+
+  void _untrack(String key, Map<String, Object?> value) {
+    _size -= value['size'] as int;
+    _unpinned.remove(_useOf(key, value));
+  }
+
+  // Every write of a record goes through here, so _size and _unpinned follow.
+  Future<void> _set(
+    Transaction txn,
+    String key,
+    Map<String, Object?>? value,
+  ) async {
+    final record = _store.record(key);
+    final previous = await record.get(txn);
+    if (previous != null) _untrack(key, previous);
+    if (value == null) {
+      await record.delete(txn);
+    } else {
+      await record.put(txn, value);
+      _track(key, value);
+    }
   }
 
   Future<void> _evict(Transaction txn, {String? keep}) async {
     final max = maxBytes;
-    if (max == null || _size <= max) return;
-    for (final record in await _unpinned(txn)) {
-      if (_size <= max) return;
-      if (record.key != keep) await _remove(txn, record);
+    if (max == null) return;
+    final skipped = <_Use>[];
+    while (_size > max && _unpinned.isNotEmpty) {
+      final use = _unpinned.first;
+      if (use.sha256 != keep) {
+        try {
+          await _remove(txn, use.sha256);
+          continue;
+        } on FileSystemException catch (_) {}
+      }
+      _unpinned.remove(use);
+      skipped.add(use);
     }
+    _unpinned.addAll(skipped);
   }
 
-  // Least recently used first.
-  Future<List<RecordSnapshot<String, Map<String, Object?>>>> _unpinned(
-    Transaction txn,
-  ) => _store.find(
-    txn,
-    finder: Finder(
-      filter: Filter.custom(
-        (record) => (record['pinnedBy'] as List?)?.isEmpty ?? true,
-      ),
-      sortOrders: [SortOrder('usedAt'), SortOrder(Field.key)],
-    ),
-  );
-
-  Future<void> _remove(
-    Transaction txn,
-    RecordSnapshot<String, Map<String, Object?>> record,
+  Future<int> _removeAll(
+    Future<Iterable<String>> Function(Transaction txn) find,
   ) async {
-    await record.ref.delete(txn);
-    await _deleteIfExists(_file(record.key));
-    _size -= record.value['size'] as int;
+    (FileSystemException, StackTrace)? failure;
+    final removed = await _write((txn) async {
+      var removed = 0;
+      for (final key in await find(txn)) {
+        try {
+          await _remove(txn, key);
+          removed++;
+        } on FileSystemException catch (error, stackTrace) {
+          failure ??= (error, stackTrace);
+        }
+      }
+      return removed;
+    });
+    // Out of the transaction, which would otherwise roll back.
+    if (failure case (final error, final stackTrace)) {
+      Error.throwWithStackTrace(error, stackTrace);
+    }
+    return removed;
+  }
+
+  // The file first: when it cannot be deleted, the blob stays whole.
+  Future<void> _remove(Transaction txn, String key) async {
+    await _deleteIfExists(_file(key));
+    await _set(txn, key, null);
   }
 
   // A cache without maxBytes never evicts, so its reads write nothing.
   Future<void> _use(String key) async {
     if (maxBytes == null) return;
-    await _store.record(key).update(_db, {
-      'usedAt': clock.now().microsecondsSinceEpoch,
+    final now = clock.now();
+    await _write((txn) async {
+      final value = await _store.record(key).get(txn);
+      if (value == null) return;
+      await _set(txn, key, {...value, 'usedAt': now.microsecondsSinceEpoch});
     });
   }
 
@@ -380,8 +435,14 @@ class SembastBlossomCache extends BlossomCache {
     return value == null ? null : CachedBlob.fromMap(value);
   }
 
-  Future<void> _setHolders(Transaction txn, String key, Set<String> holders) =>
-      _store.record(key).update(txn, {'pinnedBy': holders.toList()});
+  Future<void> _setHolders(
+    Transaction txn,
+    String key,
+    Set<String> holders,
+  ) async {
+    final value = (await _store.record(key).get(txn))!;
+    await _set(txn, key, {...value, 'pinnedBy': holders.toList()});
+  }
 
   File _file(String key) => File(p.join(_directory.path, key));
 
@@ -399,6 +460,12 @@ class SembastBlossomCache extends BlossomCache {
     } on PathNotFoundException catch (_) {}
   }
 }
+
+bool _isPinned(Map<String, Object?> value) =>
+    (value['pinnedBy'] as List?)?.isNotEmpty ?? false;
+
+_Use _useOf(String key, Map<String, Object?> value) =>
+    (usedAt: value['usedAt'] as int, sha256: key);
 
 Map<String, Object?> _record(
   CachedBlob descriptor, {

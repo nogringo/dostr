@@ -77,6 +77,18 @@ Future<Set<String>> _files() async => {
   await for (final entity in Directory(_blobs).list()) p.basename(entity.path),
 };
 
+/// Puts a directory in place of the file of a blob, which no system deletes
+/// as a file.
+Future<void> _makeUndeletable(String sha) async {
+  await _file(sha).delete();
+  await Directory(_file(sha).path).create();
+}
+
+Future<void> _makeDeletable(String sha) async {
+  await Directory(_file(sha).path).delete();
+  await _file(sha).create();
+}
+
 Stream<List<int>> _failing() async* {
   yield 'he'.codeUnits;
   throw StateError('offline');
@@ -117,6 +129,47 @@ void main() {
 
       expect(await _files(), {_helloSha});
     });
+
+    test('delete leaves a blob whose file cannot be deleted', () async {
+      final cache = await _create();
+      await cache.put(_hello);
+      await _makeUndeletable(_helloSha);
+
+      await expectLater(
+        cache.delete(_helloSha),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await _shas(cache), {_helloSha});
+      expect(await cache.usage(), 5);
+
+      await _makeDeletable(_helloSha);
+      expect(await cache.delete(_helloSha), isTrue);
+      expect(await cache.usage(), 0);
+    });
+
+    for (final (name, clear) in [
+      ('deleteUnpinned', (BlossomCache cache) => cache.deleteUnpinned()),
+      ('clearAllLocalData', (BlossomCache cache) => cache.clearAllLocalData()),
+    ]) {
+      test('$name removes the other blobs when a file cannot be deleted, '
+          'then throws', () async {
+        final cache = await _create();
+        final shas = [
+          for (var i = 0; i < 3; i++) (await cache.put(_blob(i, 4))).sha256,
+        ]..sort();
+        await _makeUndeletable(shas[1]);
+
+        await expectLater(clear(cache), throwsA(isA<FileSystemException>()));
+        expect(await _shas(cache), {shas[1]});
+        expect(await _files(), {shas[1]});
+        expect(await cache.usage(), 4);
+
+        await _makeDeletable(shas[1]);
+        await clear(cache);
+        expect(await _shas(cache), isEmpty);
+        expect(await _files(), isEmpty);
+      });
+    }
 
     test('leaves no temporary file behind', () async {
       final cache = await _create();
@@ -271,6 +324,41 @@ void main() {
 
       final c = await put(3, 2);
       expect(await _shas(cache), {c});
+    });
+
+    test('evicts the next blobs when a file cannot be deleted', () async {
+      cache = await _create(maxBytes: 12);
+      final a = await put(1, 4);
+      final b = await put(2, 4);
+      final c = await put(3, 4);
+      await _makeUndeletable(b);
+
+      final d = await put(4, 8);
+      expect(await _shas(cache), {b, d});
+      expect(await _files(), {b, d});
+      expect(await cache.usage(), 12);
+      expect(await cache.get(a), isNull);
+      expect(await cache.get(c), isNull);
+
+      await _makeDeletable(b);
+      final e = await put(5, 4);
+      expect(await _shas(cache), {d, e});
+      expect(await cache.usage(), 12);
+    });
+
+    test('evicts a blob once unpinned by its last use', () async {
+      cache = await _create(maxBytes: 12);
+      final a = await put(1, 4);
+      final b = await put(2, 4, pinBy: 'chat');
+      final c = await put(3, 4);
+      await next(() => cache.get(a));
+      await next(() => cache.unpin(b, by: 'chat'));
+
+      final d = await put(4, 4);
+      expect(await _shas(cache), {a, c, d});
+
+      final e = await put(5, 4);
+      expect(await _shas(cache), {a, d, e});
     });
 
     test('evicts once unpin or unpinAll lets it', () async {

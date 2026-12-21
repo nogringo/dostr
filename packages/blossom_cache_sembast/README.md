@@ -50,6 +50,7 @@ final cache = await SembastBlossomCache.open(
 - With a `maxBytes`, each read writes its time to the database. Without one, reads write nothing.
 - A pinned blob is never evicted, and neither is the blob a `put` just stored, so both can keep the cache above `maxBytes`. The cache evicts again on the next `put`, `unpin` or `unpinAll`.
 - Opened with a `maxBytes` its blobs already go past, the cache evicts on open.
+- A blob whose file the system refuses to delete, such as one being read on Windows, is skipped and stays whole. The next least recently used blobs go instead, and the cache tries it again on its next eviction.
 
 ## Semantics
 
@@ -57,6 +58,7 @@ final cache = await SembastBlossomCache.open(
 - The directory belongs to the cache. On open, the cache deletes there every file named like a sha256 it has no descriptor for, and every leftover `.tmp` file. Other files are left alone.
 - Also on open, the cache drops a descriptor whose file is missing or does not have its size, as after a crash or after the system cleared the directory.
 - `putStream` writes the chunks to a `.tmp` file as they arrive and hashes them on the way, then moves the file in once the hash is checked. `getStream` reads a range straight from the file, which opens once the stream is listened to: a blob deleted or evicted before then ends the stream with a `PathNotFoundException`.
+- When the system refuses to delete a file, its blob stays whole and `delete` throws the `FileSystemException`. `deleteUnpinned` and `clearAllLocalData` remove all the other blobs first, then throw it.
 - `usage` answers from a running total, without reading the descriptors.
 - Each method that writes runs in one sembast transaction, file moves included, so overlapping calls act as if they ran one after the other.
 - A store and a directory serve one cache at a time. Open the cache in a background isolate only while the app's is closed.
