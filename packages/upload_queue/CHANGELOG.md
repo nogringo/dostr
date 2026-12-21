@@ -23,7 +23,7 @@
  - The servers a record already knows get the blob at once while its server set is still to resolve, where they waited for every lookup to conclude. The lookups are retried on a backoff of their own, at `QueuedUpload.nextResolutionAt`, and `nextAttemptAt` is only the date of the next send. A signer that turns the signature down meanwhile only cuts off the servers it was asked for.
  - `reupload` throws a `StateError` when the blob is no longer in the cache, instead of a push that fails without a trace.
  - One kind 24242 authorization covers up to 32 blobs of an account, with one `x` tag each, and the attempts of their records reuse it for 12 hours, as long as it covers their servers, so a remote signer is asked once for a batch of records rather than for each record and retry. A server answering 401 to an authorization covering several blobs gets, at the record's next attempt, one covering its blob alone.
- - `upload`, `enqueue` and `reupload` made while an attempt is in flight are no longer undone by it: the record stays due, and the push `reupload` asks for follows the attempt.
+ - `upload`, `enqueue` and `reupload` made while an attempt is in flight are no longer undone by it: the record stays due, and the servers they add get the blob at once, in an attempt of their own. Only the servers the attempt in flight sends to are asked again once it ends. With `mirrorMinSize`, a server added waits for the upload in flight, to mirror the blob from there.
  - `onError` gets the errors of the work the queue does in the background, such as a write the store refuses.
  - The backoff is drawn evenly between `initialBackoff` and its exponential cap, where most draws used to land on `initialBackoff`.
  - The backoff grows with `QueuedUpload.onlineFailures` in place of `attempts`: `enqueue` and `reupload` reset it, and an attempt known to run offline leaves it unchanged and is retried after `initialBackoff`.
@@ -38,7 +38,7 @@
  - A device clock set back no longer holds back a record: a wait that ends further ahead than the longer of `initialBackoff` and `maxBackoff` is over.
  - `dispose` waits for the scans of due records and the writes to the store, so the database can be closed after it, and ends the streams of `watch` and `watchPending`.
  - Records stored by the shim 0.8.0 or older, which carry `pinnedByShim`, no longer have their pin moved to the queue's holder.
- - `watchProgress` follows the bytes the attempt in flight sent each server, kept in memory only.
+ - `watchProgress` follows the bytes the attempts in flight sent each server, kept in memory only.
  - `mirrorMinSize` lets a blob of at least that many bytes leave the device once: the other servers mirror it from one that holds it (BUD-13 `POST /<sha256>`, else BUD-04 `PUT /mirror`), and get the upload when they cannot. Null, the default, uploads it to each.
  - `sync(timeout:)` returns once `timeout` passes, the records whose attempt has not finished in `SyncReport.unfinished`.
  - `QueuedUpload` has `==`, `hashCode` and `toString`.

@@ -14,6 +14,7 @@ import 'delivery.dart';
 import 'queue_store.dart';
 import 'queued_upload.dart';
 import 'queuing.dart';
+import 'sending.dart';
 import 'server_set_resolution.dart';
 import 'sync_report.dart';
 import 'unreachable_servers.dart';
@@ -106,23 +107,14 @@ class UploadQueue {
   Timer? _tickTimer;
   StreamSubscription<bool>? _onlineSub;
 
-  final Map<String, Future<void>> _inFlight = {};
-
-  /// What stops the attempt in flight for a key.
-  final Map<String, Stops> _stops = {};
+  /// The attempts in flight, by the key of their record.
+  final Map<String, Set<Sending>> _sending = {};
 
   /// The server sets being resolved, by the key of their record.
   final Map<(String, UrlSet), _Lookup> _lookups = {};
 
   /// The lookups not done, abandoned or not, which [dispose] waits for.
   final Set<_Lookup> _unfinished = {};
-
-  /// Keys asked for an attempt while one was in flight.
-  final Set<String> _requested = {};
-
-  /// Keys `enqueue` or `reupload` made due while an attempt was in flight, so
-  /// that the attempt does not put them off by a backoff.
-  final Set<String> _madeDue = {};
 
   /// Numbers the pushes of [reupload], see [QueuedUploadInternals.pushes].
   int _lastPush = 0;
@@ -195,7 +187,8 @@ class UploadQueue {
   /// Blobs of at least [mirrorMinSize] bytes leave the device once: the
   /// servers that do not hold them yet are asked to mirror them from those
   /// that do (BUD-13 `POST /<sha256>`, else BUD-04 `PUT /mirror`), after an
-  /// upload to the first of them when none does. A server that cannot
+  /// upload to the first of them when none does. A server added while the blob
+  /// goes up to another waits for it, to mirror it. A server that cannot
   /// mirror a blob, or does not answer within [stallTimeout], gets the
   /// upload. Null, the default, uploads every blob to each server.
   ///
@@ -292,7 +285,6 @@ class UploadQueue {
         random: draws,
       ),
       now: _now,
-      takeMadeDue: _madeDue.remove,
       releasePinIfDone: _releasePinIfDone,
     );
   }
@@ -543,7 +535,8 @@ class UploadQueue {
     final attempts = Future.wait([
       for (final record in attempted)
         Future.wait([
-          _reported(_inFlight[record.key] ?? _attempt(record.key)),
+          for (final sending in [...?_sending[record.key]]) sending.done,
+          _reported(_attempt(record.key)),
           _reported(_resolve(record)),
         ]).whenComplete(() => finished.add(record.key)),
     ]);
@@ -593,10 +586,10 @@ class UploadQueue {
   /// Ends once the queue is disposed.
   Stream<List<QueuedUpload>> watchPending() => _store.watchPending();
 
-  /// How far the attempt in flight for `(sha256, account)` has sent its
+  /// How far the attempts in flight for `(sha256, account)` have sent its
   /// blob: emits it at once, then each time it changes, and null while no
-  /// attempt sends the blob. Kept in memory only, and started over by each
-  /// attempt. Ends once the queue is disposed.
+  /// attempt sends the blob. Kept in memory only, and started over once none
+  /// does. Ends once the queue is disposed.
   Stream<UploadProgress?> watchProgress(String sha256, {String? account}) =>
       _progress.watch(QueuedUpload.keyFor(sha256: sha256, account: account));
 
@@ -605,8 +598,8 @@ class UploadQueue {
   Future<List<QueuedUpload>> listAll() => _store.findAll();
 
   /// Removes the record for `(sha256, account)`, settled or not, releases the
-  /// pin the queue held for it, and returns it, or `null` if none exists. An
-  /// attempt in flight is aborted, and does not bring the record back. The
+  /// pin the queue held for it, and returns it, or `null` if none exists. The
+  /// attempts in flight are aborted, and do not bring the record back. The
   /// blob stays in the cache. A stored record the queue could not read is
   /// removed too, and gives `null`.
   Future<QueuedUpload?> remove(String sha256, {String? account}) {
@@ -694,7 +687,10 @@ class UploadQueue {
     _cancelAll();
     await Future.wait(_scans.toList());
     await Future.wait([for (final lookup in _unfinished) lookup.done.future]);
-    await Future.wait(_inFlight.values.toList());
+    await Future.wait([
+      for (final sendings in _sending.values)
+        for (final sending in sendings) sending.done,
+    ]);
     await _store.idle;
     await _store.close();
     await _progress.close();
@@ -706,8 +702,10 @@ class UploadQueue {
     final wasOffline = _connectivity.knownOffline;
     _connectivity.signal = online;
     if (!online && !wasOffline) {
-      for (final stops in _stops.values) {
-        stops.goOffline();
+      for (final sendings in _sending.values) {
+        for (final sending in sendings) {
+          sending.stops.goOffline();
+        }
       }
     } else if (online && wasOffline) {
       _unreachable.clear();
@@ -754,21 +752,10 @@ class UploadQueue {
 
   bool _isDue(int? at) => at != null && waitOver(at, _now(), _longestWait);
 
-  /// Attempts [record] as [_request] does, and resolves its server set if that
-  /// is due.
+  /// Attempts [record], and resolves its server set if that is due.
   void _send(QueuedUpload record) {
-    _request(record.key);
+    _background(_attempt(record.key, requested: true));
     if (_isDue(record.nextResolutionAt)) _background(_resolve(record));
-  }
-
-  /// Attempts the record at [key] now, or once the attempt in flight for it
-  /// is done.
-  void _request(String key) {
-    if (_inFlight.containsKey(key)) {
-      _requested.add(key);
-    } else {
-      _background(_attempt(key));
-    }
   }
 
   void _background(Future<void> work) => unawaited(_reported(work));
@@ -778,7 +765,9 @@ class UploadQueue {
 
   void _cancel(Iterable<String> keys) {
     for (final key in keys) {
-      _stops[key]?.cancel();
+      for (final sending in _sending[key] ?? const <Sending>{}) {
+        sending.stops.cancel();
+      }
       for (final lookup in [..._lookups.keys]) {
         if (lookup.$1 == key) _lookups.remove(lookup)!.cancelled.complete();
       }
@@ -786,38 +775,44 @@ class UploadQueue {
   }
 
   void _cancelAll() =>
-      _cancel({..._stops.keys, for (final (key, _) in _lookups.keys) key});
+      _cancel({..._sending.keys, for (final (key, _) in _lookups.keys) key});
 
-  /// Attempts the record at [key], unless an attempt of it is in flight. A
-  /// [_request] made meanwhile attempts it again once this one is done.
-  Future<void> _attempt(String key) async {
-    if (_disposed || _inFlight.containsKey(key)) return;
-    final done = Completer<void>();
-    _inFlight[key] = done.future;
-    final stops = Stops();
-    _stops[key] = stops;
-    try {
-      final record = await _store.get(key);
-      if (record == null ||
-          !record.toAttempt ||
-          // Signing as the wrong account is worse than not uploading at all.
-          !_canSign(record)) {
-        return;
+  /// Sends the record at [key] to the servers it owes and those `reupload`
+  /// forced, save those an attempt in flight is sending it to. When a call
+  /// [requested] it, these are asked again once that attempt is done.
+  Future<void> _attempt(String key, {bool requested = false}) async {
+    // No await from this read until the servers are in _sending, or two
+    // attempts pick the same.
+    final record = _store.toSend(key);
+    if (_disposed ||
+        record == null ||
+        !record.toAttempt ||
+        // Signing as the wrong account is worse than not uploading at all.
+        !_canSign(record)) {
+      return;
+    }
+    final inFlight = _sending[key] ?? {};
+    if (requested) {
+      for (final other in inFlight) {
+        other.askedAgain |= other.isAskedBy(record);
       }
-      await _runner.run(key, stops);
+    }
+    final sending = _runner.prepare(record, inFlight);
+    if (sending == null) return;
+    _sending[key] = inFlight..add(sending);
+    try {
+      await _runner.run(sending);
     } finally {
-      _inFlight.remove(key);
-      _stops.remove(key);
-      _madeDue.remove(key);
-      done.complete();
-      if (_requested.remove(key)) _request(key);
+      inFlight.remove(sending);
+      if (inFlight.isEmpty) _sending.remove(key);
+      sending.markDone();
+      if (sending.askedAgain) _background(_attempt(key));
     }
   }
 
   /// Resolves the server set [record] still has, then attempts the record if
   /// it gave it servers. A resolution of the same set in flight is awaited
-  /// instead. It holds up no attempt: only the servers it finds wait for the
-  /// one in flight to be done.
+  /// instead.
   Future<void> _resolve(QueuedUpload record) async {
     final set = record.pendingServerSet;
     if (_disposed || set == null || !_canSign(record)) return;
@@ -827,21 +822,18 @@ class UploadQueue {
     final lookup = _lookups[(key, set)] = _Lookup();
     _unfinished.add(lookup);
     try {
+      final QueuedUpload? resolved;
       try {
-        await _runner.resolve(record, lookup.cancelled);
+        resolved = await _runner.resolve(record, lookup.cancelled);
       } finally {
         if (identical(_lookups[(key, set)], lookup)) {
           _lookups.remove((key, set));
         }
       }
-      await _inFlight[key];
-      if (_disposed || lookup.cancelled.isCompleted) return;
-      final resolved = await _store.get(key);
       if (resolved != null &&
           resolved.pendingServerSet == null &&
-          resolved.toAttempt &&
           _isDue(resolved.nextAttemptAt)) {
-        await (_inFlight[key] ?? _attempt(key));
+        await _attempt(key);
       }
     } finally {
       _unfinished.remove(lookup);
@@ -849,10 +841,11 @@ class UploadQueue {
     }
   }
 
-  /// Remembers that [stored] was made due while an attempt of it is in
-  /// flight.
+  /// Tells the attempts in flight for [stored] that it was made due.
   Future<void> _keepDue(QueuedUpload stored) async {
-    if (_inFlight.containsKey(stored.key)) _madeDue.add(stored.key);
+    for (final sending in _sending[stored.key] ?? const <Sending>{}) {
+      sending.madeDue = true;
+    }
   }
 
   bool _canSign(QueuedUpload record) {

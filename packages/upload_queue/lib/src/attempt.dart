@@ -8,7 +8,8 @@ import 'unreachable_servers.dart';
 
 /// What one attempt at a record did, server by server.
 final class Attempt {
-  /// The servers the record still owed when the attempt started.
+  /// The servers the record still owed when the attempt started, save those
+  /// another attempt was sending it to.
   final List<BlossomServerUrl> owed;
 
   /// The owed servers left out while they wait out their backoff.
@@ -58,8 +59,9 @@ final class Attempt {
 
 /// [current] once [attempt] is recorded: the error of each server still owed
 /// an answer, the status, and when to try again. A record that `enqueue` or
-/// `reupload` [madeDue] during the attempt stays due, and so does one whose
-/// server set gave it new servers meanwhile.
+/// `reupload` [madeDue] during the attempt stays due. Another attempt at the
+/// record may have been recorded since this one started, or be in flight,
+/// sending to the servers of [elsewhere]: this one does not answer for them.
 ///
 /// The servers of the attempt still owed are cut off, which settles the record
 /// if it owes no other, when the signer refused, or when the attempt ran
@@ -70,6 +72,7 @@ QueuedUpload recordAttempt(
   QueuedUpload current,
   Attempt attempt, {
   required int now,
+  required Set<BlossomServerUrl> elsewhere,
   required bool madeDue,
   required Duration initialBackoff,
   required Duration? giveUpAfter,
@@ -87,8 +90,14 @@ QueuedUpload recordAttempt(
   }
 
   final settled = current.answeredByAll;
-  final owes = current.owesServers;
-  final joined = remaining.any((server) => !attempt.owed.contains(server));
+  final left = {
+    for (final server in {...attempt.owed, ...attempt.sent})
+      if (!elsewhere.contains(server) &&
+          (remaining.contains(server) ||
+              (current.forcedServers?.contains(server) ?? false)))
+        server,
+  };
+  final owes = left.isNotEmpty;
   final tried = attempt.sent.isNotEmpty;
   final onlineFailures = tried && owes && !attempt.offline
       ? current.onlineFailures + 1
@@ -96,20 +105,20 @@ QueuedUpload recordAttempt(
   final failingOnline =
       tried && owes && (attempt.online || attempt.blobMissing) && !madeDue;
   final failingSince = switch (current.failingSince) {
-    // A start ahead of the attempt means the clock was set back.
-    final since? when since <= attempt.startedAt => since,
+    // A start ahead of now means the clock was set back.
+    final since? when since <= now => since,
     _ when failingOnline => attempt.startedAt,
     _ => null,
   };
   final int nextAttemptAt;
-  if (!owes) {
+  if (!current.owesServers) {
     nextAttemptAt = attempt.startedAt;
-  } else if (madeDue || joined) {
-    nextAttemptAt = current.nextAttemptAt;
-  } else if (tried) {
+  } else if (madeDue) {
+    nextAttemptAt = min(current.nextAttemptAt, now);
+  } else if (tried && owes) {
     final delay = attempt.offline ? initialBackoff : backoff(onlineFailures);
     nextAttemptAt = now + delay.inMilliseconds;
-  } else if (attempt.waiting.isNotEmpty) {
+  } else if (owes && attempt.waiting.isNotEmpty) {
     nextAttemptAt = attempt.waiting.values.map((w) => w.retryAt).reduce(min);
   } else {
     nextAttemptAt = current.nextAttemptAt;
@@ -132,7 +141,7 @@ QueuedUpload recordAttempt(
   if (attempt.signerRefused) {
     return _cutOff(
       recorded,
-      attempt,
+      left,
       (_) => '$signerRefusedPrefix ${attempt.error}',
       now,
     );
@@ -143,7 +152,7 @@ QueuedUpload recordAttempt(
       now - failingSince! >= giveUpAfter.inMilliseconds) {
     return _cutOff(
       recorded,
-      attempt,
+      left,
       (server) => '$gaveUpPrefix ${errors[server] ?? 'no answer'}',
       now,
     );
@@ -151,19 +160,19 @@ QueuedUpload recordAttempt(
   return recorded;
 }
 
-/// [record] with every server of [attempt] it still owes an answer cut off
-/// with the reason [reason] gives it, a push `reupload` queued included, and
-/// settled at [now] if it owes no other.
+/// [record] with the servers of [cut] cut off with the reason [reason] gives
+/// each, a push `reupload` queued included, and settled at [now] if it owes no
+/// other.
 QueuedUpload _cutOff(
   QueuedUpload record,
-  Attempt attempt,
+  Set<BlossomServerUrl> cut,
   String Function(BlossomServerUrl server) reason,
   int now,
 ) {
-  final cut = {
-    ...record.remainingServers.where(attempt.owed.contains),
-    ...?record.forcedServers,
-  };
+  final forced = [
+    for (final server in record.forcedServers ?? const <BlossomServerUrl>[])
+      if (!cut.contains(server)) server,
+  ];
   final left = record.copyWith(
     rejectedServers: {
       ...record.rejectedServers,
@@ -173,7 +182,8 @@ QueuedUpload _cutOff(
       for (final MapEntry(:key, :value) in record.lastErrors.entries)
         if (!cut.contains(key)) key: value,
     },
-    clearForcedServers: true,
+    forcedServers: forced,
+    clearForcedServers: forced.isEmpty,
   );
   return left.answeredByAll
       ? left.copyWith(deliveredAt: left.deliveredAt ?? now)

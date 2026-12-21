@@ -113,6 +113,13 @@ class Delivery {
         : (size: descriptor.size, header: header.header, shared: header.shared);
   }
 
+  /// Whether a blob of [size] bytes is mirrored between servers rather than
+  /// uploaded to each.
+  bool mirrors(int size) => switch (_mirrorMinSize) {
+    final min? => size >= min,
+    null => false,
+  };
+
   /// Sends [record]'s blob to [targets] with [authorized], once each told
   /// the endpoints it takes, and checking it with them first when it is
   /// large. Hands each server's answer to [onAnswer] as soon as it comes
@@ -173,8 +180,7 @@ class Delivery {
       return answer;
     }
 
-    final mirrorMinSize = _mirrorMinSize;
-    if (mirrorMinSize == null || size < mirrorMinSize || open.isEmpty) {
+    if (!mirrors(size) || open.isEmpty) {
       await Future.wait(open.map(upload));
       return;
     }

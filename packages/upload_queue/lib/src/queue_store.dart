@@ -75,6 +75,11 @@ class QueueStore {
     return _read(key);
   }
 
+  /// The record at [key] if it is still to send: pending, or with a push
+  /// queued by `reupload`. Reads the records in memory: call it once they are
+  /// loaded.
+  QueuedUpload? toSend(String key) => _active[key];
+
   /// Writes the record [build] makes of the one stored at [key], or of null,
   /// atomic with the other writes, then runs [afterStored]. Returns the
   /// record as stored.

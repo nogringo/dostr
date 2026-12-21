@@ -10,6 +10,7 @@ import 'connectivity.dart';
 import 'delivery.dart';
 import 'queue_store.dart';
 import 'queued_upload.dart';
+import 'sending.dart';
 import 'server_set_resolution.dart';
 import 'unreachable_servers.dart';
 import 'upload_progress.dart';
@@ -32,12 +33,10 @@ class AttemptRunner {
   final Duration? _giveUpAfter;
   final Duration Function(int failures) _backoff;
   final int Function() _now;
-  final bool Function(String key) _takeMadeDue;
   final AfterStored _releasePinIfDone;
 
-  /// [takeMadeDue] tells whether `enqueue` or `reupload` made the record of
-  /// a key due during its attempt, and forgets it. [releasePinIfDone] runs
-  /// on each record an attempt or a resolution stored.
+  /// [releasePinIfDone] runs on each record an attempt or a resolution
+  /// stored.
   AttemptRunner({
     required QueueStore store,
     required Delivery delivery,
@@ -50,7 +49,6 @@ class AttemptRunner {
     required Duration? giveUpAfter,
     required Duration Function(int failures) backoff,
     required int Function() now,
-    required bool Function(String key) takeMadeDue,
     required AfterStored releasePinIfDone,
   }) : _store = store,
        _delivery = delivery,
@@ -63,31 +61,53 @@ class AttemptRunner {
        _giveUpAfter = giveUpAfter,
        _backoff = backoff,
        _now = now,
-       _takeMadeDue = takeMadeDue,
        _releasePinIfDone = releasePinIfDone;
 
-  /// Sends the record at [key] to the servers it still owes, but those
-  /// waiting out their backoff, and to those `reupload` forced, then records
-  /// what the attempt did, unless [stops] cancels it. Only the requests take
-  /// an upload slot: a signer waiting on its user holds back no other record.
-  Future<void> run(String key, Stops stops) async {
-    final record = await _store.get(key);
-    if (record == null || !record.toSend) return;
-    final forced = record.forcedServers;
-    final owed = record.status == QueuedUploadStatus.pending
-        ? record.remainingServers
-        : const <BlossomServerUrl>[];
+  /// The attempt to make now at [record], beside those [inFlight]: at the
+  /// servers it still owes, but those waiting out their backoff, and at those
+  /// `reupload` forced, save those the others are sending to. Null when that
+  /// leaves none.
+  Sending? prepare(QueuedUpload record, Set<Sending> inFlight) {
+    final elsewhere = {for (final other in inFlight) ...other.targets};
+    List<BlossomServerUrl> free(List<BlossomServerUrl> servers) => [
+      for (final server in servers)
+        if (!elsewhere.contains(server)) server,
+    ];
+    final forced = free(record.forcedServers ?? const []);
+    final owed = free(
+      record.status == QueuedUploadStatus.pending
+          ? record.remainingServers
+          : const [],
+    );
     final startedAt = _now();
-    final waiting = <BlossomServerUrl, UnreachableServer>{
+    final waiting = {
       for (final server in owed)
-        if (forced == null || !forced.contains(server))
+        if (!forced.contains(server))
           server: ?_unreachable.waiting(server, startedAt),
     };
     final targets = {
-      ...?forced,
+      ...forced,
       for (final server in owed)
         if (!waiting.containsKey(server)) server,
-    }.toList(growable: false);
+    };
+    if (targets.isEmpty && waiting.isEmpty && inFlight.isNotEmpty) return null;
+    return Sending(
+      record: record,
+      owed: owed,
+      waiting: waiting,
+      targets: targets,
+      inFlight: inFlight,
+      startedAt: startedAt,
+    );
+  }
+
+  /// Sends the blob to the servers of [sending], then records what the attempt
+  /// did, unless its [Sending.stops] cancel it. Only the requests take an
+  /// upload slot: a signer waiting on its user holds back no other attempt.
+  Future<void> run(Sending sending) async {
+    final Sending(:record, :owed, :waiting, :stops, :startedAt) = sending;
+    final key = record.key;
+    final targets = sending.targets.toList(growable: false);
     if (targets.isEmpty && waiting.isEmpty) {
       await _store.update(
         key,
@@ -109,6 +129,7 @@ class AttemptRunner {
         (current) => recordAnswer(current, server, answer, record.pushes),
       );
       answers[server] = answer;
+      if (answer.isSuccess) sending.markStored();
     }
 
     Network observe() => _observe(
@@ -131,26 +152,32 @@ class AttemptRunner {
           stops.cancelled,
         );
         if (authorized != null) {
+          final ahead = [...sending.others.where((other) => other.authorized)];
+          sending.authorized = true;
+          if (_delivery.mirrors(authorized.size)) {
+            await _awaitSource(sending, ahead);
+          }
           await _withSlot(stops.cancelled, () async {
             startedOnline = _connectivity.signal;
             answersBefore = _connectivity.answers;
-            sent = _stillReachable(targets, forced, waiting);
+            sent = _stillReachable(targets, record.forcedServers, waiting);
             try {
               if (sent.isEmpty) return;
               _progress.start(key, authorized.size, sent);
-              await _delivery.send(
-                record,
-                sent,
-                authorized,
-                stops,
-                save,
-                sources: [
-                  for (final server in record.ackedServers)
-                    if (forced == null || !forced.contains(server)) server,
-                ],
-                onProgress: (server, bytes) =>
-                    _progress.update(key, server, bytes),
-              );
+              try {
+                await _delivery.send(
+                  record,
+                  sent,
+                  authorized,
+                  stops,
+                  save,
+                  sources: _sourcesOf(record),
+                  onProgress: (server, bytes) =>
+                      _progress.update(key, server, bytes),
+                );
+              } finally {
+                _progress.end(key);
+              }
             } finally {
               // Before the slot goes to the next record, so that it skips
               // the servers this one found unreachable.
@@ -166,8 +193,6 @@ class AttemptRunner {
             e is SignerRequestRejectedException ||
             e is SignerRequestCancelledException;
         blobMissing = e is MissingBlob;
-      } finally {
-        _progress.end(key);
       }
     }
     final (:online, :offline) = network ?? observe();
@@ -190,13 +215,37 @@ class AttemptRunner {
         current,
         attempt,
         now: _now(),
-        madeDue: _takeMadeDue(current.key),
+        elsewhere: {for (final other in sending.others) ...other.targets},
+        madeDue: sending.madeDue,
         initialBackoff: _initialBackoff,
         giveUpAfter: _giveUpAfter,
         backoff: _backoff,
       ),
       afterStored: _releasePinIfDone,
     );
+  }
+
+  /// The servers that hold the blob of [record] by now, to mirror it from:
+  /// those that accepted it, unless a `reupload` pushes to them.
+  List<BlossomServerUrl> _sourcesOf(QueuedUpload record) {
+    final QueuedUpload(:ackedServers, :forcedServers) =
+        _store.toSend(record.key) ?? record;
+    return [
+      for (final server in ackedServers)
+        if (forcedServers == null || !forcedServers.contains(server)) server,
+    ];
+  }
+
+  /// Waits for a server that [sending] can mirror the blob from, so that it
+  /// leaves the device once: until one of the attempts [ahead] gives it, they
+  /// all end, or [sending] is cancelled.
+  Future<void> _awaitSource(Sending sending, List<Sending> ahead) async {
+    if (ahead.isEmpty || _sourcesOf(sending.record).isNotEmpty) return;
+    await Future.any([
+      for (final other in ahead) other.firstStored,
+      Future.wait([for (final other in ahead) other.done]),
+      sending.stops.cancelled.future,
+    ]);
   }
 
   /// [targets] but the servers found unreachable since the attempt started,
@@ -280,9 +329,10 @@ class AttemptRunner {
 
   /// Resolves [record]'s pending server set and freezes the result, unless a
   /// lookup was unavailable, no server came out of it, `enqueue` changed the
-  /// set meanwhile, or [cancellation] completed first. Takes no upload slot: a
-  /// signer may take as long as it needs.
-  Future<void> resolve(
+  /// set meanwhile, or [cancellation] completed first. Returns the record as
+  /// stored then, or null when it is gone or the resolution cancelled. Takes no
+  /// upload slot: a signer may take as long as it needs.
+  Future<QueuedUpload?> resolve(
     QueuedUpload record,
     Completer<void> cancellation,
   ) async {
@@ -291,8 +341,8 @@ class AttemptRunner {
       resolveServerSet(set, _serverListFn),
       cancellation.future.then((_) => null),
     ]);
-    if (resolution == null) return;
-    await _store.update(
+    if (resolution == null) return null;
+    return _store.update(
       record.key,
       (current) => recordResolution(
         current,

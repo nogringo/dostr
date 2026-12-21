@@ -120,7 +120,7 @@ While it says offline, the periodic retries pause, and coming back online sends 
 
 ### Progress
 
-`watchProgress(sha256, account:)` follows the attempt sending a blob: the bytes each server took so far, out of `size`. It gives null while no attempt sends the blob.
+`watchProgress(sha256, account:)` follows the attempts sending a blob: the bytes each server took so far, out of `size`. It gives null while no attempt sends the blob.
 
 ```dart
 queue.watchProgress(blob.sha256, account: pubkey).listen((progress) {
@@ -130,7 +130,7 @@ queue.watchProgress(blob.sha256, account: pubkey).listen((progress) {
 });
 ```
 
-The progress is kept in memory only, and starts over with each attempt. A server asked to mirror the blob takes no bytes from the device.
+The progress is kept in memory only, and starts over once no attempt sends the blob. A server asked to mirror the blob takes no bytes from the device.
 
 ### Sending on demand
 

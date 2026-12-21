@@ -398,34 +398,6 @@ void main() {
       expect(after.failingSince, greaterThan(before.failingSince!));
     });
 
-    test('the servers found get the blob once the upload ends', () async {
-      final uploading = Completer<void>();
-      fake.beforeUpload = (server) async {
-        if (server == 'https://known') await uploading.future;
-      };
-      lists
-        ..gate = Completer<void>()
-        ..servers(alice, ['https://known', 'https://found']);
-      await queue.upload(sha, serverSet: UrlSet.blossom(alice));
-      await queue.upload(sha, serverSet: known);
-      while (fake.uploads.isEmpty) {
-        await Future.delayed(const Duration(milliseconds: 5));
-      }
-      lists.gate!.complete();
-      await waitFor(queue, sha, (r) => r.servers.length == 2);
-
-      uploading.complete();
-      await waitFor(
-        queue,
-        sha,
-        (r) => r.status == QueuedUploadStatus.delivered,
-      );
-      expect(serversOfCalls(), [
-        ['https://known'],
-        ['https://found'],
-      ]);
-    });
-
     test('a lookup that finds no other server sends nothing more', () async {
       fake.answer('https://known', 500);
       final uploading = Completer<void>();

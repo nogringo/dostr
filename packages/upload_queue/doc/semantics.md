@@ -16,6 +16,8 @@ Persists a record for the blob `sha256` and schedules an immediate attempt to ev
 
 Records are keyed by the pair `(sha256, account)`. If a record with the same pair already exists, the server lists are merged: `deliveredAt` is kept if every server in the merged list has already accepted or refused the blob, otherwise the record goes back to pending so the missing servers get it. A server set still to look up always sends it back to pending, until the set resolves. Either way the record is due at once, and so is the lookup of a new set. A server that refused the blob for good stays refused: [`reupload`](#reuploadsha256-string-account-string-server) tries it again. A server the queue [cut off itself](#giving-up) is tried again, and the count toward `giveUpAfter` starts over. The same blob queued under a different `account` is a separate record.
 
+An attempt in flight does not hold the servers added meanwhile up: they get the blob at once, in an attempt of their own, which takes its own place within `maxConcurrentUploads`. Only the servers it is sending to wait for it to end, and are tried again right after if the record still owes them the blob. `reupload` works the same way. With `mirrorMinSize`, a server added waits for the upload in flight, to [mirror](#mirroring) the blob from there.
+
 ## `enqueue(sha256, serverSet:, contentType:, account:)`
 
 Same as `upload`, without the immediate attempt. The record is due at once, so the next periodic tick, `retryNow()` or `sync()` sends it. Without `start()`, only `retryNow()` and `sync()` do: see [Sending on demand](../README.md#sending-on-demand).
@@ -30,7 +32,7 @@ The set is persisted with the record, which stays `pending` with a non-null `pen
 
 If any lookup the result depends on is unavailable, nothing is frozen: the record records `resolutionError`, increments `resolutionAttempts` and looks it up again with backoff, at `nextResolutionAt`. This matters for `fallback`: an offline lookup never falls through to the next set, so going offline cannot lock a record onto its default servers. A set that resolves to no server, on a record that knows none, is retried the same way, with `resolutionError: 'server set resolved to no server'`, since the account may publish its list later.
 
-The servers the record already knows, from an earlier `upload` or a `reupload`, do not wait for the lookups: they get the blob at once, and are retried at `nextAttemptAt` with a backoff of their own. The record stays `pending` until its set resolves, even once they all answered. The servers the set adds then get the blob at once, or once the attempt in flight for the record is done, and the backoff of the record starts over.
+The servers the record already knows, from an earlier `upload` or a `reupload`, do not wait for the lookups: they get the blob at once, and are retried at `nextAttemptAt` with a backoff of their own. The record stays `pending` until its set resolves, even once they all answered. The servers the set adds then get the blob at once, and the backoff of the record starts over.
 
 The queue never times a lookup out as a whole: bound the network part in the fetchers. `dispose` does not wait for such a lookup: the resolution is abandoned without writing and starts over on the next run.
 
@@ -61,7 +63,7 @@ Attempts every pending record once, plus those awaiting a `reupload`, ignoring b
  - `rejected`: settled, but at least one server refused the blob for good, or the queue [gave up](#giving-up) on it. See `rejectedServers`.
  - `skipped`: not attempted, because the record's account cannot sign right now.
 
-The attempts take their turn within `maxConcurrentUploads`, in the order the records were queued. A record whose signer has not answered lets the others go first. An attempt or a lookup already in flight is awaited, not duplicated. A record whose [server set](#server-sets) is still to resolve is sent to the servers it knows, and to the others once the set gives them. Pass `account` to sync the records of one account only.
+The attempts take their turn within `maxConcurrentUploads`, in the order the records were queued. A record whose signer has not answered lets the others go first. An attempt or a lookup already in flight is awaited, not duplicated, while the servers it leaves out get the blob in an attempt of their own. A record whose [server set](#server-sets) is still to resolve is sent to the servers it knows, and to the others once the set gives them. Pass `account` to sync the records of one account only.
 
 Neither a signature nor a [server set](#server-sets) lookup has a timeout, so a remote signer that never answers holds `sync` back. Pass `timeout` to return once it passes: the records whose attempt has not finished by then are in `unfinished`, and their attempts go on in the background, or end with `dispose`.
 
@@ -79,7 +81,7 @@ Both forms clear the refusals of the servers they push to, so a server that refu
 A settled record, `delivered` or `rejected`, is removed `removeSettledAfter` after its `deliveredAt`, 30 days by default, at a periodic tick, unless a `reupload` push still owes an answer. Pass `removeSettledAfter: null` to keep the records until you remove them, for a `reupload` months later for instance. A record queued again after its removal starts over, and sends the blob to every server again.
 
  - `removeSettled(settledBefore: ...)` deletes the records settled before that date, as the ticks do. An app that never calls `start()` calls it itself.
- - `remove(sha256, account: ...)` deletes that one record, settled or not, and returns it, or `null` if there is none. An attempt in flight is aborted, and the record stays gone.
+ - `remove(sha256, account: ...)` deletes that one record, settled or not, and returns it, or `null` if there is none. The attempts in flight are aborted, and the record stays gone.
  - `clearLocalAccountData(account: ...)` deletes every record queued under that account, settled or not. Other accounts and records without an account are untouched.
  - `clearAllLocalData()` deletes every record.
 
@@ -129,11 +131,13 @@ Pass `mirrorMinSize` so that a blob of at least that many bytes leaves the devic
 2. Every other server is asked to fetch the blob from the sources: `POST /<sha256>` with one source url per line (BUD-13), or, for a server without it, `PUT /mirror` with the first source (BUD-04). A server lacks `POST /<sha256>` when its `OPTIONS` lists no `POST` (see [Requests](#requests)), and lacks an endpoint when it answers 404, 405 or 501 to it: it is not asked with that endpoint again while the queue runs.
 3. A mirror that succeeds is an ack, and one refused for good (413, 415, or another blob stored) a [refusal](#refusals), as for an upload. Any other answer, a server without either endpoint, or no answer within `stallTimeout`, gives way to an upload to that server in the same attempt.
 
+A server added while an attempt uploads the blob to another waits for that upload, then mirrors the blob from there, or gets the upload if it failed. It waits neither for an attempt whose signer has not answered, nor once a server holds the blob, and takes no upload slot meanwhile.
+
 The mirror requests carry the attempt's authorization: BUD-13 and BUD-04 take the same `upload` token. A source must be reachable from the server, so one on a private network serves no other. Without `mirrorMinSize`, the default, each server gets the blob from the device.
 
 ## Progress
 
-`watchProgress(sha256, account:)` emits the `UploadProgress` of the attempt in flight for the record: the blob's `size`, and for each server the attempt sends it to, the bytes the HTTP client took so far. It emits at once when listened to, then each time the client takes a chunk, and null while no attempt sends the blob. A server asked to mirror the blob stays at 0. It counts what the client took, not what the server received: in a browser, `package:http` takes the whole blob at once. The progress is kept in memory only, starts over with each attempt, and its stream ends with `dispose`.
+`watchProgress(sha256, account:)` emits the `UploadProgress` of the attempts in flight for the record: the blob's `size`, and for each server they send it to, the bytes the HTTP client took so far. It emits at once when listened to, then each time the client takes a chunk, and null while no attempt sends the blob. A server asked to mirror the blob stays at 0. It counts what the client took, not what the server received: in a browser, `package:http` takes the whole blob at once. The progress is kept in memory only, starts over once no attempt sends the blob, and its stream ends with `dispose`.
 
 ## Transport
 
