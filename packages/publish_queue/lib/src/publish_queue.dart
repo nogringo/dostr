@@ -218,7 +218,8 @@ class PublishQueue {
   /// [authPolicyOf] gives the `AuthPolicy` of each publish from the event and
   /// the account it was queued under; null publishes as dostr_core does by
   /// default. Do not authenticate a gift wrap (kind 1059) as its sender: that
-  /// tells the recipient's relay who wrote to them.
+  /// tells the recipient's relay who wrote to them. Authenticate it as its
+  /// one-time key, the `wrapSigner` of `GiftWrap.toGiftWrap` in `dostr_nip59`.
   ///
   /// Without [onlineSignal], the queue reads the network from the connections
   /// of [relayManager]: online once a public relay is connected, offline once

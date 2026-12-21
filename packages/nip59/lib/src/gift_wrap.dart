@@ -20,7 +20,7 @@ class GiftWrap {
   final NostrSigner? Function() signer;
   final EventVerifier eventVerifier;
 
-  /// Makes the one-time key of each wrap.
+  /// Makes the one-time key of each wrap that is not given a `wrapSigner`.
   final LocalSignerFactory signerFactory;
 
   GiftWrap({
@@ -36,11 +36,13 @@ class GiftWrap {
   /// publish.
   ///
   /// The seal and the wrap get a `created_at` up to two days before the
-  /// rumor's. [additionalTags] and [beforeSign] work as in [wrapSeal].
+  /// rumor's. [wrapSigner], [additionalTags] and [beforeSign] work as in
+  /// [wrapSeal].
   Future<Nip01Event> toGiftWrap({
     required Nip01Event rumor,
     required String recipientPubkey,
     NostrSigner? customSigner,
+    NostrSigner? wrapSigner,
     List<List<String>>? additionalTags,
     Future<Nip01Event> Function(Nip01Event wrap)? beforeSign,
   }) async {
@@ -52,6 +54,7 @@ class GiftWrap {
     return wrapSeal(
       recipientPubkey: recipientPubkey,
       seal: seal,
+      wrapSigner: wrapSigner,
       additionalTags: additionalTags,
       createdAt: _randomCreatedAtBefore(rumor.createdAt),
       beforeSign: beforeSign,
@@ -241,17 +244,24 @@ class GiftWrap {
   ///
   /// The wrap gets [createdAt], or else the seal's.
   ///
+  /// [wrapSigner] holds the one-time key, for a caller that needs it after the
+  /// wrap is signed, such as to authenticate as it on the recipient's relays
+  /// (NIP-42). Make a new one for each wrap: a key used twice links its wraps,
+  /// and the sender's own tells who wrote them. Without it, a new key signs the
+  /// wrap and is gone.
+  ///
   /// [beforeSign] gets the unsigned wrap and returns the one to sign, such as
-  /// one mined by `Nip13.mineEvent` of `dostr_nip13`: the one-time key is gone
-  /// once the wrap is signed, so a proof of work cannot be added afterwards.
+  /// one mined by `Nip13.mineEvent` of `dostr_nip13`: a proof of work changes
+  /// the id, so it cannot be added once the wrap is signed.
   Future<Nip01Event> wrapSeal({
     required String recipientPubkey,
     required Nip01Event seal,
+    NostrSigner? wrapSigner,
     List<List<String>>? additionalTags,
     int? createdAt,
     Future<Nip01Event> Function(Nip01Event wrap)? beforeSign,
   }) async {
-    final ephemeralSigner = signerFactory.createWithNewKeyPair();
+    final ephemeralSigner = wrapSigner ?? signerFactory.createWithNewKeyPair();
     final unsigned = Nip01Event(
       pubkey: ephemeralSigner.publicKey,
       kind: kGiftWrapEventKind,

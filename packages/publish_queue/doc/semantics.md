@@ -82,7 +82,7 @@ Write a note and delete it offline, and the note never goes out.
 
 A relay may ask for NIP-42 authentication before it accepts an event, as private relays (NIP-37) do. `withDostr` takes `authPolicyOf`, which gives the `AuthPolicy` of each publish from the event and the account it was queued under, as the [README](../README.md#authentication) shows.
 
-`AuthPolicy.allow` publishes anonymously first and authenticates once a relay refuses without an identity. A `null` policy publishes as `dostr_core` does by default. Never authenticate a gift wrap as its sender: that tells the recipient's relay who wrote to them. A relay that keeps asking for an identity the policy does not give is cut off for that event, see [Terminal failures](#terminal-failures).
+`AuthPolicy.allow` publishes anonymously first and authenticates once a relay refuses without an identity. A `null` policy publishes as `dostr_core` does by default. Never authenticate a gift wrap as its sender: that tells the recipient's relay who wrote to them. Authenticate it as its one-time key instead, which the queue does not store. A relay that keeps asking for an identity the policy does not give is cut off for that event, see [Terminal failures](#terminal-failures).
 
 ## Connectivity
 

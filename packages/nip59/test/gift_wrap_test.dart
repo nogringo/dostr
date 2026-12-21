@@ -150,6 +150,51 @@ void main() {
       ]);
     });
 
+    test('a wrapSigner signs the wrap, and the sender its seal', () async {
+      final wrapSigner = signerOf(Bip340.generateKeyPair());
+      final seal = await giftWrap.sealRumor(
+        rumor: rumorOf(alice),
+        recipientPubkey: bob.publicKey,
+      );
+
+      final wraps = [
+        await giftWrap.toGiftWrap(
+          rumor: rumorOf(alice),
+          recipientPubkey: bob.publicKey,
+          wrapSigner: wrapSigner,
+        ),
+        await giftWrap.wrapSeal(
+          recipientPubkey: bob.publicKey,
+          seal: seal,
+          wrapSigner: wrapSigner,
+        ),
+      ];
+
+      loggedSigner = signerOf(bob);
+      for (final wrap in wraps) {
+        expect(wrap.pubkey, wrapSigner.publicKey);
+        expect(await Bip340EventVerifier().verify(wrap), isTrue);
+        final opened = await giftWrap.fromGiftWrap(giftWrap: wrap);
+        expect(opened.sender, alice.publicKey);
+        expect(opened.rumor.content, 'hello');
+      }
+    });
+
+    test('without a wrapSigner, each wrap has a key of its own', () async {
+      final wraps = [
+        for (var i = 0; i < 2; i++)
+          await giftWrap.toGiftWrap(
+            rumor: rumorOf(alice),
+            recipientPubkey: bob.publicKey,
+          ),
+      ];
+
+      expect({
+        alice.publicKey,
+        for (final wrap in wraps) wrap.pubkey,
+      }, hasLength(3));
+    });
+
     test(
       'beforeSign mines the wrap before the one-time key signs it',
       () async {

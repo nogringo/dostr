@@ -45,7 +45,7 @@ More in [example/](example/).
 - `createRumor`: an unsigned event of the signer, with no tags unless `tags` are given. A rumor of another pubkey is a `Nip01Event` without `sig`.
 - `sealRumor` and `unsealRumor`: the kind `13` seal of a rumor, signed by the sender.
 - `wrapSeal` and `unwrapSeal`: the kind `1059` wrap of a seal, signed by a one-time key.
-- `toGiftWrap`: seals the rumor and wraps the seal for `recipientPubkey`. The seal and the wrap get a `created_at` up to two days before the rumor's. `additionalTags` go on the wrap after its `p` tag, such as a NIP-40 `expiration`, and `beforeSign` can mine it (see [Proof of work](#proof-of-work)).
+- `toGiftWrap`: seals the rumor and wraps the seal for `recipientPubkey`. The seal and the wrap get a `created_at` up to two days before the rumor's. `additionalTags` go on the wrap after its `p` tag, such as a NIP-40 `expiration`, `wrapSigner` signs it (see [Relays that ask for authentication](#relays-that-ask-for-authentication)), and `beforeSign` can mine it (see [Proof of work](#proof-of-work)).
 - `fromGiftWrap`: unwraps a kind `1059` and returns the seal, its `sender`, the rumor and whether the rumor has the sender's pubkey (`isPubkeyMatch`). It throws when the seal's signature is wrong or the rumor does not match its id.
 - `fromGiftWrapUnverified`: the same, without throwing on a bad seal signature or rumor id: `isCryptographicallyValid` tells whether both are valid.
 - `fromCachedGiftWrap`: what `fromGiftWrap` gives, with the same checks, read from the plaintexts a `CachedNostrSigner` kept, without asking the signer (see [Caching the plaintext](#caching-the-plaintext)).
@@ -77,10 +77,30 @@ if (opened.isPubkeyMatch) {
 
 The wrap's signature is not checked: it only binds the wrap to its one-time key, and relays check it, as does `dostr_core` on receipt.
 
+## Relays that ask for authentication
+
+Some relays take a wrap only from a connection that authenticated ([NIP-42](https://github.com/nostr-protocol/nips/blob/master/42.md)).
+Authenticating as the sender would tell them who wrote to the recipient. Authenticate as the one-time key instead, on the relays that accept it: make it yourself and pass it as `wrapSigner`.
+
+```dart
+final wrapSigner = const Bip340SignerFactory().createWithNewKeyPair();
+final wrap = await giftWrap.toGiftWrap(
+  rumor: rumor,
+  recipientPubkey: pubkey,
+  wrapSigner: wrapSigner,
+);
+final outcomes = await publishes
+    .publish(wrap, relays: dmRelays, auth: AuthPolicy.allow(wrapSigner))
+    .done;
+```
+
+Make a new one for each wrap, the copy you send to yourself included: a key used twice links its wraps.
+Without `wrapSigner`, `GiftWrap` makes the key and forgets it once the wrap is signed.
+
 ## Proof of work
 
 NIP-59 lets a wrap carry a [NIP-13](https://github.com/nostr-protocol/nips/blob/master/13.md) proof of work, for relays that ask for one.
-The one-time key is gone once the wrap is signed, so the wrap cannot be mined afterwards: `beforeSign` gets it unsigned and returns the one to sign.
+A proof of work changes the wrap's id, so it cannot be added once the wrap is signed: `beforeSign` gets it unsigned and returns the one to sign.
 
 ```dart
 final wrap = await giftWrap.toGiftWrap(

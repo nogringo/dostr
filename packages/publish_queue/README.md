@@ -123,14 +123,18 @@ PublishQueue.withDostr(
   relayManager,
   store: store,
   authPolicyOf: (event, account) {
-    if (event.kind == 1059 || account == null) return null;
+    if (event.kind == 1059) {
+      final wrapSigner = wrapSigners[event.pubkey];
+      return wrapSigner == null ? null : AuthPolicy.allow(wrapSigner);
+    }
+    if (account == null) return null;
     final signer = accounts.getAccount(account);
     return signer == null ? null : AuthPolicy.allow(signer);
   },
 );
 ```
 
-Never authenticate a gift wrap as its sender: that tells the recipient's relay who wrote to them.
+Never authenticate a gift wrap as its sender: that tells the recipient's relay who wrote to them. Authenticate it as its one-time key: `wrapSigners` above is a map of yours that holds, by pubkey, the `wrapSigner` you gave to `GiftWrap.toGiftWrap` of [`dostr_nip59`](https://pub.dev/packages/dostr_nip59). The queue does not store that key: keep its private key until the wrap is delivered if the wrap must still authenticate after a restart.
 
 ### Connectivity
 
