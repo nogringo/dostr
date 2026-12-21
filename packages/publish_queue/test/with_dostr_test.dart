@@ -103,6 +103,27 @@ void main() {
     await queue.dispose();
   });
 
+  test('a silent relay does not delay one added meanwhile', () async {
+    final silent = await startRelay(answerEvents: false);
+    final other = await startRelay();
+    final queue = PublishQueue.withDostr(relayManager, store: store);
+    final event = signedEvent();
+
+    await queue.publish(event, relaySet: UrlSet.explicit([silent.url]));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await queue.publish(event, relaySet: UrlSet.explicit([other.url]));
+
+    final record = await waitFor(
+      queue,
+      event.id,
+      (r) => r.ackedRelays.isNotEmpty,
+    );
+    expect(record.ackedRelays, [other.url]);
+    expect(other.events.single.id, event.id);
+
+    await queue.dispose();
+  });
+
   test('authenticates with the policy of the queued account', () async {
     final relay = await startRelay(requireAuthForEvents: true);
     final (:privateKey, :publicKey) = Bip340.generateKeyPair();

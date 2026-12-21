@@ -1,3 +1,8 @@
+## 0.1.1
+
+ - A relay that `publish` or `republish` adds to an entry gets the event at once, where it waited for the attempt in flight to end: up to `publishTimeout`, 10 seconds by default, when another relay of the entry was silent. Only the relays that attempt is sending to are asked again once it ends.
+ - An attempt that leaves none of its relays owed no longer grows the backoff of the entry, and an attempt no longer brings back the unreachable rounds of a relay that answered while it ran.
+
 ## 0.1.0
 
  - Initial release, moved out of `broadcast_queue_shim_for_ndk` 0.8.2 onto `dostr_core`. Stored queues keep the same format.

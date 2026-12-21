@@ -7,21 +7,20 @@ import 'unreachable_relays.dart';
 
 /// What one attempt at a record found, relay by relay.
 final class Attempt {
-  /// The push `PublishQueue.republish` queued, which this attempt consumes.
-  final List<RelayUrl>? forced;
-
   /// The [QueuedPublishInternals.pushes] of the record when this attempt took
-  /// [forced], or null when it took no push.
+  /// the push `PublishQueue.republish` queued, or null when there was none.
+  /// The attempt consumes that push for the relays it [sent] the event to.
   final int? push;
 
-  /// The relays the record still owed when the attempt started.
+  /// The relays the record still owed when the attempt started, save those
+  /// another attempt was sending it to.
   final List<RelayUrl> owed;
 
   /// The owed relays left out while they wait out their backoff.
   final Map<RelayUrl, UnreachableRelay> waiting;
 
-  /// The relays the event was sent to: [forced] and the owed relays not
-  /// [waiting].
+  /// The relays the event was sent to: those of [push] and the owed relays
+  /// not [waiting].
   final List<RelayUrl> sent;
 
   final Map<RelayUrl, RelayPublishOutcome> outcomes;
@@ -40,7 +39,6 @@ final class Attempt {
   final int startedAt;
 
   const Attempt({
-    required this.forced,
     required this.push,
     required this.owed,
     required this.waiting,
@@ -55,7 +53,9 @@ final class Attempt {
 
 /// [current] once [attempt] is recorded: what each relay did, the relays cut
 /// off after [maxUnreachableRounds] rounds unreachable or attempts asking for
-/// an identity, the status, and when to try again.
+/// an identity, the status, and when to try again. Another attempt at the
+/// record may be in flight, or recorded since this one started: they share no
+/// relay they sent to, and this one only answers for its own.
 QueuedPublish recordAttempt(
   QueuedPublish current,
   Attempt attempt, {
@@ -140,22 +140,31 @@ QueuedPublish recordAttempt(
   final delivered = status == QueuedPublishStatus.delivered;
   final failed = status == QueuedPublishStatus.failed;
   final tried = attempt.sent.isNotEmpty;
+  bool unsettled(RelayUrl relay) =>
+      !acked.contains(relay) && !terminalErrors.containsKey(relay);
   final retried = attempt.sent.any(attempt.owed.contains);
-  final onlineFailures =
-      retried && !attempt.offline && status == QueuedPublishStatus.pending
+  final leftOwed = retried && attempt.owed.any(unsettled);
+  final onlineFailures = leftOwed && !attempt.offline
       ? current.onlineFailures + 1
       : current.onlineFailures;
   final int? nextAttemptAt;
   if (delivered || failed) {
     nextAttemptAt = attempt.startedAt;
-  } else if (retried) {
+  } else if (leftOwed) {
     final delay = attempt.offline ? initialBackoff : backoff(onlineFailures);
     nextAttemptAt = now + delay.inMilliseconds;
-  } else if (attempt.waiting.isNotEmpty) {
+  } else if (current.relays
+      .where(unsettled)
+      .every(attempt.waiting.containsKey)) {
     nextAttemptAt = attempt.waiting.values.map((w) => w.retryAt).reduce(min);
   } else {
     nextAttemptAt = null;
   }
+  final forcedLeft = [
+    for (final relay in current.forcedRelays ?? const <RelayUrl>[])
+      if (attempt.push != current.pushes || !attempt.sent.contains(relay))
+        relay,
+  ];
 
   return current.copyWith(
     ackedRelays: acked.toList(growable: false),
@@ -173,7 +182,8 @@ QueuedPublish recordAttempt(
     deliveredAt: delivered ? (current.deliveredAt ?? now) : null,
     failedAt: failed ? (current.failedAt ?? now) : null,
     clearFailed: !failed,
-    clearForcedRelays: attempt.push == current.pushes,
+    forcedRelays: forcedLeft,
+    clearForcedRelays: forcedLeft.isEmpty,
   );
 }
 

@@ -86,6 +86,11 @@ class QueueStore {
     return _read(key);
   }
 
+  /// The record at [key] if it is still to send: pending, or with a push
+  /// queued by `republish`. Reads the records in memory: call it once they are
+  /// loaded.
+  QueuedPublish? toSend(String key) => _active[key];
+
   /// Writes the record [build] makes of the one stored at [key], or of null,
   /// atomic with the other writes. At [now], a pending record that a
   /// deletion request in the store deletes is stored cancelled, one whose

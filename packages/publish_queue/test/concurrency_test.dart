@@ -82,6 +82,183 @@ void main() {
     await queue.dispose();
   });
 
+  group('while a relay is silent', () {
+    late PublishQueue queue;
+    late Completer<Map<RelayUrl, RelayPublishOutcome>> silent;
+    final event = makeEvent();
+
+    List<List<String>> relaysOfCalls() => [
+      for (final call in fake.calls) call.relays,
+    ];
+
+    Future<void> settle() => Future.delayed(const Duration(milliseconds: 30));
+
+    /// Publishes to [relays] with an attempt that stays parked on [silent].
+    Future<void> publishParked(List<String> relays) async {
+      silent = fake.gate = Completer();
+      await queue.publish(event, relaySet: UrlSet.explicit(relays));
+      await settle();
+      fake.gate = null;
+    }
+
+    setUp(() => queue = newQueue());
+    tearDown(() => queue.dispose());
+
+    test('a relay publish adds gets the event at once', () async {
+      await publishParked(['wss://silent']);
+
+      fake.ack('wss://other');
+      await queue.publish(
+        event,
+        relaySet: const UrlSet.explicit(['wss://other']),
+      );
+      final record = await waitFor(
+        queue,
+        event.id,
+        (r) => r.ackedRelays.isNotEmpty,
+      );
+      expect(record.ackedRelays, ['wss://other']);
+      expect(record.status, QueuedPublishStatus.pending);
+      expect(record.onlineFailures, 0);
+
+      silent.complete({
+        RelayUrl.parse('wss://silent'): const RelayPublishOutcome.accepted(),
+      });
+      await waitFor(
+        queue,
+        event.id,
+        (r) => r.status == QueuedPublishStatus.delivered,
+      );
+      await settle();
+      expect(relaysOfCalls(), [
+        ['wss://silent'],
+        ['wss://other'],
+      ]);
+    });
+
+    test('a relay republish adds gets the event at once', () async {
+      await publishParked(['wss://silent']);
+
+      fake.ack('wss://other');
+      await queue.republish(event.id, relay: 'wss://other');
+      final record = await waitFor(
+        queue,
+        event.id,
+        (r) => r.ackedRelays.isNotEmpty,
+      );
+      expect(record.ackedRelays, ['wss://other']);
+      expect(record.forcedRelays, isNull);
+      expect(relaysOfCalls().last, ['wss://other']);
+    });
+
+    test('a relay set that needs a lookup is resolved at once', () async {
+      await queue.dispose();
+      queue = PublishQueue(
+        publishFn: fake.fn,
+        store: MemoryPublishQueueStore(),
+        relayListFn: (_, _) async => const UrlListLookup.found(['wss://other']),
+      );
+      await publishParked(['wss://silent']);
+
+      fake.ack('wss://other');
+      await queue.publish(event, relaySet: UrlSet.outbox(event.pubkey));
+      final record = await waitFor(
+        queue,
+        event.id,
+        (r) => r.ackedRelays.isNotEmpty,
+      );
+      expect(record.relays, ['wss://silent', 'wss://other']);
+      expect(record.ackedRelays, ['wss://other']);
+    });
+
+    test('republish pushes to it once done, to the others at once', () async {
+      fake.gate = null;
+      fake.ack('wss://a');
+      await queue.publish(event, relaySet: const UrlSet.explicit(['wss://a']));
+      await waitFor(queue, event.id, (r) => r.deliveredAt != null);
+      await publishParked(['wss://silent']);
+      fake.calls.clear();
+
+      await queue.republish(event.id);
+      final pushed = await waitFor(
+        queue,
+        event.id,
+        (r) => r.forcedRelays?.length == 1,
+      );
+      expect(pushed.forcedRelays, ['wss://silent']);
+      expect(relaysOfCalls(), [
+        ['wss://a'],
+      ]);
+
+      fake.ack('wss://silent');
+      silent.complete(const {});
+      await waitFor(
+        queue,
+        event.id,
+        (r) => r.status == QueuedPublishStatus.delivered,
+      );
+      await settle();
+      expect(relaysOfCalls(), [
+        ['wss://a'],
+        ['wss://silent'],
+      ]);
+      expect((await queue.get(event.id))!.forcedRelays, isNull);
+    });
+
+    test('asked again, it is retried once, not in a loop', () async {
+      await publishParked(['wss://silent']);
+      final first = silent;
+      await publishParked(['wss://other']);
+      final second = silent;
+      expect(relaysOfCalls(), [
+        ['wss://silent'],
+        ['wss://other'],
+      ]);
+
+      first.complete(const {});
+      await settle();
+      second.complete(const {});
+      await settle();
+      expect(relaysOfCalls(), [
+        ['wss://silent'],
+        ['wss://other'],
+        ['wss://silent'],
+      ]);
+      expect(queue.watchPending().first, completion(hasLength(1)));
+    });
+
+    test('what it does leaves the answer of another relay as is', () async {
+      final dead = RelayUrl.parse('wss://dead');
+      fake.gate = null;
+      fake
+        ..fail('wss://dead')
+        ..ack('wss://live');
+      final earlier = makeEvent(seed: 2);
+      await queue.publish(
+        earlier,
+        relaySet: const UrlSet.explicit(['wss://dead', 'wss://live']),
+      );
+      await waitFor(queue, earlier.id, (r) => r.attempts == 1);
+      await publishParked(['wss://silent', 'wss://dead']);
+      expect(relaysOfCalls().last, ['wss://silent']);
+
+      fake.refuse('wss://dead', message: 'rate-limited: slow down');
+      await queue.republish(event.id, relay: 'wss://dead');
+      await waitFor(queue, event.id, (r) => r.lastErrors.containsKey(dead));
+
+      silent.complete({
+        RelayUrl.parse('wss://silent'): const RelayPublishOutcome.accepted(),
+      });
+      final record = await waitFor(
+        queue,
+        event.id,
+        (r) => r.ackedRelays.isNotEmpty,
+      );
+      expect(record.lastErrors, {dead: 'rate-limited: slow down'});
+      expect(record.unreachableRounds, isEmpty);
+    });
+  });
+
   test('a publish called before a clear is cleared with it', () async {
     final queue = newQueue();
     final event = makeEvent();

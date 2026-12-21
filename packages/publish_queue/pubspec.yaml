@@ -1,6 +1,6 @@
 name: dostr_publish_queue
 description: An offline-first queue for Nostr events, kept in a store of your choice and published with dostr_core until every relay accepts them, refuses them for good, or stays unreachable.
-version: 0.1.0
+version: 0.1.1
 homepage: https://github.com/nogringo/dostr
 repository: https://github.com/nogringo/dostr
 

@@ -8,7 +8,7 @@ An offline-first queue for Nostr events, in front of the publishes of [`dostr_co
  - **Delivered to every relay.** An entry is `delivered` only once *every* relay it targets has accepted the event, and a relay that accepted it stays counted. A partial success retries the relays still owed, with backoff.
  - **Relays found later.** Target an account's NIP-65 outbox, its recipients' inboxes or their NIP-17 DM relays with a [`dostr_url_set`](https://pub.dev/packages/dostr_url_set) `UrlSet`, offline included. The set is resolved once online, then frozen.
  - **Only what relays would keep.** A newer version of a replaceable event supersedes an older one still queued, a NIP-09 deletion request cancels the events it deletes before they go out, and an ephemeral or expired event is never sent.
- - **Bounded.** At most `maxConcurrentPublishes` entries publish at once, oldest first, and settled entries are removed after 30 days.
+ - **Bounded.** At most `maxConcurrentPublishes` attempts publish at once, oldest entry first, and settled entries are removed after 30 days.
 
 [Semantics](doc/semantics.md) gives the exact rules: terminal refusals, dead relays, NIP-42, cancellation, removal and the device clock.
 

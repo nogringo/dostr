@@ -99,12 +99,12 @@ class QueuedPublish {
   /// attempt known to be offline leaves it unchanged.
   final int onlineFailures;
 
-  /// Wall-clock millis (since epoch) of the first attempt for this record,
-  /// or null if none has run yet.
+  /// Wall-clock millis (since epoch) when the first attempt to complete for
+  /// this record started, or null if none has yet.
   final int? firstAttemptAt;
 
-  /// Wall-clock millis (since epoch) of the most recent attempt, or null if
-  /// none has run yet.
+  /// Wall-clock millis (since epoch) when the last attempt to complete
+  /// started, or null if none has yet.
   final int? lastAttemptAt;
 
   /// Wall-clock millis (since epoch) at which the worker should attempt this

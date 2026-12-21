@@ -25,6 +25,9 @@ class UnreachableRelays {
         _ => null,
       };
 
+  /// Whether [relay] has not answered since it was found unreachable.
+  bool contains(RelayUrl relay) => _relays.containsKey(relay);
+
   /// Records that [relay] could not be reached at [now] and returns its
   /// failures. Failures reported before its next try belong to the same
   /// round and count once. [delay] gives the wait after a number of failures.

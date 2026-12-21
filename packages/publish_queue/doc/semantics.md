@@ -16,6 +16,8 @@ Persists `event` and schedules an immediate attempt to the relays of `relaySet` 
 
 Records are keyed by the pair `(event.id, account)`. If a record with the same pair already exists, the relay lists are merged: `deliveredAt` is kept if every relay in the merged list has already acked, otherwise the entry goes back to pending so the missing relays get the event. A relay set that needs a lookup is merged the same way once it resolves. Either way the entry is attempted right away and its backoff starts over, and the relays it cut off for staying unreachable are tried again from the first round. The same event queued under a different `account` is a separate record.
 
+An attempt in flight does not hold the relays added meanwhile up: they get the event at once, in an attempt of their own. Only the relays it is sending to wait for it to end, and are tried again right after if the entry still owes them the event. `republish` works the same way: the relays an attempt is sending to get its push once that attempt ends.
+
 A NIP-09 deletion request cancels the pending entries of the events it deletes, see [Deletion requests](#deletion-requests).
 
 `account` is optional and defaults to `null` (unattributed). See [Account-scoped clearing](#account-scoped-clearing) for what it buys you, and [Authentication](#authentication) for the publishes.
@@ -114,7 +116,7 @@ The queue schedules its retries with the device clock, the only one that survive
 
 ## Order
 
-At most `maxConcurrentPublishes` entries publish at once, 10 by default, and the others wait their turn in the order they were queued. So a backlog piled up offline goes out in order, rather than all at once.
+At most `maxConcurrentPublishes` attempts publish at once, 10 by default, and the others wait their turn, due entries in the order they were queued. An entry given relays while it is being sent takes a second turn for them. So a backlog piled up offline goes out in order, rather than all at once.
 
 ## `retryNow()`
 
