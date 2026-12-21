@@ -91,7 +91,7 @@ The blobs stay in the cache either way: only the queue's pins are released.
 
 The queue pins the blob in the `BlossomCache` while it still sends it: while a record is pending, or while a server `reupload` pushes to has not answered. It releases the pin once the record settles, `delivered` or `rejected`, and the push is over. It pins under its own holder, `pinHolder` (`dostr_upload_queue` by default), followed by `:` and the account for a record queued under one, so each record owns exactly one pin. **It never touches pins held by anyone else**: pin the blob yourself, before or after `upload()`, and your pin survives delivery. Keep `pinHolder` stable across restarts, and give each queue sharing a cache its own.
 
-A blob deleted from the cache while still pending fails its next attempt with `lastErrors[server] = 'blob bytes missing from cache'`, and no request is sent. The record stays in the store and is retried with backoff, in case the blob comes back, but these attempts count toward [`giveUpAfter`](#giving-up) whatever the network, since no network brings the blob back.
+A blob deleted from the cache while still pending fails its next attempt with `lastErrors[server] = 'blob bytes missing from cache'`, and no request is sent. The record stays in the store and is retried with backoff, in case the blob comes back, but these attempts count toward [`giveUpAfter`](#giving-up) whatever the network, since no network brings the blob back. To clear the cache, call `BlossomCache.deleteUnpinned`, which keeps the blobs the queue pins: `BlossomCache.clearAllLocalData` removes them too.
 
 ## Refusals
 

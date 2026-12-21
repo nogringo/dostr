@@ -68,7 +68,13 @@ The full example is in [example/dostr_upload_queue_example.dart](example/dostr_u
 
 `UploadQueue` takes an `UploadQueueStore`, where it keeps its records between runs, and a `BlossomCache`, where the blobs stay.
 
-`blossom_cache` ships only `MemoryBlossomCache`, which loses the blobs with the process. For uploads that survive a restart, extend `BlossomCache` on the app's storage, as its [custom backends](https://pub.dev/packages/blossom_cache#custom-backends) explain. The queue pins each blob in the cache while it sends it, under a holder of its own, and never touches the other pins: see [Pin ownership](doc/semantics.md#pin-ownership).
+For the blobs:
+
+ - [`blossom_cache_sembast`](https://pub.dev/packages/blossom_cache_sembast) keeps each blob in a file, on native and server.
+ - `MemoryBlossomCache` of `blossom_cache` loses them with the process, for tests and for queues that need not survive a restart.
+ - For the web or another storage, extend `BlossomCache`, as its [custom backends](https://pub.dev/packages/blossom_cache#custom-backends) explain.
+
+The queue pins each blob in the cache while it sends it, under a holder of its own, and never touches the other pins: see [Pin ownership](doc/semantics.md#pin-ownership).
 
 For the records:
 
