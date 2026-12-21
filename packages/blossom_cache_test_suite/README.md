@@ -47,6 +47,18 @@ Future<MyBlossomCache> open(Directory dir) async {
 
 `reopenCache` closes the cache it is given and opens a new one on the same storage. Without it, the tests of the **once reopened** group are skipped.
 
+If your backend evicts, also give `createBoundedCache`. It returns an empty cache that evicts once its blobs take more than `maxBytes`, before the call that went past it completes. Without it, the tests of the **eviction** group are skipped, and nothing checks that your backend keeps pinned blobs. With an `open` that also takes a `maxBytes`:
+
+```dart
+createBoundedCache: (maxBytes) async {
+  final dir = await Directory.systemTemp.createTemp();
+  addTearDown(() => dir.delete(recursive: true));
+  return open(dir, maxBytes: maxBytes);
+},
+```
+
+Which unpinned blobs go first is up to your backend: the suite does not check it.
+
 The suite sets the time with `withClock` of [`package:clock`](https://pub.dev/packages/clock), so the cache reads it with `clock.now()` during each call. The times it sets are whole seconds, so a backend that stores seconds passes.
 
 ## What's tested
@@ -67,3 +79,4 @@ The suite sets the time with `withClock` of [`package:clock`](https://pub.dev/pa
 | **clearAllLocalData** | Removes every blob, pinned ones included; does nothing on an empty cache; leaves the cache usable |
 | **concurrent calls** | Overlapping `pin`, `unpin`, `unpinAll`, `put` and `putStream` lose no holder; overlapping puts of a new blob store it once and count it once in `usage`; `deleteUnpinned` never removes a blob an overlapping `pin` protects; overlapping puts of different blobs all land |
 | **once reopened** | Keeps the bytes and descriptors of every blob, from `put`, `putStream` or empty, with their `storedAt` and holders, and their `usage`; keeps what putting a blob again changed; keeps what `delete`, `deleteUnpinned`, `unpin`, `unpinAll` and `clearAllLocalData` removed |
+| **eviction** | Removes blobs past `maxBytes` and takes them off `usage`; never removes a pinned blob, whether pinned by `pin`, `put` or `putStream`, or put again without `pinBy`; never sees a blob put with `pinBy` unpinned, even when puts overlap; never removes a blob an overlapping `pin` protects; removes a blob only once `unpin` or `unpinAll` releases its last holder |

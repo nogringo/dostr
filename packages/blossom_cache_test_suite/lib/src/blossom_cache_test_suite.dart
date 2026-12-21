@@ -18,6 +18,9 @@ final _world = _text('world');
 
 Uint8List _text(String text) => Uint8List.fromList(text.codeUnits);
 
+Uint8List _filled(int byte, int size) =>
+    Uint8List(size)..fillRange(0, size, byte);
+
 Stream<List<int>> _chunks(List<String> parts) =>
     Stream.fromIterable([for (final part in parts) part.codeUnits]);
 
@@ -63,7 +66,8 @@ Matcher _mismatch({required String expected, required String actual}) =>
 /// [BlossomCache.putStream], the reads of [BlossomCache.get] and
 /// [BlossomCache.getStream], the pins of each holder, [BlossomCache.delete],
 /// [BlossomCache.deleteUnpinned], [BlossomCache.list], [BlossomCache.usage],
-/// [BlossomCache.clearAllLocalData], and calls that overlap.
+/// [BlossomCache.clearAllLocalData], calls that overlap, and the pins an
+/// eviction must respect.
 ///
 /// [createCache] returns an empty cache for each test. A cache that must be
 /// closed registers it with `addTearDown`.
@@ -71,6 +75,11 @@ Matcher _mismatch({required String expected, required String actual}) =>
 /// [reopenCache] closes the cache it is given and opens a new one on the same
 /// storage, for the tests that check what a cache keeps once reopened. They
 /// are skipped without it.
+///
+/// [createBoundedCache] returns an empty cache that evicts once its blobs take
+/// more than `maxBytes`, before the call that went past it completes, for the
+/// tests that check which blobs an eviction may remove. Which of those goes
+/// first is up to the cache. They are skipped without it.
 ///
 /// ```dart
 /// runBlossomCacheTestSuite(
@@ -80,12 +89,15 @@ Matcher _mismatch({required String expected, required String actual}) =>
 ///     await (cache as SqliteBlossomCache).close();
 ///     return SqliteBlossomCache.open(path);
 ///   },
+///   createBoundedCache: (maxBytes) =>
+///       SqliteBlossomCache.open(path, maxBytes: maxBytes),
 /// );
 /// ```
 void runBlossomCacheTestSuite({
   required String name,
   required FutureOr<BlossomCache> Function() createCache,
   FutureOr<BlossomCache> Function(BlossomCache cache)? reopenCache,
+  FutureOr<BlossomCache> Function(int maxBytes)? createBoundedCache,
 }) {
   group(name, () {
     late BlossomCache cache;
@@ -834,4 +846,119 @@ void runBlossomCacheTestSuite({
       });
     }, skip: reopenCache == null ? 'no reopenCache given' : false);
   });
+
+  // Out of the group above, whose setUp would create a second cache.
+  group('$name eviction', () {
+    const maxBytes = 1000;
+    const size = maxBytes ~/ 2;
+    late BlossomCache cache;
+
+    setUp(() async => cache = await createBoundedCache!(maxBytes));
+
+    final blobs = [for (var i = 0; i < 4; i++) _filled(i, size)];
+    final fillers = [for (var i = 0; i < 20; i++) _filled(100 + i, size)];
+
+    Future<void> overflow() async {
+      for (final filler in fillers) {
+        await cache.put(filler);
+      }
+    }
+
+    Future<List<Uint8List>> evicted() async => [
+      for (final blob in blobs)
+        if (await cache.get(sha256Hex(blob)) == null) blob,
+    ];
+
+    test('removes blobs past maxBytes and takes them off usage', () async {
+      await overflow();
+
+      final left = await cache.list().toList();
+      expect(left.length, lessThan(fillers.length));
+      expect(await cache.usage(), left.length * size);
+    });
+
+    test('never removes a pinned blob', () async {
+      await cache.put(blobs[0], type: 'text/plain');
+      await cache.pin(sha256Hex(blobs[0]));
+      await cache.put(blobs[1], pinBy: 'chat');
+      await cache.putStream(Stream.value(blobs[2]), pinBy: 'chat');
+      await cache.put(blobs[3], pinBy: 'chat');
+      await cache.put(blobs[3]);
+      final pinned = (await cache.list().toList()).map(_fields).toList();
+      expect(pinned, hasLength(blobs.length));
+
+      await overflow();
+
+      expect(await evicted(), isEmpty);
+      expect((await cache.list().toList()).map(_fields), containsAll(pinned));
+      for (final blob in blobs) {
+        expect(await cache.get(sha256Hex(blob)), blob);
+      }
+    });
+
+    test('never sees a blob put with pinBy unpinned', () async {
+      await Future.wait([
+        for (final (i, blob) in blobs.indexed) ...[
+          i.isEven
+              ? cache.put(blob, pinBy: 'chat')
+              : cache.putStream(Stream.value(blob), pinBy: 'chat'),
+          for (final filler in fillers.skip(i * 5).take(5)) cache.put(filler),
+        ],
+      ]);
+
+      expect(await evicted(), isEmpty);
+    });
+
+    test('never removes a blob an overlapping pin protects', () async {
+      final sha = sha256Hex(blobs.first);
+      Future<bool> pin() async {
+        try {
+          return await cache.pin(sha);
+        } on StateError {
+          return false;
+        }
+      }
+
+      for (final pinFirst in [true, false]) {
+        await cache.put(blobs.first);
+
+        final calls = [pin, overflow];
+        final results = await Future.wait<Object?>([
+          for (final call in pinFirst ? calls : calls.reversed) call(),
+        ]);
+
+        final pinned = results.contains(true);
+        expect(await cache.get(sha), pinned ? blobs.first : isNull);
+        await cache.clearAllLocalData();
+      }
+    });
+
+    final releases = <String, Future<void> Function(String holder)>{
+      'unpin': (holder) async {
+        for (final blob in blobs) {
+          await cache.unpin(sha256Hex(blob), by: holder);
+        }
+      },
+      'unpinAll': (holder) => cache.unpinAll(holder),
+    };
+    for (final MapEntry(key: method, value: release) in releases.entries) {
+      test(
+        'removes blobs only once $method releases the last holder',
+        () async {
+          for (final blob in blobs) {
+            await cache.put(blob, pinBy: 'chat');
+            await cache.pin(sha256Hex(blob), by: 'drafts');
+          }
+
+          await release('chat');
+          await overflow();
+          expect(await evicted(), isEmpty);
+
+          await release('drafts');
+          await overflow();
+          expect(await evicted(), isNotEmpty);
+        },
+      );
+    }
+  }, skip: createBoundedCache == null ? 'no createBoundedCache given' : false);
 }

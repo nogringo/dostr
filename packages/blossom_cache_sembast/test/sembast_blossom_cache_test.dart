@@ -93,6 +93,7 @@ void main() {
     name: 'SembastBlossomCache with maxBytes',
     createCache: () => _create(maxBytes: 1 << 20),
     reopenCache: (_) => _reopen(maxBytes: 1 << 20),
+    createBoundedCache: (maxBytes) => _create(maxBytes: maxBytes),
   );
 
   group('SembastBlossomCache', () {

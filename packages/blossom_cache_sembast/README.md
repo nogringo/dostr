@@ -32,7 +32,7 @@ final BlossomCache cache = await SembastBlossomCache.open(
 await db.close();
 ```
 
-The cache follows every rule of `BlossomCache`, and runs the whole [`blossom_cache_test_suite`](https://pub.dev/packages/blossom_cache_test_suite), reopening included. The full example is in [example/blossom_cache_sembast_example.dart](example/blossom_cache_sembast_example.dart).
+The cache follows every rule of `BlossomCache`, and runs the whole [`blossom_cache_test_suite`](https://pub.dev/packages/blossom_cache_test_suite), reopening and eviction included. The full example is in [example/blossom_cache_sembast_example.dart](example/blossom_cache_sembast_example.dart).
 
 ## Size limit
 

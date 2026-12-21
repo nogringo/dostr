@@ -146,4 +146,4 @@ Every implementation must follow these rules:
 
 To persist descriptors, `CachedBlob.toMap` and `CachedBlob.fromMap` round-trip them through JSON, holders and microseconds included.
 
-`MemoryBlossomCache` is a short reference implementation, and `blossom_cache_sembast` a persistent one that streams. [`blossom_cache_test_suite`](https://pub.dev/packages/blossom_cache_test_suite) checks every rule above, and what your backend keeps once reopened: add it as a dev dependency and run `runBlossomCacheTestSuite` against your backend.
+`MemoryBlossomCache` is a short reference implementation, and `blossom_cache_sembast` a persistent one that streams. [`blossom_cache_test_suite`](https://pub.dev/packages/blossom_cache_test_suite) checks every rule above, and what your backend keeps once reopened: add it as a dev dependency and run `runBlossomCacheTestSuite` against your backend. If your backend evicts, give it `createBoundedCache`: the eviction rule is only checked with it.

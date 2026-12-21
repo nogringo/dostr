@@ -20,6 +20,7 @@ void main() {
   runBlossomCacheTestSuite(
     name: 'MemoryBlossomCache with maxBytes',
     createCache: () => MemoryBlossomCache(maxBytes: 1 << 20),
+    createBoundedCache: (maxBytes) => MemoryBlossomCache(maxBytes: maxBytes),
   );
 
   group('MemoryBlossomCache', () {
