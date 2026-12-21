@@ -69,7 +69,8 @@ class SembastBlossomCache extends BlossomCache {
   ///
   /// A file without a descriptor, a descriptor without a file, and a file
   /// whose size is not the one of its descriptor, left behind by a crash or
-  /// by the system clearing [directory], are dropped here.
+  /// by the system clearing [directory], are dropped here. A file the system
+  /// refuses to delete stays, and the next open tries again.
   ///
   /// The database of a `FileBlossomCache` of blossom_cache 0.5.1, at
   /// `<path>/meta.db`, opens here unchanged with `<path>/blobs` as
@@ -306,7 +307,10 @@ class SembastBlossomCache extends BlossomCache {
       if (size != null && await entity.length() == size) {
         kept.add(name);
       } else if (_keyPattern.hasMatch(name) || name.endsWith(_partSuffix)) {
-        await _deleteIfExists(entity);
+        // Without a descriptor it is never served: the next open tries again.
+        try {
+          await entity.delete();
+        } on FileSystemException catch (_) {}
       }
     }
     for (final MapEntry(:key, :value) in records.entries) {

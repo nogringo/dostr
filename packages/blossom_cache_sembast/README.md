@@ -55,7 +55,7 @@ final cache = await SembastBlossomCache.open(
 ## Semantics
 
 - The descriptors go in the store named `storeName`, `blossom_meta` by default. The other stores of the database are left untouched, so the cache can share the app's database.
-- The directory belongs to the cache. On open, the cache deletes there every file named like a sha256 it has no descriptor for, and every leftover `.tmp` file. Other files are left alone.
+- The directory belongs to the cache. On open, the cache deletes there every file named like a sha256 it has no descriptor for, and every leftover `.tmp` file. Other files are left alone. A file the system refuses to delete stays, unused, and the next open tries again.
 - Also on open, the cache drops a descriptor whose file is missing or does not have its size, as after a crash or after the system cleared the directory.
 - `putStream` writes the chunks to a `.tmp` file as they arrive and hashes them on the way, then moves the file in once the hash is checked. `getStream` reads a range straight from the file, which opens once the stream is listened to: a blob deleted or evicted before then ends the stream with a `PathNotFoundException`.
 - When the system refuses to delete a file, its blob stays whole and `delete` throws the `FileSystemException`. `deleteUnpinned` and `clearAllLocalData` remove all the other blobs first, then throw it.

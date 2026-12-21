@@ -213,6 +213,33 @@ void main() {
       },
     );
 
+    test(
+      'opens with the files it cannot delete, and deletes them on a later open',
+      () async {
+        final cache = await _create();
+        await cache.put(_hello);
+        final orphan = sha256Hex(Uint8List.fromList('orphan'.codeUnits));
+        await _file(orphan).writeAsString('orphan');
+        await _file('0123abcd.tmp').writeAsString('he');
+        // A directory without write permission refuses to delete its files.
+        await Process.run('chmod', ['555', _blobs]);
+        addTearDown(() => Process.run('chmod', ['755', _blobs]));
+
+        final reopened = await _reopen();
+
+        expect(await _shas(reopened), {_helloSha});
+        expect(await reopened.get(_helloSha), _hello);
+        expect(await reopened.get(orphan), isNull);
+        expect(await reopened.usage(), 5);
+        expect(await _files(), {_helloSha, orphan, '0123abcd.tmp'});
+
+        await Process.run('chmod', ['755', _blobs]);
+        await _reopen();
+        expect(await _files(), {_helloSha});
+      },
+      testOn: 'posix',
+    );
+
     test('writes the file again for a blob whose file is gone', () async {
       final cache = await _create();
       await cache.put(_hello, type: 'text/plain', pinBy: 'chat');
