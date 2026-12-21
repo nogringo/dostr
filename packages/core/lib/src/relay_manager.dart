@@ -357,7 +357,7 @@ final class RelayManager {
       case NostrMessageRawType.closed:
         final eventJson = nostrMsg.otherData;
         final String id = eventJson[1];
-        final closedMsg = _stringAt(eventJson, 2);
+        final closedMsg = _closedReason(eventJson);
         logger.fine(
           () => "CLOSED from ${connection.url} for $id: ${closedMsg ?? ''}",
         );
@@ -387,6 +387,11 @@ final class RelayManager {
       index < message.length && message[index] is String
       ? message[index]
       : null;
+
+  /// strfry writes "ERROR: " before each reason, which hides its NIP-01 prefix:
+  /// https://github.com/hoytech/strfry/issues/270
+  static String? _closedReason(List<dynamic> message) =>
+      _stringAt(message, 2)?.replaceFirst(RegExp('^ERROR: '), '');
 
   /// Closes every connection to [url], anonymous or bound, and forgets them.
   Future<void> closeConnectionsTo(RelayUrl url) async {

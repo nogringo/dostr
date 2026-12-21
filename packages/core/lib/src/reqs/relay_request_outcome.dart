@@ -37,7 +37,8 @@ class RelayRequestOutcome {
   /// what the relay did with the request
   final RelayRequestStatus status;
 
-  /// the message of the relay's CLOSED, as it sent it
+  /// the message of the relay's CLOSED, without the `ERROR: ` that strfry
+  /// writes before it
   final String? message;
 
   /// what kept the request from being sent, for [RelayRequestStatus.notSent]

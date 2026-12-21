@@ -82,6 +82,43 @@ void main() {
       );
     }
 
+    group('"ERROR: " before the reason of a CLOSED, as strfry sends it,', () {
+      const reason = 'auth-required: requested filter requires authentication';
+      late MockRelay relay;
+
+      setUp(() async {
+        relay = await startRelay();
+        relay.events.add(signedEvent(createdAt: 1));
+        relay.onMessage = (client, message) {
+          if (message[0] != 'REQ' || client.authenticatedAs != null) {
+            return false;
+          }
+          client.send(['CLOSED', message[1], 'ERROR: $reason']);
+          return true;
+        };
+      });
+
+      test('does not keep the REQ from moving to a bound connection', () async {
+        final req = reqs.req(
+          relays: {relay.url: notes},
+          auth: AuthPolicy.allow(fakeAccount(alice)),
+        );
+
+        expect(await req.events.toList(), hasLength(1));
+        expect((await req.done)[relay.url]!.status, RelayRequestStatus.eose);
+        expect(relay.clients.last.authenticatedAs, alice);
+      });
+
+      test('is left out of the outcome', () async {
+        final outcomes = await reqs
+            .req(relays: {relay.url: notes}, auth: const AuthPolicy.never())
+            .done;
+
+        expect(outcomes[relay.url]!.status, RelayRequestStatus.closed);
+        expect(outcomes[relay.url]!.message, reason);
+      });
+    });
+
     for (final (name, policy) in [
       ('allow', AuthPolicy.allow),
       ('require', AuthPolicy.require),
