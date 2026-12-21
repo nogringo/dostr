@@ -107,9 +107,14 @@ class QueuedPublish {
   /// started, or null if none has yet.
   final int? lastAttemptAt;
 
-  /// Wall-clock millis (since epoch) at which the worker should attempt this
-  /// record next. The periodic tick picks up records whose value is <= now.
+  /// Wall-clock millis (since epoch) at which the worker should next send the
+  /// event to the [relays] it owes. The periodic tick picks up records whose
+  /// value is <= now.
   final int nextAttemptAt;
+
+  /// Wall-clock millis (since epoch) at which the worker should next resolve
+  /// [pendingRelaySet], or null once it has none.
+  final int? nextResolutionAt;
 
   /// Wall-clock millis (since epoch) of the first time every relay in
   /// [relays] had accepted the event. Monotonic: once set, never cleared by
@@ -125,11 +130,10 @@ class QueuedPublish {
   /// Wall-clock millis (since epoch) when this record was first persisted.
   final int createdAt;
 
-  /// Override for the *next* attempt only: when non-null, the worker pushes
-  /// the event to exactly these relays, even if some of them already have
-  /// acks. Set by `PublishQueue.republish`; cleared by the attempt itself
-  /// once it runs. Existence is what makes a delivered entry eligible for one
-  /// more push without rewriting its history.
+  /// The relays `PublishQueue.republish` still pushes the event to, even if
+  /// some of them already have acks, or null. Each leaves once an attempt sent
+  /// it the event, whatever it answered. Existence is what makes a delivered
+  /// entry eligible for one more push without rewriting its history.
   final List<RelayUrl>? forcedRelays;
 
   /// Id of the newest version of this replaceable or addressable event when
@@ -150,9 +154,10 @@ class QueuedPublish {
   /// it, or `null`.
   final String? deletedBy;
 
-  /// Pushes `republish` queued in this run, so that an attempt consumes only
-  /// the push it sent. Not stored: no attempt outlives the process.
-  final int _pushes;
+  /// The last push `republish` queued to each relay in this run, so that an
+  /// attempt consumes only the pushes it sent. Not stored: no attempt outlives
+  /// the process.
+  final Map<RelayUrl, int> _pushes;
 
   QueuedPublish._({
     required this.id,
@@ -172,6 +177,7 @@ class QueuedPublish {
     required this.firstAttemptAt,
     required this.lastAttemptAt,
     required this.nextAttemptAt,
+    required this.nextResolutionAt,
     required this.deliveredAt,
     required this.failedAt,
     required this.createdAt,
@@ -180,7 +186,7 @@ class QueuedPublish {
     required this.supersededAt,
     required this.cancelledAt,
     required this.deletedBy,
-    required int pushes,
+    required Map<RelayUrl, int> pushes,
   }) : relays = _FrozenList.of(relays),
        ackedRelays = _FrozenList.of(ackedRelays),
        lastErrors = _FrozenMap.of(lastErrors),
@@ -190,7 +196,7 @@ class QueuedPublish {
        forcedRelays = forcedRelays == null
            ? null
            : _FrozenList.of(forcedRelays),
-       _pushes = pushes;
+       _pushes = _FrozenMap.of(pushes);
 
   /// The key that identifies this record in its store.
   String get key => keyFor(eventId: id, account: account);
@@ -256,6 +262,7 @@ QueuedPublish newQueuedPublish(
   firstAttemptAt: null,
   lastAttemptAt: null,
   nextAttemptAt: now,
+  nextResolutionAt: pendingRelaySet == null ? null : now,
   deliveredAt: null,
   failedAt: null,
   createdAt: now,
@@ -264,7 +271,7 @@ QueuedPublish newQueuedPublish(
   supersededAt: null,
   cancelledAt: null,
   deletedBy: null,
-  pushes: 0,
+  pushes: const {},
 );
 
 /// Inverse of [QueuedPublishInternals.toMap]. Reads the records of
@@ -291,6 +298,10 @@ QueuedPublish queuedPublishFromMap(Map<String, Object?> map) {
     firstAttemptAt: map['firstAttemptAt'] as int?,
     lastAttemptAt: map['lastAttemptAt'] as int?,
     nextAttemptAt: map['nextAttemptAt'] as int,
+    // Up to 0.1.0, nextAttemptAt was the date of both.
+    nextResolutionAt: map['pendingRelaySet'] == null
+        ? null
+        : (map['nextResolutionAt'] ?? map['nextAttemptAt']) as int,
     deliveredAt: map['deliveredAt'] as int?,
     failedAt: map['failedAt'] as int?,
     createdAt: map['createdAt'] as int,
@@ -301,7 +312,7 @@ QueuedPublish queuedPublishFromMap(Map<String, Object?> map) {
     supersededAt: map['supersededAt'] as int?,
     cancelledAt: map['cancelledAt'] as int?,
     deletedBy: map['deletedBy'] as String?,
-    pushes: 0,
+    pushes: const {},
   );
 }
 
@@ -317,15 +328,24 @@ Map<RelayUrl, T> _relayMap<T>(Object? map) => {
 
 /// What only the queue does with a record.
 extension QueuedPublishInternals on QueuedPublish {
-  /// Pushes `republish` queued on the record in this run.
-  int get pushes => _pushes;
+  /// The last push `republish` queued to each relay in this run.
+  Map<RelayUrl, int> get pushes => _pushes;
+
+  /// Whether an attempt has relays to send the event to, or a status to
+  /// settle. Otherwise the record only has its relay set to resolve.
+  bool get toAttempt =>
+      pendingRelaySet == null ||
+      forcedRelays != null ||
+      remainingRelays.isNotEmpty;
 
   /// Returns a copy of this record with the given fields replaced.
   ///
   /// Use `clearDelivered: true` to force-clear [QueuedPublish.deliveredAt]
   /// (`null` arg alone is ambiguous with "leave as-is" for nullable fields).
-  /// Same idea for `clearFailed`, `clearForcedRelays`, `clearPendingRelaySet`
-  /// and `clearResolutionError`. `clearSuperseded` clears
+  /// Same idea for `clearFailed`, `clearForcedRelays` and
+  /// `clearResolutionError`. `clearPendingRelaySet` clears
+  /// [QueuedPublish.pendingRelaySet] and [QueuedPublish.nextResolutionAt],
+  /// `clearSuperseded`
   /// [QueuedPublish.supersededBy] and [QueuedPublish.supersededAt], and
   /// `clearCancelled` [QueuedPublish.cancelledAt] and
   /// [QueuedPublish.deletedBy].
@@ -344,6 +364,7 @@ extension QueuedPublishInternals on QueuedPublish {
     int? firstAttemptAt,
     int? lastAttemptAt,
     int? nextAttemptAt,
+    int? nextResolutionAt,
     int? deliveredAt,
     int? failedAt,
     List<RelayUrl>? forcedRelays,
@@ -351,7 +372,7 @@ extension QueuedPublishInternals on QueuedPublish {
     int? supersededAt,
     int? cancelledAt,
     String? deletedBy,
-    int? pushes,
+    Map<RelayUrl, int>? pushes,
     bool clearDelivered = false,
     bool clearFailed = false,
     bool clearForcedRelays = false,
@@ -382,6 +403,9 @@ extension QueuedPublishInternals on QueuedPublish {
       firstAttemptAt: firstAttemptAt ?? this.firstAttemptAt,
       lastAttemptAt: lastAttemptAt ?? this.lastAttemptAt,
       nextAttemptAt: nextAttemptAt ?? this.nextAttemptAt,
+      nextResolutionAt: clearPendingRelaySet
+          ? null
+          : (nextResolutionAt ?? this.nextResolutionAt),
       deliveredAt: clearDelivered ? null : (deliveredAt ?? this.deliveredAt),
       failedAt: clearFailed ? null : (failedAt ?? this.failedAt),
       createdAt: createdAt,
@@ -420,6 +444,7 @@ extension QueuedPublishInternals on QueuedPublish {
       'firstAttemptAt': firstAttemptAt,
       'lastAttemptAt': lastAttemptAt,
       'nextAttemptAt': nextAttemptAt,
+      'nextResolutionAt': nextResolutionAt,
       'deliveredAt': deliveredAt,
       'failedAt': failedAt,
       'createdAt': createdAt,

@@ -124,12 +124,17 @@ class QueueStore {
     return next;
   });
 
-  /// What the newer versions of [record] do with the relays it owes. Always
-  /// [Coverage.none] for a record that is not pending or has a push queued by
-  /// `republish`. Reads the summaries in memory: call it once they are
-  /// loaded.
-  Coverage coverage(QueuedPublish record) =>
-      _coverage(record, _newerVersions(record));
+  /// What the newer versions of [record] do with the relays it owes, those
+  /// its relay set still to resolve gives left out if [knownRelaysOnly].
+  /// Always [Coverage.none] for a record that is not pending or has a push
+  /// queued by `republish`. Reads the summaries in memory: call it once they
+  /// are loaded.
+  Coverage coverage(QueuedPublish record, {bool knownRelaysOnly = false}) =>
+      _coverage(
+        record,
+        _newerVersions(record),
+        knownRelaysOnly: knownRelaysOnly,
+      );
 
   /// Marks the record at [key] superseded at [now] if newer versions hold
   /// every relay it owes.
@@ -159,8 +164,12 @@ class QueueStore {
 
   /// A relay set still to resolve is only covered by a pending newer version
   /// that has the same set to resolve.
-  Coverage _coverage(QueuedPublish record, List<RecordSummary> newer) {
-    final set = record.pendingRelaySet;
+  Coverage _coverage(
+    QueuedPublish record,
+    List<RecordSummary> newer, {
+    bool knownRelaysOnly = false,
+  }) {
+    final set = knownRelaysOnly ? null : record.pendingRelaySet;
     final owed = record.remainingRelays;
     if (newer.isEmpty ||
         record.status != QueuedPublishStatus.pending ||
@@ -289,20 +298,28 @@ class QueueStore {
   Future<void> deleteAll() =>
       _serialized(() => _remove([..._summaries.keys, ..._unreadable]));
 
-  /// Records eligible for an attempt right now: either still pending (relay
-  /// set unresolved included), or terminal but carrying a
-  /// [QueuedPublish.forcedRelays] override that hasn't been consumed yet.
-  /// Sorted in the order they were queued. A record due further ahead than
-  /// [longestWait] is due now, see [waitOver].
-  Future<List<QueuedPublish>> findDue({
-    required int now,
-    required Duration longestWait,
-  }) async {
+  /// The records due right now, in the order they were queued: those to
+  /// attempt, pending or terminal but carrying a [QueuedPublish.forcedRelays]
+  /// override that hasn't been consumed yet, and those whose relay set is to
+  /// resolve. A record due further ahead than [longestWait] is due now, see
+  /// [waitOver].
+  Future<({List<QueuedPublish> toAttempt, List<QueuedPublish> toResolve})>
+  findDue({required int now, required Duration longestWait}) async {
     await _ensureLoaded();
-    return _recordsInQueueOrder([
-      for (final record in _active.values)
-        if (waitOver(record.nextAttemptAt, now, longestWait)) record,
-    ]);
+    return (
+      toAttempt: _recordsInQueueOrder([
+        for (final record in _active.values)
+          if (record.toAttempt &&
+              waitOver(record.nextAttemptAt, now, longestWait))
+            record,
+      ]),
+      toResolve: _recordsInQueueOrder([
+        for (final record in _active.values)
+          if (record.nextResolutionAt case final end?
+              when waitOver(end, now, longestWait))
+            record,
+      ]),
+    );
   }
 
   /// Every record, those not to send read again from the backend.

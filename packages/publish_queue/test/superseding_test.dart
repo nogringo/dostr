@@ -449,6 +449,37 @@ void main() {
     await queue.dispose();
   });
 
+  test(
+    'the known relays of an unresolved version wait for a newer one',
+    () async {
+      fake.fail('wss://a');
+      final queue = newQueue(
+        relayListFn: (_, _) async => const UrlListLookup.unavailable('offline'),
+      );
+      final v1 = _version(createdAt: 100);
+      final v2 = _version(createdAt: 200);
+
+      await queue.publish(v2, relaySet: _relays);
+      await queue.publish(v1, relaySet: UrlSet.outbox(v1.pubkey));
+      await queue.publish(v1, relaySet: _relays);
+      await waitFor(queue, v1.id, (r) => r.resolutionAttempts >= 2);
+      await waitFor(queue, v2.id, (r) => r.attempts >= 2);
+      expect(pushesOf(v1), 0);
+
+      fake.ack('wss://a');
+      await waitFor(
+        queue,
+        v2.id,
+        (r) => r.status == QueuedPublishStatus.delivered,
+      );
+      await Future.delayed(const Duration(milliseconds: 20));
+      expect(pushesOf(v1), 0);
+      expect((await queue.get(v1.id))!.status, QueuedPublishStatus.pending);
+
+      await queue.dispose();
+    },
+  );
+
   test('a newer version refused for good does not cover the relay', () async {
     fake.refuse('wss://a', message: 'invalid: bad tag');
     final queue = newQueue();

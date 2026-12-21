@@ -173,6 +173,247 @@ void main() {
       await queue.dispose();
     });
 
+    group('while the lookup does not conclude', () {
+      late FakePublisher fake;
+      late FakeRelayLists lists;
+      late PublishQueue queue;
+      final event = makeEvent();
+
+      List<List<String>> relaysOfCalls() => [
+        for (final call in fake.calls) call.relays,
+      ];
+
+      Future<void> settle() => Future.delayed(const Duration(milliseconds: 30));
+
+      setUp(() {
+        fake = FakePublisher()..ackAll(['wss://known', 'wss://found']);
+        lists = FakeRelayLists();
+        queue = PublishQueue(
+          publishFn: fake.fn,
+          relayListFn: lists.fn,
+          store: store,
+          initialBackoff: const Duration(hours: 1),
+          maxBackoff: const Duration(hours: 1),
+        );
+      });
+      tearDown(() => queue.dispose());
+
+      test('relays added after the set get the event at once', () async {
+        lists
+          ..gate = Completer<void>()
+          ..set(
+            'p',
+            UrlListKind.private,
+            const UrlListLookup.found(['wss://known', 'wss://found']),
+          );
+        await queue.publish(event, relaySet: const UrlSet.private('p'));
+        await queue.publish(
+          event,
+          relaySet: const UrlSet.explicit(['wss://known']),
+        );
+        final sent = await waitFor(
+          queue,
+          event.id,
+          (r) => r.ackedRelays.isNotEmpty,
+        );
+        expect(sent.ackedRelays, ['wss://known']);
+        expect(sent.status, QueuedPublishStatus.pending);
+        expect(sent.deliveredAt, isNull);
+        expect(sent.pendingRelaySet, const UrlSet.private('p'));
+
+        lists.gate!.complete();
+        final delivered = await waitFor(
+          queue,
+          event.id,
+          (r) => r.status == QueuedPublishStatus.delivered,
+        );
+        expect(delivered.relays, ['wss://known', 'wss://found']);
+        expect(relaysOfCalls(), [
+          ['wss://known'],
+          ['wss://found'],
+        ]);
+        expect(lists.calls, ['private|p']);
+      });
+
+      test('relays added before the set are tried again at once', () async {
+        fake.refuse('wss://known', message: 'rate-limited: slow down');
+        await queue.publish(
+          event,
+          relaySet: const UrlSet.explicit(['wss://known']),
+        );
+        await waitFor(queue, event.id, (r) => r.attempts == 1);
+
+        fake.ack('wss://known');
+        lists.gate = Completer<void>();
+        await queue.publish(event, relaySet: const UrlSet.private('p'));
+        final sent = await waitFor(
+          queue,
+          event.id,
+          (r) => r.ackedRelays.isNotEmpty,
+        );
+        expect(sent.pendingRelaySet, const UrlSet.private('p'));
+      });
+
+      test('republish pushes to its relay at once', () async {
+        lists.gate = Completer<void>();
+        await queue.publish(event, relaySet: const UrlSet.private('p'));
+        await queue.republish(event.id, relay: 'wss://known');
+        final sent = await waitFor(
+          queue,
+          event.id,
+          (r) => r.ackedRelays.isNotEmpty,
+        );
+        expect(sent.forcedRelays, isNull);
+        expect(sent.status, QueuedPublishStatus.pending);
+      });
+
+      test('what is sent meanwhile leaves its backoff as is', () async {
+        await queue.publish(event, relaySet: const UrlSet.private('p'));
+        final waiting = await waitFor(
+          queue,
+          event.id,
+          (r) => r.resolutionAttempts == 1,
+        );
+
+        await queue.publish(
+          event,
+          relaySet: const UrlSet.explicit(['wss://known']),
+        );
+        final sent = await waitFor(
+          queue,
+          event.id,
+          (r) => r.ackedRelays.isNotEmpty,
+        );
+        await queue.retryNow();
+        await settle();
+        expect(sent.nextResolutionAt, waiting.nextResolutionAt);
+        expect(lists.calls, ['private|p']);
+        expect(relaysOfCalls(), [
+          ['wss://known'],
+        ]);
+      });
+
+      test('an unavailable lookup leaves the backoff of the relays', () async {
+        fake.fail('wss://known');
+        lists.gate = Completer<void>();
+        await queue.publish(
+          event,
+          relaySet: const UrlSet.explicit(['wss://known']),
+        );
+        await queue.publish(event, relaySet: const UrlSet.private('p'));
+        await settle();
+        final failed = (await queue.get(event.id))!;
+        expect(failed.lastErrors, isNotEmpty);
+        fake.calls.clear();
+
+        lists.gate!.complete();
+        final record = await waitFor(
+          queue,
+          event.id,
+          (r) => r.resolutionAttempts == 1,
+        );
+        expect(record.nextAttemptAt, failed.nextAttemptAt);
+        await queue.retryNow();
+        await settle();
+        expect(fake.calls, isEmpty);
+      });
+
+      test('the relays found start over from the first backoff', () async {
+        fake
+          ..fail('wss://known')
+          ..fail('wss://found');
+        lists
+          ..gate = Completer<void>()
+          ..set(
+            'p',
+            UrlListKind.private,
+            const UrlListLookup.found(['wss://found']),
+          );
+        await queue.publish(event, relaySet: const UrlSet.private('p'));
+        await queue.publish(
+          event,
+          relaySet: const UrlSet.explicit(['wss://known']),
+        );
+        await waitFor(queue, event.id, (r) => r.onlineFailures == 1);
+
+        lists.gate!.complete();
+        final record = await waitFor(
+          queue,
+          event.id,
+          (r) => r.lastErrors.length == 2,
+        );
+        expect(record.onlineFailures, 1);
+      });
+
+      test('a relay being sent to is not asked again once it ends', () async {
+        lists
+          ..gate = Completer<void>()
+          ..set(
+            'p',
+            UrlListKind.private,
+            const UrlListLookup.found(['wss://found']),
+          );
+        final silent = fake.gate = Completer();
+        await queue.publish(event, relaySet: const UrlSet.private('p'));
+        await queue.publish(
+          event,
+          relaySet: const UrlSet.explicit(['wss://silent']),
+        );
+        await settle();
+        fake.gate = null;
+
+        lists.gate!.complete();
+        await waitFor(queue, event.id, (r) => r.ackedRelays.isNotEmpty);
+        silent.complete(const {});
+        await settle();
+        expect(relaysOfCalls(), [
+          ['wss://silent'],
+          ['wss://found'],
+        ]);
+      });
+
+      test('another set is looked up at once', () async {
+        lists.gate = Completer<void>();
+        await queue.publish(event, relaySet: const UrlSet.private('p'));
+        await settle();
+        await queue.cancel(event.id);
+
+        lists
+          ..gate = null
+          ..set(
+            'p',
+            UrlListKind.outbox,
+            const UrlListLookup.found(['wss://found']),
+          );
+        await queue.publish(event, relaySet: const UrlSet.outbox('p'));
+        await waitFor(
+          queue,
+          event.id,
+          (r) => r.status == QueuedPublishStatus.delivered,
+        );
+      });
+
+      test('the known relays all settled, the record stays pending', () async {
+        fake.refuse('wss://known', message: 'blocked: banned');
+        await queue.publish(event, relaySet: const UrlSet.private('p'));
+        await queue.publish(
+          event,
+          relaySet: const UrlSet.explicit(['wss://known']),
+        );
+        final refused = await waitFor(
+          queue,
+          event.id,
+          (r) => r.terminalErrors.isNotEmpty,
+        );
+        expect(refused.status, QueuedPublishStatus.pending);
+        expect(refused.failedAt, isNull);
+        await queue.retryNow();
+        await settle();
+        expect((await queue.get(event.id))!.failedAt, isNull);
+        expect(fake.calls, hasLength(1));
+      });
+    });
+
     test('an unresolved set survives a restart', () async {
       final fake = FakePublisher()..ack('wss://w');
       final first = queueFor(fake, FakeRelayLists());

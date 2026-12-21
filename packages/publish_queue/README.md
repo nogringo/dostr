@@ -216,7 +216,7 @@ caller.publish(event, relaySet)
   newer versions of the event?           ────►  wait while headed to its relays, superseded once held
         │
         ▼
-  resolve pendingRelaySet (once)         ────►  retry with backoff while unavailable
+  resolve pendingRelaySet (once)         ────►  retry with backoff while unavailable, known relays go on
         │
         ▼
   wait for a publish slot                ────►  maxConcurrentPublishes, oldest entry first

@@ -14,9 +14,9 @@ A stored record the queue cannot read, such as one a newer version of this packa
 
 Persists `event` and schedules an immediate attempt to the relays of `relaySet` (see [Relay sets](#relay-sets)). `event` must be signed: the queue never signs, and `publish` throws an `ArgumentError` on an unsigned event. It throws an `ArgumentError` too on an ephemeral event (kind 20000 to 29999), which relays do not keep for later, and on an event past its NIP-40 `expiration`. URLs are normalized as `RelayUrl.tryParse` does, and those that are not ws or wss urls are dropped. `publish` never waits on the network. A set that needs no lookup and holds no relay throws an `ArgumentError`.
 
-Records are keyed by the pair `(event.id, account)`. If a record with the same pair already exists, the relay lists are merged: `deliveredAt` is kept if every relay in the merged list has already acked, otherwise the entry goes back to pending so the missing relays get the event. A relay set that needs a lookup is merged the same way once it resolves. Either way the entry is attempted right away and its backoff starts over, and the relays it cut off for staying unreachable are tried again from the first round. The same event queued under a different `account` is a separate record.
+Records are keyed by the pair `(event.id, account)`. If a record with the same pair already exists, the relay lists are merged: `deliveredAt` is kept if every relay in the merged list has already acked, otherwise the entry goes back to pending so the missing relays get the event. A relay set that needs a lookup is merged the same way once it resolves. Either way the entry is attempted right away and its backoff starts over (that of its lookup only when the new set needs one), and the relays it cut off for staying unreachable are tried again from the first round. The same event queued under a different `account` is a separate record.
 
-An attempt in flight does not hold the relays added meanwhile up: they get the event at once, in an attempt of their own. Only the relays it is sending to wait for it to end, and are tried again right after if the entry still owes them the event. `republish` works the same way: the relays an attempt is sending to get its push once that attempt ends.
+An attempt in flight does not hold the relays added meanwhile up: they get the event at once, in an attempt of their own. Only the relays it is sending to wait for it to end, and are tried again right after if the entry still owes them the event. `republish` works the same way: the relays an attempt is sending to get its push once that attempt ends. A relay set still to resolve does not hold the relays already known up either, see [Relay sets](#relay-sets).
 
 A NIP-09 deletion request cancels the pending entries of the events it deletes, see [Deletion requests](#deletion-requests).
 
@@ -28,7 +28,7 @@ The [README](../README.md#relay-sets) lists the forms of `UrlSet`. Every leaf re
 
 The lookups go through the `relayListFn` you pass, usually `fetcherUrlListFn` of [`dostr_fetchers`](https://pub.dev/packages/dostr_fetchers), which reads the lists from the account's write relays and a few indexers, with its cache. Pass it a `PrivateRelaysFetcher` as `privateRelays` to resolve `UrlSet.private`: the list is encrypted to its owner, so a lookup for an account without a signer here is unavailable and retried. Without a `relayListFn`, only sets that need no lookup are accepted.
 
-The set is persisted with the entry, which stays `pending` with an empty `relays` list and a non-null `pendingRelaySet`. The worker resolves it on its next attempt and, **the first time every lookup concludes**, freezes the result into `relays` and clears `pendingRelaySet`. Later retries push to those frozen relays and never look the lists up again. A set that needs no lookup is resolved at enqueue time.
+The set is persisted with the entry, which stays `pending` with a non-null `pendingRelaySet`, and an empty `relays` list if it is new. The worker resolves it right away and, **the first time every lookup concludes**, freezes the result into `relays` and clears `pendingRelaySet`. Later retries push to those frozen relays and never look the lists up again. A set that needs no lookup is resolved at enqueue time.
 
 Each lookup ends in one of three states:
 
@@ -36,9 +36,11 @@ Each lookup ends in one of three states:
  - **not found**: relays answered and none holds the list. It counts as an empty list.
  - **unavailable**: no relay answered, or the list could not be decrypted. Whether the list exists is unknown.
 
-If any lookup the result depends on is unavailable, nothing is frozen: the entry records `resolutionError`, increments `resolutionAttempts` and retries with backoff. This matters for `fallback`: an offline lookup never falls through to the next set, so going offline cannot lock an entry onto its fallback relays.
+If any lookup the result depends on is unavailable, nothing is frozen: the entry records `resolutionError`, increments `resolutionAttempts` and looks it up again with backoff, at `nextResolutionAt`. This matters for `fallback`: an offline lookup never falls through to the next set, so going offline cannot lock an entry onto its fallback relays.
 
-If the whole set resolves to no relay, the entry becomes `failed` with `resolutionError: 'relay set resolved to no relay'`. Calling `publish` again with a set queues a new resolution on the same entry.
+The relays the entry already knows, from an earlier `publish` or a `republish`, do not wait for the lookups: they get the event at once, and are retried at `nextAttemptAt` with a backoff of their own. The entry stays `pending` until its set resolves, even once they all accepted the event. The relays the set adds then get the event at once, and the backoff of the entry starts over.
+
+If the whole set resolves to no relay and the entry knows none, it becomes `failed` with `resolutionError: 'relay set resolved to no relay'`. Calling `publish` again with a set queues a new resolution on the same entry.
 
 The queue never times a lookup out as a whole, so a remote signer (NIP-46, NIP-55) can wait for the user's approval as long as it takes: bound the network part in the fetchers. `dispose` does not wait for such a lookup: the resolution is abandoned without writing and starts over on the next run. Once frozen, private relays are stored in plain text in the queue's database.
 
@@ -50,7 +52,7 @@ Relays keep only the latest version of a replaceable (kind 0, 3, 10000-19999) or
  - Once they hold every relay it owes, it becomes `QueuedPublishStatus.superseded`: it is no longer retried, `supersededBy` holds the id of the newest version, and it leaves `watchPending()` but stays in `listAll()`.
  - Otherwise it goes to all its relays: those that also get a newer version keep the newer one.
 
-A newer version counts on the relays that acked it, and on those it is still being sent to while it is pending: a relay that refused it for good, or that a cancelled or removed version never reached, does not count. So an older version waiting on a newer one goes out once that one is cancelled, removed or refused for good. A relay set still to resolve only counts for the same set still to resolve, and an older version waiting on it does not look its lists up meanwhile.
+A newer version counts on the relays that acked it, and on those it is still being sent to while it is pending: a relay that refused it for good, or that a cancelled or removed version never reached, does not count. So an older version waiting on a newer one goes out once that one is cancelled, removed or refused for good. A relay set still to resolve only counts for the same set still to resolve, and an older version waiting on it does not look its lists up meanwhile. The relays an older version already knows are weighed without its set still to resolve: it is not sent to them while newer versions hold or are headed to them all.
 
 This spans every `account` label, since relays do not care which local account queued a version. It holds for a version older than one already in the store too: queued after newer versions that hold all its relays, it is stored superseded and never sent. Older versions that were already delivered or failed keep their status. `publish` reopens a superseded record, and `republish` still forces one push of it, which stays superseded.
 
@@ -94,7 +96,7 @@ The queue only cuts a relay off while the device is online, so it has to tell a 
  - **offline** when it was not online and the online signal said so when it started or when it ended;
  - neither otherwise.
 
-Only online attempts count towards the dead relay cutoff. An offline attempt is retried after `initialBackoff` without growing the backoff, so everything goes out shortly after the network is back. The backoff grows with the other attempts that leave relays owed, and starts over when `publish` queues the entry again or `republish` gives it a new relay.
+Only online attempts count towards the dead relay cutoff. An offline attempt is retried after `initialBackoff` without growing the backoff, so everything goes out shortly after the network is back. The backoff grows with the other attempts that leave relays owed, and starts over when `publish` queues the entry again, or when `republish` or its relay set gives it a new relay.
 
 The online signal depends on how the queue was built:
 
@@ -124,7 +126,7 @@ Forces an immediate scan of due entries, bypassing the online check. It also tri
 
 ## `republish(id, {String? account, String? relay})`
 
-`ackedRelays` and `deliveredAt` are monotonic. `republish` never rewrites the past; it queues a one-shot push via a transient `forcedRelays` override that the next attempt consumes. It returns `null` if no such record exists.
+`ackedRelays` and `deliveredAt` are monotonic. `republish` never rewrites the past; it queues a one-shot push via a transient `forcedRelays` override that the next attempt consumes. Calls made before that add up: each relay gets one push. It returns `null` if no such record exists.
 
  - `republish(id)`: schedules an immediate push to **every** relay in the entry's `relays` list, including those that already acked. Useful when you suspect a relay dropped your event. Acks and `deliveredAt` are kept regardless of the new attempt's outcome.
  - `republish(id, relay: r)`: pushes to that relay, along with the relays the entry still owes if it is pending. If `r` is new to the entry, it joins the target list, the entry goes back to pending until `r` acks and its backoff starts over. If `r` was already there, the historical state is kept. A `relay` that is not a ws or wss url throws an `ArgumentError`.

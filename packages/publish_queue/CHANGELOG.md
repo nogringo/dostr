@@ -1,6 +1,8 @@
 ## 0.1.1
 
  - A relay that `publish` or `republish` adds to an entry gets the event at once, where it waited for the attempt in flight to end: up to `publishTimeout`, 10 seconds by default, when another relay of the entry was silent. Only the relays that attempt is sending to are asked again once it ends.
+ - The relays an entry already knows get the event at once while its relay set is still to resolve, where they waited for every lookup to conclude, as long as a signer needs or a list stays unavailable. The lookups are retried on a backoff of their own, at `QueuedPublish.nextResolutionAt`, and `nextAttemptAt` is only the date of the next send.
+ - `republish(id, relay: r)` adds `r` to the push not sent yet, where it replaced it: of two calls in a row, the first relay never got its push.
  - An attempt that leaves none of its relays owed no longer grows the backoff of the entry, and an attempt no longer brings back the unreachable rounds of a relay that answered while it ran.
 
 ## 0.1.0

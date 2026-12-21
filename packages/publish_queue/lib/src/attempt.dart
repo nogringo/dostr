@@ -7,10 +7,10 @@ import 'unreachable_relays.dart';
 
 /// What one attempt at a record found, relay by relay.
 final class Attempt {
-  /// The [QueuedPublishInternals.pushes] of the record when this attempt took
-  /// the push `PublishQueue.republish` queued, or null when there was none.
-  /// The attempt consumes that push for the relays it [sent] the event to.
-  final int? push;
+  /// The [QueuedPublishInternals.pushes] of the record when this attempt
+  /// started. It consumes those to the relays it [sent] the event to, not one
+  /// `PublishQueue.republish` queued since.
+  final Map<RelayUrl, int> pushes;
 
   /// The relays the record still owed when the attempt started, save those
   /// another attempt was sending it to.
@@ -19,8 +19,8 @@ final class Attempt {
   /// The owed relays left out while they wait out their backoff.
   final Map<RelayUrl, UnreachableRelay> waiting;
 
-  /// The relays the event was sent to: those of [push] and the owed relays
-  /// not [waiting].
+  /// The relays the event was sent to: those `PublishQueue.republish` forced
+  /// and the owed relays not [waiting].
   final List<RelayUrl> sent;
 
   final Map<RelayUrl, RelayPublishOutcome> outcomes;
@@ -39,7 +39,7 @@ final class Attempt {
   final int startedAt;
 
   const Attempt({
-    required this.push,
+    required this.pushes,
     required this.owed,
     required this.waiting,
     required this.sent,
@@ -137,8 +137,9 @@ QueuedPublish recordAttempt(
   errors.removeWhere((relay, _) => terminalErrors.containsKey(relay));
 
   final status = settledStatus(current.relays, acked, terminalErrors.keys);
-  final delivered = status == QueuedPublishStatus.delivered;
-  final failed = status == QueuedPublishStatus.failed;
+  final resolved = current.pendingRelaySet == null;
+  final delivered = resolved && status == QueuedPublishStatus.delivered;
+  final failed = resolved && status == QueuedPublishStatus.failed;
   final tried = attempt.sent.isNotEmpty;
   bool unsettled(RelayUrl relay) =>
       !acked.contains(relay) && !terminalErrors.containsKey(relay);
@@ -148,7 +149,7 @@ QueuedPublish recordAttempt(
       ? current.onlineFailures + 1
       : current.onlineFailures;
   final int? nextAttemptAt;
-  if (delivered || failed) {
+  if (status != QueuedPublishStatus.pending) {
     nextAttemptAt = attempt.startedAt;
   } else if (leftOwed) {
     final delay = attempt.offline ? initialBackoff : backoff(onlineFailures);
@@ -162,7 +163,8 @@ QueuedPublish recordAttempt(
   }
   final forcedLeft = [
     for (final relay in current.forcedRelays ?? const <RelayUrl>[])
-      if (attempt.push != current.pushes || !attempt.sent.contains(relay))
+      if (!attempt.sent.contains(relay) ||
+          attempt.pushes[relay] != current.pushes[relay])
         relay,
   ];
 
@@ -188,24 +190,29 @@ QueuedPublish recordAttempt(
 }
 
 /// [current] with the terminal timestamps its acks and refusals give, and
-/// the push taken at [push] consumed, or null when that changes nothing.
-QueuedPublish? settle(QueuedPublish current, int? push, int now) {
+/// without a push to no relay, or null when that changes nothing.
+QueuedPublish? settle(QueuedPublish current, int now) {
   final status = settledStatus(
     current.relays,
     current.ackedRelays,
     current.terminalErrors.keys,
   );
+  final resolved = current.pendingRelaySet == null;
   final setDelivered =
-      status == QueuedPublishStatus.delivered && current.deliveredAt == null;
+      resolved &&
+      status == QueuedPublishStatus.delivered &&
+      current.deliveredAt == null;
   final setFailed =
-      status == QueuedPublishStatus.failed && current.failedAt == null;
-  final consumed = current.forcedRelays != null && current.pushes == push;
-  if (!setDelivered && !setFailed && !consumed) return null;
+      resolved &&
+      status == QueuedPublishStatus.failed &&
+      current.failedAt == null;
+  final emptyPush = current.forcedRelays?.isEmpty ?? false;
+  if (!setDelivered && !setFailed && !emptyPush) return null;
   return current.copyWith(
     deliveredAt: setDelivered ? now : null,
     failedAt: setFailed ? now : null,
     clearFailed: setDelivered,
-    clearForcedRelays: consumed,
+    clearForcedRelays: emptyPush,
   );
 }
 

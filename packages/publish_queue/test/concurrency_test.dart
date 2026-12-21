@@ -205,6 +205,33 @@ void main() {
       expect((await queue.get(event.id))!.forcedRelays, isNull);
     });
 
+    test('a push to another relay leaves the one being sent as is', () async {
+      fake.gate = null;
+      fake.ackAll(['wss://a', 'wss://b']);
+      await queue.publish(
+        event,
+        relaySet: const UrlSet.explicit(['wss://a', 'wss://b']),
+      );
+      await waitFor(queue, event.id, (r) => r.deliveredAt != null);
+      fake.calls.clear();
+
+      silent = fake.gate = Completer();
+      await queue.republish(event.id, relay: 'wss://a');
+      await settle();
+      fake.gate = null;
+      await queue.republish(event.id, relay: 'wss://b');
+      await settle();
+      expect((await queue.get(event.id))!.forcedRelays, ['wss://a']);
+
+      silent.complete(const {});
+      await settle();
+      expect((await queue.get(event.id))!.forcedRelays, isNull);
+      expect(relaysOfCalls(), [
+        ['wss://a'],
+        ['wss://b'],
+      ]);
+    });
+
     test('asked again, it is retried once, not in a loop', () async {
       await publishParked(['wss://silent']);
       final first = silent;
@@ -257,6 +284,52 @@ void main() {
       expect(record.lastErrors, {dead: 'rate-limited: slow down'});
       expect(record.unreachableRounds, isEmpty);
     });
+  });
+
+  test('a republish adds to the push not sent yet', () async {
+    fake.gate = null;
+    fake.ackAll(['wss://a', 'wss://b', 'wss://c']);
+    final queue = newQueue();
+    final event = makeEvent();
+    await queue.publish(
+      event,
+      relaySet: const UrlSet.explicit(['wss://a', 'wss://b', 'wss://c']),
+    );
+    await waitFor(queue, event.id, (r) => r.deliveredAt != null);
+    fake.calls.clear();
+
+    await Future.wait([
+      queue.republish(event.id, relay: 'wss://a'),
+      queue.republish(event.id, relay: 'wss://b'),
+    ]);
+    await waitFor(queue, event.id, (r) => r.forcedRelays == null);
+    expect([
+      for (final call in fake.calls) ...call.relays,
+    ], unorderedEquals(['wss://a', 'wss://b']));
+
+    await queue.dispose();
+  });
+
+  test('a push queued again after a cancel is not lost', () async {
+    fake.gate = null;
+    fake.ack('wss://a');
+    final queue = newQueue();
+    final event = makeEvent();
+    await queue.publish(event, relaySet: const UrlSet.explicit(['wss://a']));
+    await waitFor(queue, event.id, (r) => r.deliveredAt != null);
+    fake.calls.clear();
+
+    final first = fake.gate = Completer();
+    await queue.republish(event.id, relay: 'wss://a');
+    await waitFor(queue, event.id, (_) => fake.calls.isNotEmpty);
+    fake.gate = null;
+    await queue.cancel(event.id);
+    await queue.republish(event.id, relay: 'wss://a');
+    first.complete(const {});
+    await waitFor(queue, event.id, (_) => fake.calls.length == 2);
+    await waitFor(queue, event.id, (r) => r.forcedRelays == null);
+
+    await queue.dispose();
   });
 
   test('a publish called before a clear is cleared with it', () async {

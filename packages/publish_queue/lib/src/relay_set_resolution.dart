@@ -29,7 +29,8 @@ Future<Resolution> resolveRelaySet(UrlSet set, UrlListFn? relayListFn) async {
 
 /// [current] once [set], its relay set still to resolve, resolved to
 /// [resolution] at [now]: its relays frozen, or a retry after [backoff] when
-/// a list was unavailable. Null when `publish` changed the set meanwhile.
+/// a list was unavailable. New relays are due at once, with the backoff of the
+/// record reset. Null when `publish` changed the set meanwhile.
 QueuedPublish? recordResolution(
   QueuedPublish current,
   UrlSet set,
@@ -43,10 +44,11 @@ QueuedPublish? recordResolution(
     return current.copyWith(
       resolutionAttempts: attempts,
       resolutionError: reason,
-      nextAttemptAt: now + backoff(attempts).inMilliseconds,
+      nextResolutionAt: now + backoff(attempts).inMilliseconds,
     );
   }
   final merged = relayUrls([...current.relays, ...resolution.urls]);
+  final grown = merged.any((relay) => !current.relays.contains(relay));
   final status = settledStatus(
     merged,
     current.ackedRelays,
@@ -60,7 +62,8 @@ QueuedPublish? recordResolution(
     resolutionAttempts: 0,
     resolutionError: merged.isEmpty ? 'relay set resolved to no relay' : null,
     clearResolutionError: merged.isNotEmpty,
-    nextAttemptAt: now,
+    onlineFailures: grown ? 0 : null,
+    nextAttemptAt: grown ? now : null,
     deliveredAt: delivered ? (current.deliveredAt ?? now) : null,
     clearDelivered: !delivered,
     failedAt: failed ? (current.failedAt ?? now) : null,

@@ -70,11 +70,14 @@ class PublishQueue {
   Timer? _tickTimer;
   StreamSubscription<bool>? _onlineSub;
 
-  /// The attempts in flight, which [dispose] waits for.
-  final Set<Future<void>> _attempts = {};
+  /// The attempts and resolutions in flight, which [dispose] waits for.
+  final Set<Future<void>> _running = {};
 
-  /// Keys of the records an attempt is preparing to send: it resolves their
-  /// relay set, waits for a publish slot, or picks their relays.
+  /// The relay sets being resolved, with the key of their record.
+  final Set<(String, UrlSet)> _resolving = {};
+
+  /// Keys of the records an attempt is preparing to send: it waits for a
+  /// publish slot, or picks their relays.
   final Set<String> _preparing = {};
 
   /// Keys asked for an attempt while one was preparing.
@@ -82,6 +85,9 @@ class PublishQueue {
 
   /// What is being sent of each record, by key.
   final Map<String, Set<Sending>> _sending = {};
+
+  /// Numbers the pushes of [republish], see [QueuedPublishInternals.pushes].
+  int _lastPush = 0;
   final Set<Future<void>> _scans = {};
   bool _disposed = false;
   final Completer<void> _disposal = Completer<void>();
@@ -306,12 +312,13 @@ class PublishQueue {
   /// already exists, the new relays are merged into it and it is rescheduled
   /// for an immediate attempt, its backoff reset: explicit relays join its
   /// relay list, a set that needs a lookup is resolved and its relays joined.
-  /// The relays it cut off are tried again from the first round. An attempt in
-  /// flight does not hold the new relays up: only the relays it is sending to
-  /// wait for it to end, and are then tried again if still owed. The event
-  /// payload is *not* overwritten; the original event wins. A record stopped
-  /// by [cancel] is reopened. The same event queued under a different
-  /// [account] is a separate record.
+  /// The relays it cut off are tried again from the first round. Neither an
+  /// attempt in flight nor a relay set still to resolve holds the new relays
+  /// up: only the relays that attempt is sending to wait for it to end, and
+  /// are then tried again if still owed. The event payload is *not*
+  /// overwritten; the original event wins. A record stopped by [cancel] is
+  /// reopened. The same event queued under a different [account] is a separate
+  /// record.
   ///
   /// For a replaceable or addressable [event], relays only keep the latest
   /// version. So a pending record of an older version waits while newer
@@ -377,6 +384,7 @@ class PublishQueue {
               clearResolutionError: true,
               onlineFailures: 0,
               nextAttemptAt: now,
+              nextResolutionAt: now,
               clearSuperseded: true,
               clearCancelled: true,
             ) ??
@@ -426,6 +434,7 @@ class PublishQueue {
     }
     _probes.forgetRecord(stored.key);
     _request(stored.key);
+    if (relaySet.needsLookup) _background(_resolve(stored.key));
     return stored;
   }
 
@@ -437,7 +446,7 @@ class PublishQueue {
   /// `ackedRelays` is monotonic and append-only over an entry's lifetime:
   /// a relay that has confirmed receipt stays confirmed forever. `republish`
   /// never clears acks; it sets a one-shot `forcedRelays` override that the
-  /// next attempt consumes.
+  /// next attempt consumes. Calls made before that add up.
   ///
   /// - `relay == null`: schedules an immediate attempt that pushes to every
   ///   relay in the entry's `relays` list, including those already acked.
@@ -473,12 +482,13 @@ class PublishQueue {
           (throw ArgumentError.value(relay, 'relay', 'is not a relay url'));
     }
     final now = _now();
+    final push = ++_lastPush;
     final key = QueuedPublish.keyFor(eventId: eventId, account: account);
     final updated = await _store.update(key, (current) {
       if (relayUrl == null) {
         return current.copyWith(
           forcedRelays: List<RelayUrl>.from(current.relays),
-          pushes: current.pushes + 1,
+          pushes: {for (final relay in current.relays) relay: push},
           nextAttemptAt: now,
         );
       }
@@ -486,8 +496,8 @@ class PublishQueue {
       final relays = isNew ? [...current.relays, relayUrl] : current.relays;
       return current.copyWith(
         relays: relays,
-        forcedRelays: [relayUrl],
-        pushes: current.pushes + 1,
+        forcedRelays: {...?current.forcedRelays, relayUrl}.toList(),
+        pushes: {...current.pushes, relayUrl: push},
         onlineFailures: isNew ? 0 : null,
         nextAttemptAt: now,
         clearDelivered: isNew,
@@ -616,7 +626,7 @@ class PublishQueue {
     await _onlineSub?.cancel();
     _onlineSub = null;
     await Future.wait(_scans.toList());
-    await Future.wait(_attempts.toList());
+    await Future.wait(_running.toList());
     await _store.idle;
     await _store.close();
   }
@@ -652,7 +662,11 @@ class PublishQueue {
   Future<void> _attemptDue() async {
     final now = _now();
     final due = await _store.findDue(now: now, longestWait: _longestWait);
-    for (final record in due) {
+    for (final record in due.toResolve) {
+      if (_disposed) return;
+      _background(_resolve(record.key));
+    }
+    for (final record in due.toAttempt) {
       if (_disposed) return;
       if (_isInFlight(record.key)) continue;
       _background(_attempt(record.key));
@@ -691,13 +705,13 @@ class PublishQueue {
       _preparing.contains(key) || _sending.containsKey(key);
 
   /// Attempts the record at [key] now, or once the attempt preparing to send
-  /// it has picked its relays. A relay it is being sent to is asked again once
-  /// that is done.
-  void _request(String key) {
+  /// it has picked its relays. With [askAgain], a relay it is being sent to is
+  /// asked again once that is done.
+  void _request(String key, {bool askAgain = true}) {
     if (_preparing.contains(key)) {
       _requested.add(key);
     } else {
-      _background(_attempt(key, requested: true));
+      _background(_attempt(key, requested: askAgain));
     }
   }
 
@@ -713,15 +727,12 @@ class PublishQueue {
   /// it, see [_request].
   Future<void> _attempt(String key, {bool requested = false}) =>
       _exclusively(key, (prepared) async {
-        var record = await _store.get(key);
+        final record = await _store.get(key);
         if (record == null ||
+            !record.toAttempt ||
             await _expireIfDue(record) ||
-            await _leftToNewerVersions(record)) {
+            await _leftToNewerVersions(record, knownRelaysOnly: true)) {
           return;
-        }
-        if (record.pendingRelaySet != null) {
-          record = await _resolvePendingRelaySet(record);
-          if (record == null || await _leftToNewerVersions(record)) return;
         }
         await _withSlot(() => _push(key, prepared, requested: requested));
       });
@@ -750,13 +761,23 @@ class PublishQueue {
       if (_requested.remove(key)) _request(key);
     }
 
+    await _tracked(() async {
+      try {
+        await work(prepared);
+      } finally {
+        prepared();
+      }
+    });
+  }
+
+  /// Runs [work], which [dispose] waits for.
+  Future<void> _tracked(Future<void> Function() work) async {
     final completer = Completer<void>();
-    _attempts.add(completer.future);
+    _running.add(completer.future);
     try {
-      await work(prepared);
+      await work();
     } finally {
-      prepared();
-      _attempts.remove(completer.future);
+      _running.remove(completer.future);
       completer.complete();
     }
   }
@@ -784,9 +805,13 @@ class PublishQueue {
 
   /// Whether [record] is left to the newer versions of its event instead of
   /// being sent: they are headed to every relay it owes, or hold them all and
-  /// it is superseded.
-  Future<bool> _leftToNewerVersions(QueuedPublish record) async {
-    switch (_store.coverage(record)) {
+  /// it is superseded once its relay set is resolved. With [knownRelaysOnly],
+  /// the relays that set gives are left out.
+  Future<bool> _leftToNewerVersions(
+    QueuedPublish record, {
+    bool knownRelaysOnly = false,
+  }) async {
+    switch (_store.coverage(record, knownRelaysOnly: knownRelaysOnly)) {
       case Coverage.none:
         return false;
       case Coverage.headedTo:
@@ -833,8 +858,11 @@ class PublishQueue {
         for (final other in others) {
           other.askedAgain |=
               owedNow.any(other.relays.contains) ||
-              (other.push != record.pushes &&
-                  forcedNow.any(other.relays.contains));
+              forcedNow.any(
+                (relay) =>
+                    other.relays.contains(relay) &&
+                    other.pushes[relay] != record.pushes[relay],
+              );
         }
       }
     }
@@ -857,15 +885,12 @@ class PublishQueue {
       prepared();
       return;
     }
-    final push = record.forcedRelays == null || probe != null
-        ? null
-        : record.pushes;
     if (sent.isEmpty && waiting.isEmpty) {
-      await _store.update(key, (current) => settle(current, push, _now()));
+      await _store.update(key, (current) => settle(current, _now()));
       return;
     }
 
-    final sending = Sending(sent, push: push);
+    final sending = Sending(sent, pushes: record.pushes);
     (_sending[key] ??= {}).add(sending);
     prepared();
     try {
@@ -944,7 +969,7 @@ class PublishQueue {
     }
 
     final attempt = Attempt(
-      push: sending.push,
+      pushes: sending.pushes,
       owed: owed,
       waiting: {
         for (final MapEntry(key: relay, :value) in waiting.entries)
@@ -981,25 +1006,43 @@ class PublishQueue {
     random: _random,
   );
 
-  /// Resolves [record]'s pending relay set and freezes the result. Returns the
-  /// resolved record, or `null` when the set stays pending: a lookup was
-  /// unavailable, or `publish` changed the set meanwhile.
-  Future<QueuedPublish?> _resolvePendingRelaySet(QueuedPublish record) async {
-    final set = record.pendingRelaySet!;
-    final resolution = await _untilDisposed(resolveRelaySet(set, _relayListFn));
-    if (resolution == null) return null;
-    final updated = await _store.update(
-      record.key,
-      (current) => recordResolution(
-        current,
-        set,
-        resolution,
-        now: _now(),
-        backoff: _backoff,
-      ),
-    );
-    if (updated == null || updated.pendingRelaySet != null) return null;
-    return updated;
+  /// Resolves the relay set the record at [key] still has, unless that is
+  /// under way, then sends the record to the relays found. It holds up no
+  /// attempt and takes no publish slot, since a signer may take as long as it
+  /// needs.
+  Future<void> _resolve(String key) async {
+    final record = _store.toSend(key);
+    final set = record?.pendingRelaySet;
+    if (_disposed || record == null || set == null) return;
+    final lookup = (key, set);
+    if (!_resolving.add(lookup)) return;
+    await _tracked(() async {
+      try {
+        if (await _expireIfDue(record) || await _leftToNewerVersions(record)) {
+          return;
+        }
+        final resolution = await _untilDisposed(
+          resolveRelaySet(set, _relayListFn),
+        );
+        if (resolution == null) return;
+        final updated = await _store.update(
+          key,
+          (current) => recordResolution(
+            current,
+            set,
+            resolution,
+            now: _now(),
+            backoff: _backoff,
+          ),
+        );
+        if (updated == null || updated.pendingRelaySet != null) return;
+        if (waitOver(updated.nextAttemptAt, _now(), _longestWait)) {
+          _request(key, askAgain: false);
+        }
+      } finally {
+        _resolving.remove(lookup);
+      }
+    });
   }
 
   void _ensureNotDisposed() {

@@ -1,5 +1,6 @@
 import 'package:dostr_core/dostr_core.dart';
 import 'package:dostr_publish_queue/src/queued_publish.dart';
+import 'package:dostr_url_set/dostr_url_set.dart';
 import 'package:test/test.dart';
 
 import 'support/helpers.dart';
@@ -127,6 +128,24 @@ void main() {
       expect(restored.supersededAt, 500);
       expect(restored.cancelledAt, 600);
       expect(restored.deletedBy, 'deletion');
+    });
+
+    test('fromMap dates the resolution of a record stored without', () {
+      final event = makeEvent();
+      final unresolved = newQueuedPublish(
+        event,
+        relays: const [],
+        pendingRelaySet: const UrlSet.outbox('p'),
+        now: 1,
+      ).copyWith(nextResolutionAt: 2, nextAttemptAt: 3);
+      final map = unresolved.toMap();
+      expect(queuedPublishFromMap(map).nextResolutionAt, 2);
+      map.remove('nextResolutionAt');
+      expect(queuedPublishFromMap(map).nextResolutionAt, 3);
+
+      final resolved = unresolved.copyWith(clearPendingRelaySet: true);
+      expect(resolved.nextResolutionAt, isNull);
+      expect(queuedPublishFromMap(resolved.toMap()).nextResolutionAt, isNull);
     });
 
     test('settledAt is when the record took its status', () {
