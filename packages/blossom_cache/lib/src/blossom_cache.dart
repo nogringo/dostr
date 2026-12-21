@@ -131,6 +131,9 @@ abstract class BlossomCache {
 
   /// Releases every pin held by [by], e.g. when an account logs out. Returns
   /// the number of blobs that lost a pin.
+  ///
+  /// A [put] or [putStream] still running may store its blob afterwards,
+  /// pinned by its `pinBy`: at logout, stop or await those of [by] first.
   Future<int> unpinAll(String by);
 
   /// Streams the descriptor of every blob held by the cache, in no particular
@@ -149,6 +152,10 @@ abstract class BlossomCache {
 
   /// Removes every blob and its metadata, pinned ones included.
   /// [deleteUnpinned] keeps those.
+  ///
+  /// A [put] or [putStream] still running may store its blob afterwards: to
+  /// leave nothing behind, such as at logout, stop or await them first. A
+  /// [putStream] whose stream emits an error stores nothing.
   ///
   /// The cache stays usable afterwards. Idempotent: clearing an empty cache
   /// is a no-op.

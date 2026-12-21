@@ -46,10 +46,13 @@ await cache.clearAllLocalData();      // wipe everything, pinned included
 
 ```dart
 Future<void> logout() async {
+  // ... first stop your downloads, and wait for the puts still running
   await cache.clearAllLocalData();
   // ... then the rest of your session cleanup
 }
 ```
+
+A `put` or `putStream` still running when the cache is cleared may store its blob afterwards, pinned if it has a `pinBy`. Nothing in the cache stops it, so stop it yourself: a `putStream` whose stream emits an error stores nothing. Then wait for the futures of all the puts before you clear.
 
 `MemoryBlossomCache` keeps everything in memory and loses it with the instance. It suits tests and short-lived caches.
 
@@ -107,9 +110,12 @@ Holders make per-account logout possible without touching other accounts:
 
 ```dart
 Future<void> logout(String pubkey) async {
+  // ... first stop the downloads of pubkey, and wait for its puts still running
   await cache.unpinAll(pubkey); // blobs no one else pins become evictable
 }
 ```
+
+As with `clearAllLocalData`, a put still running with `pinBy: pubkey` may land after `unpinAll`, and its blob then stays pinned.
 
 Re-putting a blob keeps its existing holders. `CachedBlob.pinnedBy` lists them and `CachedBlob.pinned` is `true` when that set is not empty.
 
