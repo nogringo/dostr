@@ -21,6 +21,13 @@ Uint8List _text(String text) => Uint8List.fromList(text.codeUnits);
 Stream<List<int>> _chunks(List<String> parts) =>
     Stream.fromIterable([for (final part in parts) part.codeUnits]);
 
+Stream<List<int>> _reusingItsBuffer() async* {
+  final buffer = Uint8List(2);
+  yield buffer..setAll(0, 'he'.codeUnits);
+  yield buffer..setAll(0, 'll'.codeUnits);
+  yield 'o'.codeUnits;
+}
+
 Stream<List<int>> _failing() async* {
   yield 'he'.codeUnits;
   throw StateError('offline');
@@ -36,7 +43,7 @@ Future<List<int>> _read(Stream<List<int>>? stream) async => [
   for (final chunk in await stream!.toList()) ...chunk,
 ];
 
-Map<String, Object?> _fields(BlobDescriptor descriptor) => {
+Map<String, Object?> _fields(CachedBlob descriptor) => {
   'sha256': descriptor.sha256,
   'size': descriptor.size,
   'type': descriptor.type,
@@ -55,7 +62,7 @@ Matcher _mismatch({required String expected, required String actual}) =>
 /// the keys, the hash check and the times of [BlossomCache.put] and
 /// [BlossomCache.putStream], the reads of [BlossomCache.get] and
 /// [BlossomCache.getStream], the pins of each holder, [BlossomCache.delete],
-/// [BlossomCache.list], [BlossomCache.usage],
+/// [BlossomCache.deleteUnpinned], [BlossomCache.list], [BlossomCache.usage],
 /// [BlossomCache.clearAllLocalData], and calls that overlap.
 ///
 /// [createCache] returns an empty cache for each test. A cache that must be
@@ -262,6 +269,28 @@ void runBlossomCacheTestSuite({
         expect(await cache.get(_worldSha), _world);
       });
 
+      test('takes a stream that reuses its buffer for each chunk', () async {
+        await cache.putStream(_reusingItsBuffer(), sha256: _helloSha);
+
+        expect(await cache.get(_helloSha), _hello);
+      });
+
+      test('sets storedAt once the stream is done', () async {
+        var seconds = 10;
+        Stream<List<int>> download() async* {
+          yield 'he'.codeUnits;
+          seconds = 20;
+          yield 'llo'.codeUnits;
+        }
+
+        final descriptor = await withClock(
+          Clock(() => _time(seconds)),
+          () => cache.putStream(download()),
+        );
+
+        expect(descriptor.storedAt, _time(20));
+      });
+
       test('shows the blob only once the stream is done', () async {
         final chunks = StreamController<List<int>>();
         final stored = cache.putStream(chunks.stream, sha256: _helloSha);
@@ -427,6 +456,27 @@ void runBlossomCacheTestSuite({
 
         expect(await cache.delete(_helloSha), isTrue);
         expect(await cache.head(_helloSha), isNull);
+      });
+    });
+
+    group('deleteUnpinned', () {
+      test('removes and counts the blobs no holder pins', () async {
+        final pinned = await cache.put(_hello, pinBy: 'chat');
+        await cache.put(_world);
+        await cache.put(Uint8List(3), pinBy: 'drafts');
+        await cache.unpinAll('drafts');
+
+        expect(await cache.deleteUnpinned(), 2);
+
+        expect((await cache.list().toList()).map(_fields), [_fields(pinned)]);
+        expect(await cache.get(_helloSha), _hello);
+        expect(await cache.get(_worldSha), isNull);
+        expect(await cache.usage(), 5);
+        expect(await cache.deleteUnpinned(), 0);
+      });
+
+      test('does nothing on an empty cache', () async {
+        expect(await cache.deleteUnpinned(), 0);
       });
     });
 
@@ -652,6 +702,30 @@ void runBlossomCacheTestSuite({
         expect((await cache.head(_worldSha))!.pinnedBy, {'carol'});
       });
 
+      test('deleteUnpinned never removes a blob a pin protects', () async {
+        Future<bool> pin() async {
+          try {
+            return await cache.pin(_helloSha);
+          } on StateError {
+            return false;
+          }
+        }
+
+        for (final pinFirst in [true, false]) {
+          await cache.put(_hello);
+
+          final calls = [pin, cache.deleteUnpinned];
+          final results = await Future.wait<Object>([
+            for (final call in pinFirst ? calls : calls.reversed) call(),
+          ]);
+
+          final pinned = results.contains(true);
+          expect(await cache.get(_helloSha), pinned ? _hello : isNull);
+          expect(results, contains(pinned ? 0 : 1));
+          await cache.clearAllLocalData();
+        }
+      });
+
       test('puts of different blobs all land', () async {
         final blobs = [for (var i = 0; i < 8; i++) _text('blob $i')];
 
@@ -735,6 +809,18 @@ void runBlossomCacheTestSuite({
 
         expect(await cache.head(_helloSha), isNull);
         expect((await cache.head(_worldSha))!.pinnedBy, {'drafts'});
+      });
+
+      test('keeps what deleteUnpinned removed', () async {
+        await cache.put(_hello, pinBy: 'chat');
+        await cache.put(_world);
+        await cache.deleteUnpinned();
+
+        await reopen();
+
+        expect(await cache.get(_helloSha), _hello);
+        expect(await cache.head(_worldSha), isNull);
+        expect(await cache.usage(), 5);
       });
 
       test('stays empty after clearAllLocalData', () async {

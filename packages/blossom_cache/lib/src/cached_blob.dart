@@ -1,5 +1,6 @@
-/// Metadata describing a blob stored in a [BlossomCache].
-class BlobDescriptor {
+/// The descriptor of a blob stored in a [BlossomCache]: what the cache knows
+/// of it, without its bytes.
+class CachedBlob {
   /// The sha256 of the blob's bytes, lowercase hex.
   final String sha256;
 
@@ -20,7 +21,7 @@ class BlobDescriptor {
   /// Manual [BlossomCache.delete] still works regardless.
   bool get pinned => pinnedBy.isNotEmpty;
 
-  BlobDescriptor({
+  CachedBlob({
     required this.sha256,
     required this.size,
     required DateTime storedAt,
@@ -30,7 +31,7 @@ class BlobDescriptor {
        pinnedBy = Set.unmodifiable(pinnedBy);
 
   /// A lossless, JSON-encodable map for backends that persist descriptors,
-  /// read back by [BlobDescriptor.fromMap]. It keeps every holder, and dates
+  /// read back by [CachedBlob.fromMap]. It keeps every holder, and dates
   /// as microseconds since epoch.
   Map<String, Object?> toMap() => {
     'sha256': sha256,
@@ -41,7 +42,7 @@ class BlobDescriptor {
   };
 
   /// Reads a map written by [toMap].
-  factory BlobDescriptor.fromMap(Map<String, Object?> map) => BlobDescriptor(
+  factory CachedBlob.fromMap(Map<String, Object?> map) => CachedBlob(
     sha256: map['sha256'] as String,
     size: map['size'] as int,
     type: map['type'] as String?,
@@ -52,7 +53,7 @@ class BlobDescriptor {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is BlobDescriptor &&
+      other is CachedBlob &&
           sha256 == other.sha256 &&
           size == other.size &&
           type == other.type &&
@@ -71,6 +72,6 @@ class BlobDescriptor {
 
   @override
   String toString() =>
-      'BlobDescriptor(sha256: $sha256, size: $size, type: $type, '
+      'CachedBlob(sha256: $sha256, size: $size, type: $type, '
       'storedAt: $storedAt, pinnedBy: $pinnedBy)';
 }

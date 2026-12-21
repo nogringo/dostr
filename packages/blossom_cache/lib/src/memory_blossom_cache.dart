@@ -2,9 +2,9 @@ import 'dart:typed_data';
 
 import 'package:clock/clock.dart';
 
-import 'blob_descriptor.dart';
 import 'blossom_cache.dart';
 import 'blossom_cache_hash_mismatch_exception.dart';
+import 'cached_blob.dart';
 import 'sha256_hex.dart';
 
 /// A [BlossomCache] that keeps blobs in memory, for tests and ephemeral
@@ -30,7 +30,7 @@ class MemoryBlossomCache extends BlossomCache {
   }
 
   @override
-  Future<BlobDescriptor> put(
+  Future<CachedBlob> put(
     Uint8List bytes, {
     String? sha256,
     String? type,
@@ -63,16 +63,20 @@ class MemoryBlossomCache extends BlossomCache {
   }
 
   @override
-  Future<BlobDescriptor?> head(String sha256) async =>
+  Future<CachedBlob?> head(String sha256) async =>
       _find(sha256)?.describe(sha256);
 
   @override
   Future<bool> delete(String sha256) async {
     checkSha256Hex(sha256);
-    final removed = _entries.remove(sha256);
-    if (removed == null) return false;
-    _size -= removed.bytes.length;
-    return true;
+    return _remove(sha256);
+  }
+
+  @override
+  Future<int> deleteUnpinned() async {
+    final unpinned = _unpinned();
+    unpinned.forEach(_remove);
+    return unpinned.length;
   }
 
   @override
@@ -106,7 +110,7 @@ class MemoryBlossomCache extends BlossomCache {
   }
 
   @override
-  Stream<BlobDescriptor> list() => Stream.fromIterable([
+  Stream<CachedBlob> list() => Stream.fromIterable([
     for (final MapEntry(:key, :value) in _entries.entries) value.describe(key),
   ]);
 
@@ -127,14 +131,22 @@ class MemoryBlossomCache extends BlossomCache {
   void _evict({String? keep}) {
     final max = maxBytes;
     if (max == null || _size <= max) return;
-    final evictable = [
-      for (final MapEntry(:key, :value) in _entries.entries)
-        if (key != keep && !value.pinned) key,
-    ];
-    for (final key in evictable) {
+    for (final key in _unpinned()) {
       if (_size <= max) return;
-      _size -= _entries.remove(key)!.bytes.length;
+      if (key != keep) _remove(key);
     }
+  }
+
+  List<String> _unpinned() => [
+    for (final MapEntry(:key, :value) in _entries.entries)
+      if (!value.pinned) key,
+  ];
+
+  bool _remove(String key) {
+    final removed = _entries.remove(key);
+    if (removed == null) return false;
+    _size -= removed.bytes.length;
+    return true;
   }
 }
 
@@ -148,7 +160,7 @@ class _Entry {
 
   bool get pinned => pinnedBy.isNotEmpty;
 
-  BlobDescriptor describe(String sha256) => BlobDescriptor(
+  CachedBlob describe(String sha256) => CachedBlob(
     sha256: sha256,
     size: bytes.length,
     type: type,

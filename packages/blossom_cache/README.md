@@ -28,8 +28,8 @@ final sha = descriptor.sha256;
 await cache.put(bytes, sha256: sha, type: 'image/png');
 
 final read = await cache.get(sha);    // Uint8List?
-final meta = await cache.head(sha);   // BlobDescriptor?, metadata only
-final all  = cache.list();            // Stream<BlobDescriptor>
+final meta = await cache.head(sha);   // CachedBlob?, metadata only
+final all  = cache.list();            // Stream<CachedBlob>
 final used = await cache.usage();     // int, bytes of all the blobs
 
 await cache.pin(sha);                 // protect from future auto-eviction
@@ -38,10 +38,11 @@ await cache.pin(sha, by: 'chat');     // pin on behalf of a holder
 await cache.unpinAll('chat');         // release every pin that holder has
 
 await cache.delete(sha);              // bool, manual delete, pins ignored
+await cache.deleteUnpinned();         // int, removes every blob no holder pins
 await cache.clearAllLocalData();      // wipe everything, pinned included
 ```
 
-`clearAllLocalData` leaves the cache open and usable, so it fits a "clear cache" button or a logout flow:
+`deleteUnpinned` fits a "clear cache" button: it keeps what a holder still needs, such as the blobs an upload queue has yet to send. `clearAllLocalData` removes those too, for a logout flow that leaves nothing behind. Both leave the cache open and usable:
 
 ```dart
 Future<void> logout() async {
@@ -71,6 +72,8 @@ final range = await cache.getStream(sha, start: 1000, end: 2000);
 ```
 
 The blob appears once the stream is done and its hash checked. If the stream fails, the cache is left as it was and `putStream` throws the stream's error.
+
+`put` hashes its bytes in one go, on the isolate that calls it: 50 MB take about 200 ms on a recent Mac, during which a Flutter app draws no frame. `putStream` on a backend that overrides it hashes each chunk as it arrives, and lets the app run in between.
 
 `start` and `end` work like in `List.sublist`: `end` is exclusive and defaults to the blob's size, and a range outside the blob throws a `RangeError`.
 
@@ -108,11 +111,11 @@ Future<void> logout(String pubkey) async {
 }
 ```
 
-Re-putting a blob keeps its existing holders. `BlobDescriptor.pinnedBy` lists them and `BlobDescriptor.pinned` is `true` when that set is not empty.
+Re-putting a blob keeps its existing holders. `CachedBlob.pinnedBy` lists them and `CachedBlob.pinned` is `true` when that set is not empty.
 
 ## Custom backends
 
-Extend `BlossomCache` and implement its nine abstract methods against the storage of your choice: `put`, `get`, `head`, `delete`, `pin`, `unpin`, `unpinAll`, `list`, `clearAllLocalData`. `putStream` and `getStream` have defaults built on `put` and `get`: override them when your storage can stream. `usage` has a default built on `list`: override it when your storage keeps a total.
+Extend `BlossomCache` and implement its ten abstract methods against the storage of your choice: `put`, `get`, `head`, `delete`, `deleteUnpinned`, `pin`, `unpin`, `unpinAll`, `list`, `clearAllLocalData`. `putStream` and `getStream` have defaults built on `put` and `get`: override them when your storage can stream. `usage` has a default built on `list`: override it when your storage keeps a total.
 
 Extend rather than implement: methods added in later versions come with a default, so a backend that extends keeps compiling.
 
@@ -124,16 +127,17 @@ Every implementation must follow these rules:
 - Each method is atomic: calls that overlap act as if they ran one after the other, so none of them loses what another one wrote, such as the holder a concurrent `pin` added. A backend that reads a record, changes it and writes it back does so in one transaction.
 - `put` and `putStream` store the bytes under the key `sha256Hex(bytes)` gives. When a `sha256` is given and the bytes hash to something else, they throw a `BlossomCacheHashMismatchException` and store nothing. A backend may hash however it likes, such as with `crypto.subtle.digest` on web, as long as it gets the same key. A backend that writes the chunks of `putStream` as they arrive hashes them with `Sha256HexSink`.
 - Putting a blob already stored keeps its bytes, refreshes `storedAt`, replaces the type only when one is given, and keeps the existing holders, plus `pinBy` if set.
-- `putStream` shows the blob only once the stream is done and its hash checked. If the stream fails, the cache is left as it was and the future completes with the stream's error.
+- `putStream` shows the blob only once the stream is done and its hash checked. If the stream fails, the cache is left as it was and the future completes with the stream's error. The stream may reuse the list of a chunk for the next one.
 - Changing the bytes given to `put` never changes the stored blob, and neither does changing the bytes `get` returns, which may be read-only.
 - `getStream` takes `start` and `end` like `List.sublist`, and its future throws a `RangeError` for a range outside the blob. Its stream gives every byte of the range. If the blob is removed before the stream is done, the stream may end with an error instead, never with fewer bytes.
 - `delete` ignores pins. Eviction, if the backend does any, skips pinned blobs.
+- `deleteUnpinned` removes every blob no holder pins, and returns how many it removed.
 - `pin` and `unpin` return `true` only when they changed something. `pin` throws a `StateError` for a missing blob, and `unpin` returns `false`. `unpinAll` returns the number of blobs that lost a pin.
 - `list` streams the descriptor of every blob, in any order, as `head` gives it.
 - `usage` gives the sum of the sizes of the blobs.
 - `clearAllLocalData` removes everything, pinned blobs included, and leaves the cache usable.
-- The current time is `clock.now()` of [`package:clock`](https://pub.dev/packages/clock), read when a method is called, so a test sets it with `withClock`.
+- The current time is `clock.now()` of [`package:clock`](https://pub.dev/packages/clock), read during each call, so a test sets it with `withClock`. `putStream` reads it once the stream is done.
 
-To persist descriptors, `BlobDescriptor.toMap` and `BlobDescriptor.fromMap` round-trip them through JSON, holders and microseconds included.
+To persist descriptors, `CachedBlob.toMap` and `CachedBlob.fromMap` round-trip them through JSON, holders and microseconds included.
 
 `MemoryBlossomCache` is a short reference implementation, and `blossom_cache_sembast` a persistent one that streams. [`blossom_cache_test_suite`](https://pub.dev/packages/blossom_cache_test_suite) checks every rule above, and what your backend keeps once reopened: add it as a dev dependency and run `runBlossomCacheTestSuite` against your backend.

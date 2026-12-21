@@ -5,21 +5,21 @@ import 'package:test/test.dart';
 
 const _sha = '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824';
 
-BlobDescriptor _roundTrip(BlobDescriptor d) =>
-    BlobDescriptor.fromMap(jsonDecode(jsonEncode(d.toMap())));
+CachedBlob _roundTrip(CachedBlob d) =>
+    CachedBlob.fromMap(jsonDecode(jsonEncode(d.toMap())));
 
 void main() {
-  test('BlobDescriptor keeps storedAt in UTC', () {
+  test('CachedBlob keeps storedAt in UTC', () {
     final local = DateTime.fromMicrosecondsSinceEpoch(1765620000123456);
-    final d = BlobDescriptor(sha256: _sha, size: 1, storedAt: local);
+    final d = CachedBlob(sha256: _sha, size: 1, storedAt: local);
 
     expect(d.storedAt.isUtc, isTrue);
-    expect(d, BlobDescriptor(sha256: _sha, size: 1, storedAt: local.toUtc()));
+    expect(d, CachedBlob(sha256: _sha, size: 1, storedAt: local.toUtc()));
   });
 
-  group('BlobDescriptor.toMap/fromMap', () {
+  group('CachedBlob.toMap/fromMap', () {
     test('round-trips through JSON with holders and microseconds', () {
-      final d = BlobDescriptor(
+      final d = CachedBlob(
         sha256: _sha,
         size: 42,
         type: 'image/png',
@@ -31,7 +31,7 @@ void main() {
     });
 
     test('round-trips a descriptor without type or holders', () {
-      final d = BlobDescriptor(
+      final d = CachedBlob(
         sha256: _sha,
         size: 0,
         storedAt: DateTime.utc(2026, 12, 13),
@@ -45,7 +45,7 @@ void main() {
     });
 
     test('missing pinnedBy falls back to no holder', () {
-      final d = BlobDescriptor.fromMap({
+      final d = CachedBlob.fromMap({
         'sha256': _sha,
         'size': 3,
         'storedAt': DateTime.utc(2026, 12, 13).microsecondsSinceEpoch,

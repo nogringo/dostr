@@ -86,7 +86,7 @@ class SembastBlossomCache extends BlossomCache {
   }
 
   @override
-  Future<BlobDescriptor> put(
+  Future<CachedBlob> put(
     Uint8List bytes, {
     String? sha256,
     String? type,
@@ -107,7 +107,7 @@ class SembastBlossomCache extends BlossomCache {
   }
 
   @override
-  Future<BlobDescriptor> putStream(
+  Future<CachedBlob> putStream(
     Stream<List<int>> bytes, {
     String? sha256,
     String? type,
@@ -164,7 +164,7 @@ class SembastBlossomCache extends BlossomCache {
   }
 
   @override
-  Future<BlobDescriptor?> head(String sha256) async {
+  Future<CachedBlob?> head(String sha256) async {
     checkSha256Hex(sha256);
     return _descriptor(_db, sha256);
   }
@@ -182,6 +182,15 @@ class SembastBlossomCache extends BlossomCache {
       return true;
     });
   }
+
+  @override
+  Future<int> deleteUnpinned() => _write((txn) async {
+    final unpinned = await _unpinned(txn);
+    for (final record in unpinned) {
+      await _remove(txn, record);
+    }
+    return unpinned.length;
+  });
 
   @override
   Future<bool> pin(
@@ -224,7 +233,7 @@ class SembastBlossomCache extends BlossomCache {
       finder: Finder(filter: Filter.equals('pinnedBy', by, anyInList: true)),
     );
     for (final record in held) {
-      final descriptor = BlobDescriptor.fromMap(record.value);
+      final descriptor = CachedBlob.fromMap(record.value);
       await _setHolders(txn, record.key, descriptor.pinnedBy.difference({by}));
     }
     await _evict(txn);
@@ -232,8 +241,8 @@ class SembastBlossomCache extends BlossomCache {
   });
 
   @override
-  Stream<BlobDescriptor> list() =>
-      _store.stream(_db).map((record) => BlobDescriptor.fromMap(record.value));
+  Stream<CachedBlob> list() =>
+      _store.stream(_db).map((record) => CachedBlob.fromMap(record.value));
 
   @override
   Future<int> usage() => _write((_) async => _size);
@@ -250,7 +259,7 @@ class SembastBlossomCache extends BlossomCache {
     }
   });
 
-  Future<BlobDescriptor> _commit(
+  Future<CachedBlob> _commit(
     File part,
     String key,
     int size, {
@@ -264,7 +273,7 @@ class SembastBlossomCache extends BlossomCache {
       if (previous == null || !await file.exists()) {
         await part.rename(file.path);
       }
-      final descriptor = BlobDescriptor(
+      final descriptor = CachedBlob(
         sha256: key,
         size: size,
         type: type ?? previous?.type,
@@ -330,22 +339,32 @@ class SembastBlossomCache extends BlossomCache {
   Future<void> _evict(Transaction txn, {String? keep}) async {
     final max = maxBytes;
     if (max == null || _size <= max) return;
-    final unpinned = await _store.find(
-      txn,
-      finder: Finder(
-        filter: Filter.custom(
-          (record) => (record['pinnedBy'] as List?)?.isEmpty ?? true,
-        ),
-        sortOrders: [SortOrder('usedAt'), SortOrder(Field.key)],
-      ),
-    );
-    for (final record in unpinned) {
+    for (final record in await _unpinned(txn)) {
       if (_size <= max) return;
-      if (record.key == keep) continue;
-      await record.ref.delete(txn);
-      await _deleteIfExists(_file(record.key));
-      _size -= record.value['size'] as int;
+      if (record.key != keep) await _remove(txn, record);
     }
+  }
+
+  // Least recently used first.
+  Future<List<RecordSnapshot<String, Map<String, Object?>>>> _unpinned(
+    Transaction txn,
+  ) => _store.find(
+    txn,
+    finder: Finder(
+      filter: Filter.custom(
+        (record) => (record['pinnedBy'] as List?)?.isEmpty ?? true,
+      ),
+      sortOrders: [SortOrder('usedAt'), SortOrder(Field.key)],
+    ),
+  );
+
+  Future<void> _remove(
+    Transaction txn,
+    RecordSnapshot<String, Map<String, Object?>> record,
+  ) async {
+    await record.ref.delete(txn);
+    await _deleteIfExists(_file(record.key));
+    _size -= record.value['size'] as int;
   }
 
   // A cache without maxBytes never evicts, so its reads write nothing.
@@ -356,9 +375,9 @@ class SembastBlossomCache extends BlossomCache {
     });
   }
 
-  Future<BlobDescriptor?> _descriptor(DatabaseClient client, String key) async {
+  Future<CachedBlob?> _descriptor(DatabaseClient client, String key) async {
     final value = await _store.record(key).get(client);
-    return value == null ? null : BlobDescriptor.fromMap(value);
+    return value == null ? null : CachedBlob.fromMap(value);
   }
 
   Future<void> _setHolders(Transaction txn, String key, Set<String> holders) =>
@@ -382,7 +401,7 @@ class SembastBlossomCache extends BlossomCache {
 }
 
 Map<String, Object?> _record(
-  BlobDescriptor descriptor, {
+  CachedBlob descriptor, {
   required DateTime usedAt,
 }) => {...descriptor.toMap(), 'usedAt': usedAt.microsecondsSinceEpoch};
 
@@ -396,7 +415,7 @@ Map<String, Object?> _fromFileBlossomCache(
       DateTime.fromMillisecondsSinceEpoch(milliseconds as int, isUtc: true);
   final storedAt = time(value['uploadedAt']);
   return _record(
-    BlobDescriptor(
+    CachedBlob(
       sha256: key,
       size: value['size'] as int,
       type: value['type'] as String?,

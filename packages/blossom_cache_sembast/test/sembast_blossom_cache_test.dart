@@ -107,6 +107,16 @@ void main() {
       expect(await _file(_worldSha).readAsBytes(), _world);
     });
 
+    test('deleteUnpinned deletes the files of the blobs it removes', () async {
+      final cache = await _create();
+      await cache.put(_hello, pinBy: 'chat');
+      await cache.put(_world);
+
+      await cache.deleteUnpinned();
+
+      expect(await _files(), {_helloSha});
+    });
+
     test('leaves no temporary file behind', () async {
       final cache = await _create();
       await cache.put(_hello);
@@ -189,7 +199,7 @@ void main() {
 
       expect(
         await cache.head(_helloSha),
-        BlobDescriptor(
+        CachedBlob(
           sha256: _helloSha,
           size: 5,
           type: 'text/plain',

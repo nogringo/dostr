@@ -60,7 +60,7 @@ final cache = await SembastBlossomCache.open(
 - `usage` answers from a running total, without reading the descriptors.
 - Each method that writes runs in one sembast transaction, file moves included, so overlapping calls act as if they ran one after the other.
 - A store and a directory serve one cache at a time. Open the cache in a background isolate only while the app's is closed.
-- Without a `maxBytes`, the cache never evicts: `delete` the blobs you no longer need, or `clearAllLocalData`.
+- Without a `maxBytes`, the cache never evicts: `delete` the blobs you no longer need, or call `deleteUnpinned` or `clearAllLocalData`.
 - Closing the database is up to you.
 
 ## Coming from `FileBlossomCache`

@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
-import 'blob_descriptor.dart';
 import 'blossom_cache_hash_mismatch_exception.dart';
+import 'cached_blob.dart';
 import 'sha256_hex.dart';
 
 /// A local, network-free Blossom blob store.
@@ -20,8 +20,9 @@ import 'sha256_hex.dart';
 /// concurrent [pin] added. A backend that reads a record, changes it and
 /// writes it back does so in one transaction.
 ///
-/// The current time is `clock.now()` of package:clock, read when a method is
-/// called, so a test sets it with `withClock`.
+/// The current time is `clock.now()` of package:clock, read during each call,
+/// so a test sets it with `withClock`. [putStream] reads it once the stream is
+/// done.
 ///
 /// Backends should extend this class rather than implement it: methods added
 /// in later versions come with a default built on the existing ones, so a
@@ -36,14 +37,13 @@ abstract class BlossomCache {
   /// a [BlossomCacheHashMismatchException] and stores nothing.
   ///
   /// Putting a blob already stored keeps its bytes and its pins, refreshes its
-  /// [BlobDescriptor.storedAt], and replaces its type only when [type] is
-  /// given.
+  /// [CachedBlob.storedAt], and replaces its type only when [type] is given.
   ///
   /// When [pinBy] is set, the blob is pinned on behalf of that holder, as if
   /// [pin] had been called with it.
   ///
   /// Changing [bytes] once this completes does not change the stored blob.
-  Future<BlobDescriptor> put(
+  Future<CachedBlob> put(
     Uint8List bytes, {
     String? sha256,
     String? type,
@@ -58,16 +58,18 @@ abstract class BlossomCache {
   /// was. If [bytes] emits an error, the cache is left as it was and the
   /// returned future completes with that error.
   ///
+  /// [bytes] may reuse the list of a chunk for the next one.
+  ///
   /// The default collects the stream in memory and calls [put]. Override it
   /// when the storage can write chunks as they arrive.
-  Future<BlobDescriptor> putStream(
+  Future<CachedBlob> putStream(
     Stream<List<int>> bytes, {
     String? sha256,
     String? type,
     String? pinBy,
   }) async {
     if (sha256 != null) checkSha256Hex(sha256);
-    final builder = BytesBuilder(copy: false);
+    final builder = BytesBuilder();
     await for (final chunk in bytes) {
       builder.add(chunk);
     }
@@ -104,11 +106,15 @@ abstract class BlossomCache {
 
   /// Returns the descriptor for [sha256] without loading the bytes, or `null`
   /// if absent. Equivalent to a Blossom HEAD request.
-  Future<BlobDescriptor?> head(String sha256);
+  Future<CachedBlob?> head(String sha256);
 
   /// Removes the blob with [sha256]. Returns `true` if it existed. Manual
   /// deletion ignores pins, whoever holds them.
   Future<bool> delete(String sha256);
+
+  /// Removes every blob no holder pins, such as for a "clear cache" button.
+  /// Returns the number of blobs removed.
+  Future<int> deleteUnpinned();
 
   /// Pins the blob on behalf of [by]. A backend that evicts on its own skips
   /// a blob while at least one holder pins it. Returns `true` if [by] was
@@ -130,7 +136,7 @@ abstract class BlossomCache {
   /// Streams the descriptor of every blob held by the cache, in no particular
   /// order, so a backend can read them one at a time. A blob put or removed
   /// while the stream runs may or may not appear.
-  Stream<BlobDescriptor> list();
+  Stream<CachedBlob> list();
 
   /// Returns the size in bytes of all the blobs, such as for a settings
   /// screen that offers to clear the cache.
@@ -142,6 +148,7 @@ abstract class BlossomCache {
       list().fold(0, (total, descriptor) => total + descriptor.size);
 
   /// Removes every blob and its metadata, pinned ones included.
+  /// [deleteUnpinned] keeps those.
   ///
   /// The cache stays usable afterwards. Idempotent: clearing an empty cache
   /// is a no-op.
