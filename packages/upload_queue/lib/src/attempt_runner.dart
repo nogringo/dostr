@@ -18,9 +18,8 @@ import 'upload_slots.dart';
 /// How the network went during an attempt, see [Connectivity.during].
 typedef Network = ({bool online, bool offline});
 
-/// What one attempt at a record does: resolves its server set when it still
-/// has one, then sends its blob to the servers it owes and records what they
-/// answered.
+/// What the queue does with a record: sends its blob to the servers it owes
+/// and records what they answered, and resolves its server set.
 class AttemptRunner {
   final QueueStore _store;
   final Delivery _delivery;
@@ -67,24 +66,14 @@ class AttemptRunner {
        _takeMadeDue = takeMadeDue,
        _releasePinIfDone = releasePinIfDone;
 
-  /// Attempts [record], unless [stops] cancels it.
-  Future<void> run(QueuedUpload record, Stops stops) async {
-    if (record.pendingServerSet != null &&
-        await _resolve(record, stops.cancelled) == null) {
-      return;
-    }
-    await _push(record.key, stops);
-  }
-
   /// Sends the record at [key] to the servers it still owes, but those
   /// waiting out their backoff, and to those `reupload` forced, then records
-  /// what the attempt did. Only the requests take an upload slot: a signer
-  /// waiting on its user holds back no other record.
-  Future<void> _push(String key, Stops stops) async {
+  /// what the attempt did, unless [stops] cancels it. Only the requests take
+  /// an upload slot: a signer waiting on its user holds back no other record.
+  Future<void> run(String key, Stops stops) async {
     final record = await _store.get(key);
     if (record == null || !record.toSend) return;
     final forced = record.forcedServers;
-    final push = forced == null ? null : record.pushes;
     final owed = record.status == QueuedUploadStatus.pending
         ? record.remainingServers
         : const <BlossomServerUrl>[];
@@ -102,7 +91,7 @@ class AttemptRunner {
     if (targets.isEmpty && waiting.isEmpty) {
       await _store.update(
         key,
-        (current) => settle(current, push, _now()),
+        (current) => settle(current, _now()),
         afterStored: _releasePinIfDone,
       );
       return;
@@ -117,7 +106,7 @@ class AttemptRunner {
     ) async {
       await _store.update(
         key,
-        (current) => recordAnswer(current, server, answer, push),
+        (current) => recordAnswer(current, server, answer, record.pushes),
       );
       answers[server] = answer;
     }
@@ -289,11 +278,11 @@ class AttemptRunner {
     }
   }
 
-  /// Resolves [record]'s pending server set and freezes the result. Returns
-  /// the resolved record, or `null` when the set stays pending: a lookup was
-  /// unavailable, no server came out of it, `enqueue` changed the set
-  /// meanwhile, or [cancellation] completed first.
-  Future<QueuedUpload?> _resolve(
+  /// Resolves [record]'s pending server set and freezes the result, unless a
+  /// lookup was unavailable, no server came out of it, `enqueue` changed the
+  /// set meanwhile, or [cancellation] completed first. Takes no upload slot: a
+  /// signer may take as long as it needs.
+  Future<void> resolve(
     QueuedUpload record,
     Completer<void> cancellation,
   ) async {
@@ -302,8 +291,8 @@ class AttemptRunner {
       resolveServerSet(set, _serverListFn),
       cancellation.future.then((_) => null),
     ]);
-    if (resolution == null) return null;
-    final updated = await _store.update(
+    if (resolution == null) return;
+    await _store.update(
       record.key,
       (current) => recordResolution(
         current,
@@ -314,7 +303,5 @@ class AttemptRunner {
       ),
       afterStored: _releasePinIfDone,
     );
-    if (updated == null || updated.pendingServerSet != null) return null;
-    return updated;
   }
 }

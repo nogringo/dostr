@@ -155,6 +155,7 @@ void main() {
           firstAttemptAt: 10,
           lastAttemptAt: 20,
           nextAttemptAt: 30,
+          nextResolutionAt: 35,
           deliveredAt: 40,
           forcedServers: [_server('https://b')],
         );
@@ -176,6 +177,7 @@ void main() {
     expect(restored.firstAttemptAt, 10);
     expect(restored.lastAttemptAt, 20);
     expect(restored.nextAttemptAt, 30);
+    expect(restored.nextResolutionAt, 35);
     expect(restored.deliveredAt, 40);
     expect(restored.createdAt, 0);
     expect(restored.forcedServers, original.forcedServers);
@@ -219,6 +221,16 @@ void main() {
     expect(restored.lastErrors, isEmpty);
     expect(restored.status, QueuedUploadStatus.delivered);
     expect(restored.forcedServers, isNull);
+  });
+
+  test('fromMap dates the lookup of a record stored without', () {
+    final map = _record(
+      pendingServerSet: const UrlSet.blossom('pk'),
+    ).copyWith(nextAttemptAt: 3).toMap()..remove('nextResolutionAt');
+    expect(queuedUploadFromMap(map).nextResolutionAt, 3);
+
+    final resolved = queuedUploadFromMap({...map, 'pendingServerSet': null});
+    expect(resolved.nextResolutionAt, isNull);
   });
 
   test('fromMap reads a record written before server sets', () {

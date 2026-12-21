@@ -35,6 +35,15 @@ const Duration? defaultStallTimeout =
 
 final _sha256Hex = RegExp(r'^[0-9a-f]{64}$');
 
+/// A server set being resolved.
+class _Lookup {
+  /// Completed to abandon it.
+  final cancelled = Completer<void>();
+
+  /// Completed once it is over, the attempt at the servers it found included.
+  final done = Completer<void>();
+}
+
 /// An offline-first queue of Blossom uploads.
 ///
 /// Contract:
@@ -102,12 +111,21 @@ class UploadQueue {
   /// What stops the attempt in flight for a key.
   final Map<String, Stops> _stops = {};
 
+  /// The server sets being resolved, by the key of their record.
+  final Map<(String, UrlSet), _Lookup> _lookups = {};
+
+  /// The lookups not done, abandoned or not, which [dispose] waits for.
+  final Set<_Lookup> _unfinished = {};
+
   /// Keys asked for an attempt while one was in flight.
   final Set<String> _requested = {};
 
   /// Keys `enqueue` or `reupload` made due while an attempt was in flight, so
   /// that the attempt does not put them off by a backoff.
   final Set<String> _madeDue = {};
+
+  /// Numbers the pushes of [reupload], see [QueuedUploadInternals.pushes].
+  int _lastPush = 0;
   final Set<Future<void>> _scans = {};
   bool _disposed = false;
 
@@ -294,7 +312,7 @@ class UploadQueue {
       contentType: contentType,
       account: account,
     );
-    _request(record.key);
+    _send(record);
     return record;
   }
 
@@ -316,9 +334,10 @@ class UploadQueue {
   ///
   /// A set that needs a lookup is stored as is and resolved by the worker,
   /// once: the servers it yields are frozen into [QueuedUpload.servers].
-  /// Until then the record stays pending and nothing is uploaded. A lookup
-  /// that is unavailable, or a set that yields no server at all, is retried
-  /// with backoff and reported in [QueuedUpload.resolutionError].
+  /// Until then the record stays pending, and only the servers it knows
+  /// already get the blob. A lookup that is unavailable, or a set that yields
+  /// no server at all, is retried with backoff and reported in
+  /// [QueuedUpload.resolutionError].
   ///
   /// The record is due at once, so the next periodic tick, [retryNow] or
   /// [sync] sends it. Without [start] only the last two do, which suits apps
@@ -459,6 +478,7 @@ class UploadQueue {
           ));
     }
     final now = _now();
+    final push = ++_lastPush;
     final key = QueuedUpload.keyFor(sha256: sha256, account: account);
     final holder = _holderFor(account);
     var pinned = false;
@@ -473,13 +493,13 @@ class UploadQueue {
             'pushing it',
           );
         }
-        return pushedAgain(current, serverUrl, now);
+        return pushedAgain(current, serverUrl, now, push: push);
       }, afterStored: _keepDue);
     } catch (_) {
       if (pinned) await _cache.unpin(sha256, by: holder);
       rethrow;
     }
-    if (updated != null) _request(key);
+    if (updated != null) _send(updated);
     return updated;
   }
 
@@ -492,7 +512,9 @@ class UploadQueue {
 
   /// Attempts every pending record once, ignoring the backoff, that of the
   /// servers found unreachable included, and the online signal, and
-  /// completes when every attempt has finished.
+  /// completes when every attempt has finished. A record whose server set is
+  /// still to resolve is sent to the servers it knows, and to the others once
+  /// the set gives them.
   ///
   /// Meant for user-triggered syncs, paired with [enqueue]. Records awaiting
   /// a [reupload] are included, and an attempt already in flight is awaited
@@ -520,9 +542,10 @@ class UploadQueue {
     final finished = <String>{};
     final attempts = Future.wait([
       for (final record in attempted)
-        (_inFlight[record.key] ?? _attempt(record.key))
-            .then((_) {}, onError: _onError)
-            .whenComplete(() => finished.add(record.key)),
+        Future.wait([
+          _reported(_inFlight[record.key] ?? _attempt(record.key)),
+          _reported(_resolve(record)),
+        ]).whenComplete(() => finished.add(record.key)),
     ]);
     if (timeout == null) {
       await attempts;
@@ -624,7 +647,7 @@ class UploadQueue {
     _ensureNotDisposed();
     return _store.deleteAll(
       afterDeleted: (accounts) async {
-        _cancel([..._stops.keys]);
+        _cancelAll();
         for (final account in {null, ...accounts}) {
           await _cache.unpinAll(_holderFor(account));
         }
@@ -668,8 +691,9 @@ class UploadQueue {
     _tickTimer = null;
     await _onlineSub?.cancel();
     _onlineSub = null;
-    _cancel([..._stops.keys]);
+    _cancelAll();
     await Future.wait(_scans.toList());
+    await Future.wait([for (final lookup in _unfinished) lookup.done.future]);
     await Future.wait(_inFlight.values.toList());
     await _store.idle;
     await _store.close();
@@ -718,10 +742,23 @@ class UploadQueue {
 
   Future<void> _attemptDue() async {
     final due = await _store.findDue(now: _now(), longestWait: _longestWait);
-    for (final record in due) {
+    for (final record in due.toResolve) {
+      if (_disposed) return;
+      _background(_resolve(record));
+    }
+    for (final record in due.toAttempt) {
       if (_disposed) return;
       _background(_attempt(record.key));
     }
+  }
+
+  bool _isDue(int? at) => at != null && waitOver(at, _now(), _longestWait);
+
+  /// Attempts [record] as [_request] does, and resolves its server set if that
+  /// is due.
+  void _send(QueuedUpload record) {
+    _request(record.key);
+    if (_isDue(record.nextResolutionAt)) _background(_resolve(record));
   }
 
   /// Attempts the record at [key] now, or once the attempt in flight for it
@@ -734,14 +771,22 @@ class UploadQueue {
     }
   }
 
-  void _background(Future<void> work) =>
-      unawaited(work.then((_) {}, onError: _onError));
+  void _background(Future<void> work) => unawaited(_reported(work));
+
+  Future<void> _reported(Future<void> work) =>
+      work.then((_) {}, onError: _onError);
 
   void _cancel(Iterable<String> keys) {
     for (final key in keys) {
       _stops[key]?.cancel();
+      for (final lookup in [..._lookups.keys]) {
+        if (lookup.$1 == key) _lookups.remove(lookup)!.cancelled.complete();
+      }
     }
   }
+
+  void _cancelAll() =>
+      _cancel({..._stops.keys, for (final (key, _) in _lookups.keys) key});
 
   /// Attempts the record at [key], unless an attempt of it is in flight. A
   /// [_request] made meanwhile attempts it again once this one is done.
@@ -754,18 +799,53 @@ class UploadQueue {
     try {
       final record = await _store.get(key);
       if (record == null ||
-          !record.toSend ||
+          !record.toAttempt ||
           // Signing as the wrong account is worse than not uploading at all.
           !_canSign(record)) {
         return;
       }
-      await _runner.run(record, stops);
+      await _runner.run(key, stops);
     } finally {
       _inFlight.remove(key);
       _stops.remove(key);
       _madeDue.remove(key);
       done.complete();
       if (_requested.remove(key)) _request(key);
+    }
+  }
+
+  /// Resolves the server set [record] still has, then attempts the record if
+  /// it gave it servers. A resolution of the same set in flight is awaited
+  /// instead. It holds up no attempt: only the servers it finds wait for the
+  /// one in flight to be done.
+  Future<void> _resolve(QueuedUpload record) async {
+    final set = record.pendingServerSet;
+    if (_disposed || set == null || !_canSign(record)) return;
+    final key = record.key;
+    final running = _lookups[(key, set)];
+    if (running != null) return running.done.future;
+    final lookup = _lookups[(key, set)] = _Lookup();
+    _unfinished.add(lookup);
+    try {
+      try {
+        await _runner.resolve(record, lookup.cancelled);
+      } finally {
+        if (identical(_lookups[(key, set)], lookup)) {
+          _lookups.remove((key, set));
+        }
+      }
+      await _inFlight[key];
+      if (_disposed || lookup.cancelled.isCompleted) return;
+      final resolved = await _store.get(key);
+      if (resolved != null &&
+          resolved.pendingServerSet == null &&
+          resolved.toAttempt &&
+          _isDue(resolved.nextAttemptAt)) {
+        await (_inFlight[key] ?? _attempt(key));
+      }
+    } finally {
+      _unfinished.remove(lookup);
+      lookup.done.complete();
     }
   }
 

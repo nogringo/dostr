@@ -381,7 +381,7 @@ class Delivery {
     final now = _now();
     final active = [
       for (final record in await _activeOf(account))
-        if (record.pendingServerSet == null) record,
+        if (record.owesServers) record,
     ];
     return [
       for (final due in [true, false])

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:blossom_cache/blossom_cache.dart';
 import 'package:dostr_upload_queue/dostr_upload_queue.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
@@ -177,6 +179,35 @@ void main() {
     expect(withC.remainingServers, ['https://c']);
     expect(fake.calls.last.servers, ['https://c']);
     expect(await pinsOf(cache, sha), {holder});
+
+    await queue.dispose();
+  });
+
+  test('a reupload to another server leaves the one being sent', () async {
+    fake.ackAll(['https://a', 'https://b']);
+    final queue = queueWith();
+    await queue.upload(
+      sha,
+      serverSet: const UrlSet.explicit(['https://a', 'https://b']),
+    );
+    await waitFor(queue, sha, (r) => r.status == QueuedUploadStatus.delivered);
+    final before = fake.uploads.length;
+
+    final uploading = Completer<void>();
+    fake.beforeUpload = (server) async {
+      if (server == 'https://a') await uploading.future;
+    };
+    await queue.reupload(sha, server: 'https://a');
+    while (fake.uploads.length == before) {
+      await Future.delayed(const Duration(milliseconds: 5));
+    }
+    await queue.reupload(sha, server: 'https://b');
+    uploading.complete();
+    await waitFor(queue, sha, (r) => r.forcedServers == null);
+    expect(
+      [for (final upload in fake.uploads.skip(before)) upload.url.origin],
+      ['https://a', 'https://b'],
+    );
 
     await queue.dispose();
   });

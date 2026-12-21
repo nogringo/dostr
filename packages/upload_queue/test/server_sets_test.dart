@@ -241,7 +241,7 @@ void main() {
     await queue.dispose();
   });
 
-  test('a set changed during its lookup waits for the next one', () async {
+  test('a set changed during its lookup is looked up again', () async {
     final lists = FakeServerLists()
       ..servers(alice, ['https://a'])
       ..servers(bob, ['https://b'])
@@ -254,6 +254,9 @@ void main() {
       await Future.delayed(const Duration(milliseconds: 5));
     }
     await queue.upload(sha, serverSet: UrlSet.blossom(bob));
+    while (!lists.calls.contains('blossom|$bob')) {
+      await Future.delayed(const Duration(milliseconds: 5));
+    }
     lists.gate!.complete();
 
     final delivered = await waitFor(
@@ -265,6 +268,236 @@ void main() {
     expect(delivered.resolutionAttempts, 0);
 
     await queue.dispose();
+  });
+
+  group('while the lookup does not conclude', () {
+    const known = UrlSet.explicit(['https://known']);
+    late FakeServerLists lists;
+    late UploadQueue queue;
+
+    List<List<String>> serversOfCalls() => [
+      for (final call in fake.calls) call.servers,
+    ];
+
+    Future<void> settle() => Future.delayed(const Duration(milliseconds: 30));
+
+    setUp(() {
+      lists = FakeServerLists();
+      fake.ackAll(['https://known', 'https://found']);
+      queue = queueWith(lists);
+    });
+    tearDown(() => queue.dispose());
+
+    test('servers added after the set get the blob at once', () async {
+      lists
+        ..gate = Completer<void>()
+        ..servers(alice, ['https://known', 'https://found']);
+      await queue.upload(sha, serverSet: UrlSet.blossom(alice));
+      await queue.upload(sha, serverSet: known);
+      final sent = await waitFor(queue, sha, (r) => r.ackedServers.isNotEmpty);
+      expect(sent.ackedServers, ['https://known']);
+      expect(sent.status, QueuedUploadStatus.pending);
+      expect(sent.pendingServerSet, UrlSet.blossom(alice));
+      expect(await pinsOf(cache, sha), {holder});
+
+      lists.gate!.complete();
+      final delivered = await waitFor(
+        queue,
+        sha,
+        (r) => r.status == QueuedUploadStatus.delivered,
+      );
+      expect(delivered.servers, ['https://known', 'https://found']);
+      expect(serversOfCalls(), [
+        ['https://known'],
+        ['https://found'],
+      ]);
+      expect(lists.calls, ['blossom|$alice']);
+      expect(await pinsOf(cache, sha), isEmpty);
+    });
+
+    test('servers added before the set are tried again at once', () async {
+      fake.answer('https://known', 500);
+      await queue.upload(sha, serverSet: known);
+      await waitFor(queue, sha, (r) => r.attempts == 1);
+
+      fake.ackAll(['https://known']);
+      lists.gate = Completer<void>();
+      await queue.upload(sha, serverSet: UrlSet.blossom(alice));
+      final sent = await waitFor(queue, sha, (r) => r.ackedServers.isNotEmpty);
+      expect(sent.pendingServerSet, UrlSet.blossom(alice));
+    });
+
+    test('reupload pushes to its server at once', () async {
+      lists.gate = Completer<void>();
+      await queue.upload(sha, serverSet: UrlSet.blossom(alice));
+      await queue.reupload(sha, server: 'https://known');
+      final sent = await waitFor(queue, sha, (r) => r.ackedServers.isNotEmpty);
+      expect(sent.forcedServers, isNull);
+      expect(sent.status, QueuedUploadStatus.pending);
+    });
+
+    test('what is sent meanwhile leaves its backoff as is', () async {
+      await queue.upload(sha, serverSet: UrlSet.blossom(alice));
+      final waiting = await waitFor(
+        queue,
+        sha,
+        (r) => r.resolutionAttempts == 1,
+      );
+
+      await queue.upload(sha, serverSet: known);
+      final sent = await waitFor(queue, sha, (r) => r.attempts == 1);
+      await queue.retryNow();
+      await settle();
+      expect(sent.nextResolutionAt, waiting.nextResolutionAt);
+      expect(sent.onlineFailures, 0);
+      expect(sent.failingSince, isNull);
+      expect(lists.calls, hasLength(1));
+      expect(serversOfCalls(), [
+        ['https://known'],
+      ]);
+    });
+
+    test('an unavailable lookup leaves the backoff of the servers', () async {
+      fake.answer('https://known', 500);
+      lists.gate = Completer<void>();
+      await queue.upload(sha, serverSet: known);
+      await queue.upload(sha, serverSet: UrlSet.blossom(alice));
+      await settle();
+      final failed = (await queue.get(sha))!;
+      expect(failed.lastErrors, isNotEmpty);
+      final calls = fake.calls.length;
+
+      lists.gate!.complete();
+      final record = await waitFor(
+        queue,
+        sha,
+        (r) => r.resolutionAttempts == 1,
+      );
+      expect(record.nextAttemptAt, failed.nextAttemptAt);
+      await queue.retryNow();
+      await settle();
+      expect(fake.calls, hasLength(calls));
+    });
+
+    test('the servers found start over from the first backoff', () async {
+      fake
+        ..answer('https://known', 500)
+        ..answer('https://found', 500);
+      lists
+        ..gate = Completer<void>()
+        ..servers(alice, ['https://found']);
+      await queue.upload(sha, serverSet: UrlSet.blossom(alice));
+      await queue.upload(sha, serverSet: known);
+      final before = await waitFor(queue, sha, (r) => r.onlineFailures == 1);
+      await settle();
+
+      lists.gate!.complete();
+      final after = await waitFor(queue, sha, (r) => r.attempts == 2);
+      expect(after.lastErrors, hasLength(2));
+      expect(after.onlineFailures, 1);
+      expect(after.failingSince, greaterThan(before.failingSince!));
+    });
+
+    test('the servers found get the blob once the upload ends', () async {
+      final uploading = Completer<void>();
+      fake.beforeUpload = (server) async {
+        if (server == 'https://known') await uploading.future;
+      };
+      lists
+        ..gate = Completer<void>()
+        ..servers(alice, ['https://known', 'https://found']);
+      await queue.upload(sha, serverSet: UrlSet.blossom(alice));
+      await queue.upload(sha, serverSet: known);
+      while (fake.uploads.isEmpty) {
+        await Future.delayed(const Duration(milliseconds: 5));
+      }
+      lists.gate!.complete();
+      await waitFor(queue, sha, (r) => r.servers.length == 2);
+
+      uploading.complete();
+      await waitFor(
+        queue,
+        sha,
+        (r) => r.status == QueuedUploadStatus.delivered,
+      );
+      expect(serversOfCalls(), [
+        ['https://known'],
+        ['https://found'],
+      ]);
+    });
+
+    test('a lookup that finds no other server sends nothing more', () async {
+      fake.answer('https://known', 500);
+      final uploading = Completer<void>();
+      fake.beforeUpload = (_) => uploading.future;
+      lists
+        ..gate = Completer<void>()
+        ..servers(alice, ['https://known']);
+      await queue.upload(sha, serverSet: UrlSet.blossom(alice));
+      await queue.upload(sha, serverSet: known);
+      while (fake.uploads.isEmpty) {
+        await Future.delayed(const Duration(milliseconds: 5));
+      }
+      lists.gate!.complete();
+      await waitFor(queue, sha, (r) => r.pendingServerSet == null);
+      uploading.complete();
+      await waitFor(queue, sha, (r) => r.attempts == 1);
+      await settle();
+      expect(fake.uploads, hasLength(1));
+    });
+
+    test('sync sends to the known servers and waits for the others', () async {
+      await queue.enqueue(sha, serverSet: UrlSet.blossom(alice));
+      await queue.enqueue(sha, serverSet: known);
+      final first = (await queue.sync()).failed.single;
+      expect(first.ackedServers, ['https://known']);
+      expect(first.resolutionAttempts, 1);
+
+      lists
+        ..gate = Completer<void>()
+        ..servers(alice, ['https://found']);
+      final syncing = queue.sync();
+      await settle();
+      lists.gate!.complete();
+      final second = (await syncing).delivered.single;
+      expect(second.ackedServers, ['https://known', 'https://found']);
+      expect(serversOfCalls(), [
+        ['https://known'],
+        ['https://found'],
+      ]);
+    });
+
+    test('sync joins the lookup in flight, which remove ends', () async {
+      lists.gate = Completer<void>();
+      await queue.upload(sha, serverSet: UrlSet.blossom(alice));
+      await settle();
+      final pending = await queue.sync(timeout: Duration.zero);
+      expect(pending.unfinished, hasLength(1));
+
+      final syncing = queue.sync();
+      await settle();
+      await queue.remove(sha);
+      final report = await syncing.timeout(const Duration(seconds: 1));
+      expect(report.failed, isEmpty);
+      expect(lists.calls, hasLength(1));
+    });
+
+    test('a set removed then queued again is looked up again', () async {
+      lists.gate = Completer<void>();
+      await queue.upload(sha, serverSet: UrlSet.blossom(alice));
+      await settle();
+      await queue.remove(sha);
+
+      lists
+        ..gate = null
+        ..servers(alice, ['https://found']);
+      await queue.upload(sha, serverSet: UrlSet.blossom(alice));
+      await waitFor(
+        queue,
+        sha,
+        (r) => r.status == QueuedUploadStatus.delivered,
+      );
+    });
   });
 
   test('a new set on a delivered record reopens it', () async {

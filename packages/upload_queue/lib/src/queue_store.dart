@@ -173,20 +173,27 @@ class QueueStore {
     await afterDeleted?.call(accounts);
   });
 
-  /// Records eligible for an attempt right now: either still pending (server
-  /// set unresolved included), or settled with [QueuedUpload.forcedServers]
-  /// a `reupload` push still owes.
-  /// Sorted in the order they were queued. A record due further ahead than
-  /// [longestWait] is due now, see [waitOver].
-  Future<List<QueuedUpload>> findDue({
-    required int now,
-    required Duration longestWait,
-  }) async {
+  /// The records due right now, in the order they were queued: those to
+  /// attempt, pending or settled with [QueuedUpload.forcedServers] a
+  /// `reupload` push still owes, and those whose server set is to resolve. A
+  /// record due further ahead than [longestWait] is due now, see [waitOver].
+  Future<({List<QueuedUpload> toAttempt, List<QueuedUpload> toResolve})>
+  findDue({required int now, required Duration longestWait}) async {
     await _ensureLoaded();
-    return _inQueueOrder([
-      for (final record in _active.values)
-        if (waitOver(record.nextAttemptAt, now, longestWait)) record,
-    ]);
+    return (
+      toAttempt: _inQueueOrder([
+        for (final record in _active.values)
+          if (record.toAttempt &&
+              waitOver(record.nextAttemptAt, now, longestWait))
+            record,
+      ]),
+      toResolve: _inQueueOrder([
+        for (final record in _active.values)
+          if (record.nextResolutionAt case final end?
+              when waitOver(end, now, longestWait))
+            record,
+      ]),
+    );
   }
 
   /// Every record still to send, whenever it is due, in the order they were

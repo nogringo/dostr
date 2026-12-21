@@ -131,9 +131,14 @@ class QueuedUpload {
   /// none has run yet.
   final int? lastAttemptAt;
 
-  /// Wall-clock millis (since epoch) at which the worker should attempt this
-  /// record next. The periodic tick picks up records whose value is <= now.
+  /// Wall-clock millis (since epoch) at which the worker should next send the
+  /// blob to the servers owed an answer. The periodic tick picks up records
+  /// whose value is <= now.
   final int nextAttemptAt;
+
+  /// Wall-clock millis (since epoch) at which the worker should next resolve
+  /// [pendingServerSet], or null once it has none.
+  final int? nextResolutionAt;
 
   /// Wall-clock millis (since epoch) of the first time every server in
   /// [servers] had accepted the blob or refused it for good. Monotonic: once
@@ -153,9 +158,10 @@ class QueuedUpload {
   /// more pushes without rewriting its history.
   final List<BlossomServerUrl>? forcedServers;
 
-  /// Pushes `reupload` queued in this run, so that an attempt consumes only
-  /// the push it sent. Not stored: no attempt outlives the process.
-  final int _pushes;
+  /// The last push `reupload` queued to each server in this run, so that an
+  /// attempt consumes only the pushes it sent. Not stored: no attempt outlives
+  /// the process.
+  final Map<BlossomServerUrl, int> _pushes;
 
   QueuedUpload._({
     required this.sha256,
@@ -174,10 +180,11 @@ class QueuedUpload {
     required this.firstAttemptAt,
     required this.lastAttemptAt,
     required this.nextAttemptAt,
+    required this.nextResolutionAt,
     required this.deliveredAt,
     required this.createdAt,
     required List<BlossomServerUrl>? forcedServers,
-    required int pushes,
+    required Map<BlossomServerUrl, int> pushes,
   }) : servers = _FrozenList.of(servers),
        ackedServers = _FrozenList.of(ackedServers),
        lastErrors = _FrozenMap.of(lastErrors),
@@ -185,7 +192,7 @@ class QueuedUpload {
        forcedServers = forcedServers == null
            ? null
            : _FrozenList.of(forcedServers),
-       _pushes = pushes;
+       _pushes = _FrozenMap.of(pushes);
 
   /// The key that identifies this record in its store.
   String get key => keyFor(sha256: sha256, account: account);
@@ -238,6 +245,7 @@ class QueuedUpload {
       other.firstAttemptAt == firstAttemptAt &&
       other.lastAttemptAt == lastAttemptAt &&
       other.nextAttemptAt == nextAttemptAt &&
+      other.nextResolutionAt == nextResolutionAt &&
       other.deliveredAt == deliveredAt &&
       other.createdAt == createdAt &&
       _sameList(other.forcedServers, forcedServers);
@@ -298,10 +306,11 @@ QueuedUpload newQueuedUpload({
   firstAttemptAt: null,
   lastAttemptAt: null,
   nextAttemptAt: now,
+  nextResolutionAt: pendingServerSet == null ? null : now,
   deliveredAt: null,
   createdAt: now,
   forcedServers: null,
-  pushes: 0,
+  pushes: const {},
 );
 
 /// Inverse of [QueuedUploadInternals.toMap]. Reads the records of
@@ -327,12 +336,16 @@ QueuedUpload queuedUploadFromMap(Map<String, Object?> map) {
     firstAttemptAt: map['firstAttemptAt'] as int?,
     lastAttemptAt: map['lastAttemptAt'] as int?,
     nextAttemptAt: map['nextAttemptAt'] as int,
+    // blossom_upload_queue_shim_for_ndk had nextAttemptAt as the date of both.
+    nextResolutionAt: map['pendingServerSet'] == null
+        ? null
+        : (map['nextResolutionAt'] ?? map['nextAttemptAt']) as int,
     deliveredAt: map['deliveredAt'] as int?,
     createdAt: map['createdAt'] as int,
     forcedServers: map['forcedServers'] == null
         ? null
         : _serverList(map['forcedServers']),
-    pushes: 0,
+    pushes: const {},
   );
 }
 
@@ -348,15 +361,16 @@ Map<BlossomServerUrl, String> _serverMap(Object? map) => {
 
 /// What only the queue does with a record.
 extension QueuedUploadInternals on QueuedUpload {
-  /// Pushes `reupload` queued on the record in this run.
-  int get pushes => _pushes;
+  /// The last push `reupload` queued to each server in this run.
+  Map<BlossomServerUrl, int> get pushes => _pushes;
 
   /// Returns a copy of this record with the given fields replaced.
   ///
   /// Use `clearDelivered: true` to force-clear [QueuedUpload.deliveredAt]
   /// (`null` arg alone is ambiguous with "leave as-is" for nullable fields).
-  /// Same idea for `clearFailingSince`, `clearForcedServers`,
-  /// `clearPendingServerSet` and `clearResolutionError`.
+  /// Same idea for `clearFailingSince`, `clearForcedServers` and
+  /// `clearResolutionError`. `clearPendingServerSet` clears
+  /// [QueuedUpload.pendingServerSet] and [QueuedUpload.nextResolutionAt].
   QueuedUpload copyWith({
     String? contentType,
     List<BlossomServerUrl>? servers,
@@ -372,9 +386,10 @@ extension QueuedUploadInternals on QueuedUpload {
     int? firstAttemptAt,
     int? lastAttemptAt,
     int? nextAttemptAt,
+    int? nextResolutionAt,
     int? deliveredAt,
     List<BlossomServerUrl>? forcedServers,
-    int? pushes,
+    Map<BlossomServerUrl, int>? pushes,
     bool clearDelivered = false,
     bool clearFailingSince = false,
     bool clearForcedServers = false,
@@ -404,6 +419,9 @@ extension QueuedUploadInternals on QueuedUpload {
       firstAttemptAt: firstAttemptAt ?? this.firstAttemptAt,
       lastAttemptAt: lastAttemptAt ?? this.lastAttemptAt,
       nextAttemptAt: nextAttemptAt ?? this.nextAttemptAt,
+      nextResolutionAt: clearPendingServerSet
+          ? null
+          : (nextResolutionAt ?? this.nextResolutionAt),
       deliveredAt: clearDelivered ? null : (deliveredAt ?? this.deliveredAt),
       createdAt: createdAt,
       forcedServers: clearForcedServers
@@ -417,6 +435,14 @@ extension QueuedUploadInternals on QueuedUpload {
   /// `reupload` push is owed an answer.
   bool get toSend =>
       status == QueuedUploadStatus.pending || forcedServers != null;
+
+  /// Whether a server known already is owed the blob, a `reupload` push
+  /// included.
+  bool get owesServers => remainingServers.isNotEmpty || forcedServers != null;
+
+  /// Whether an attempt has servers to send the blob to, or a status to
+  /// settle. Otherwise a record [toSend] only has its server set to resolve.
+  bool get toAttempt => toSend && (pendingServerSet == null || owesServers);
 
   /// Whether an answer of [server] still counts: it has not accepted the
   /// blob, or a `reupload` pushes to it.
@@ -449,6 +475,7 @@ extension QueuedUploadInternals on QueuedUpload {
       'firstAttemptAt': firstAttemptAt,
       'lastAttemptAt': lastAttemptAt,
       'nextAttemptAt': nextAttemptAt,
+      'nextResolutionAt': nextResolutionAt,
       'deliveredAt': deliveredAt,
       'createdAt': createdAt,
       'forcedServers': forcedServers,

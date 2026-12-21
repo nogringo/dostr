@@ -27,11 +27,13 @@ void main() {
 
   UploadQueue queueWith({
     Duration initialBackoff = const Duration(milliseconds: 1),
+    UrlListFn? serverListFn,
   }) => newQueue(
     cache: cache,
     store: store,
     httpClient: fake.client,
     accounts: accounts,
+    serverListFn: serverListFn,
     initialBackoff: initialBackoff,
   );
 
@@ -158,6 +160,45 @@ void main() {
         await queue.dispose();
       });
     }
+
+    test(
+      'a signer that refused is asked for the servers found alone',
+      () async {
+        fake.ackAll(['https://a', 'https://b']);
+        final signer = accounts.signers[alice]!
+          ..error = SignerRequestRejectedException();
+        final lists = FakeServerLists();
+        final queue = queueWith(serverListFn: lists.fn);
+
+        await queue.enqueue(
+          sha,
+          serverSet: UrlSet.blossom(alice),
+          account: alice,
+        );
+        await queue.upload(sha, serverSet: _a, account: alice);
+        final refused = await waitFor(
+          queue,
+          sha,
+          (r) => r.rejectedServers.isNotEmpty,
+          account: alice,
+        );
+        expect(refused.rejectionCauses, {'https://a': RejectionCause.signer});
+        expect(refused.status, QueuedUploadStatus.pending);
+        expect(refused.pendingServerSet, isNotNull);
+
+        signer.error = null;
+        await queue.sync();
+        expect(signer.signatures, 0);
+        expect((await queue.get(sha, account: alice))!.attempts, 1);
+
+        lists.servers(alice, ['https://a', 'https://b']);
+        final report = await queue.sync();
+        expect(report.rejected.single.ackedServers, ['https://b']);
+        expect(fake.calls.single.servers, ['https://b']);
+
+        await queue.dispose();
+      },
+    );
 
     test('upload asks a signer that refused again', () async {
       fake.ackAll(['https://a']);

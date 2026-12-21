@@ -28,8 +28,9 @@ Future<Resolution> resolveServerSet(UrlSet set, UrlListFn? serverListFn) async {
 
 /// [current] once [set], its server set still to resolve, resolved to
 /// [resolution] at [now]: its servers frozen, or a retry after [backoff] when
-/// a list was unavailable or no server came out of it. Null when `enqueue`
-/// changed the set meanwhile.
+/// a list was unavailable or no server came out of it. New servers are due at
+/// once, with the backoff of the record reset. Null when `enqueue` changed the
+/// set meanwhile.
 QueuedUpload? recordResolution(
   QueuedUpload current,
   UrlSet set,
@@ -45,15 +46,18 @@ QueuedUpload? recordResolution(
       resolutionAttempts: attempts,
       resolutionError:
           resolution.unavailable ?? 'server set resolved to no server',
-      nextAttemptAt: now + backoff(attempts).inMilliseconds,
+      nextResolutionAt: now + backoff(attempts).inMilliseconds,
     );
   }
+  final grown = merged.any((server) => !current.servers.contains(server));
   final resolved = current.copyWith(
     servers: merged,
     clearPendingServerSet: true,
     resolutionAttempts: 0,
     clearResolutionError: true,
-    nextAttemptAt: now,
+    onlineFailures: grown ? 0 : null,
+    clearFailingSince: grown,
+    nextAttemptAt: grown ? now : null,
   );
   return resolved.answeredByAll
       ? resolved.copyWith(deliveredAt: resolved.deliveredAt ?? now)

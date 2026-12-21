@@ -43,6 +43,7 @@ QueuedUpload enqueued(
     onlineFailures: 0,
     clearFailingSince: true,
     nextAttemptAt: now,
+    nextResolutionAt: pendingSet == null ? null : now,
   );
   return merged.answeredByAll
       ? merged.copyWith(deliveredAt: merged.deliveredAt ?? now)
@@ -52,17 +53,19 @@ QueuedUpload enqueued(
 /// [current] once `reupload` pushes its blob again at [now]: to every
 /// server it lists when [server] is null, or else to [server], which joins
 /// its servers if new. The refusals of those servers are cleared, and the
-/// backoff reset.
+/// backoff reset. [push] numbers that push, see
+/// [QueuedUploadInternals.pushes].
 QueuedUpload pushedAgain(
   QueuedUpload current,
   BlossomServerUrl? server,
-  int now,
-) {
+  int now, {
+  required int push,
+}) {
   if (server == null) {
     return current.copyWith(
       forcedServers: current.servers.isEmpty ? null : List.of(current.servers),
       rejectedServers: const {},
-      pushes: current.pushes + 1,
+      pushes: {for (final server in current.servers) server: push},
       onlineFailures: 0,
       clearFailingSince: true,
       nextAttemptAt: now,
@@ -75,7 +78,7 @@ QueuedUpload pushedAgain(
     servers: isNew ? [...current.servers, server] : null,
     forcedServers: {...?current.forcedServers, server}.toList(),
     rejectedServers: Map.of(current.rejectedServers)..remove(server),
-    pushes: current.pushes + 1,
+    pushes: {...current.pushes, server: push},
     onlineFailures: 0,
     clearFailingSince: true,
     nextAttemptAt: now,
