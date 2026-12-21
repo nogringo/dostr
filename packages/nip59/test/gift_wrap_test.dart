@@ -150,6 +150,42 @@ void main() {
       ]);
     });
 
+    test('toGiftWrap puts expiration on the wrap and on the seal', () async {
+      final wrap = await giftWrap.toGiftWrap(
+        rumor: rumorOf(alice),
+        recipientPubkey: bob.publicKey,
+        expiration: 1700000000,
+        additionalTags: [
+          ['k', '14'],
+        ],
+      );
+
+      expect(wrap.tags, [
+        ['p', bob.publicKey],
+        ['expiration', '1700000000'],
+        ['k', '14'],
+      ]);
+      loggedSigner = signerOf(bob);
+      final opened = await giftWrap.fromGiftWrap(giftWrap: wrap);
+      expect(opened.seal.tags, [
+        ['expiration', '1700000000'],
+      ]);
+      expect(opened.rumor.tags, isEmpty);
+    });
+
+    test('sealRumor puts no tag but expiration on the seal', () async {
+      Future<Nip01Event> seal({int? expiration}) => giftWrap.sealRumor(
+        rumor: rumorOf(alice),
+        recipientPubkey: bob.publicKey,
+        expiration: expiration,
+      );
+
+      expect((await seal()).tags, isEmpty);
+      expect((await seal(expiration: 1700000000)).tags, [
+        ['expiration', '1700000000'],
+      ]);
+    });
+
     test('a wrapSigner signs the wrap, and the sender its seal', () async {
       final wrapSigner = signerOf(Bip340.generateKeyPair());
       final seal = await giftWrap.sealRumor(

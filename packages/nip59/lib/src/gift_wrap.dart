@@ -38,11 +38,16 @@ class GiftWrap {
   /// The seal and the wrap get a `created_at` up to two days before the
   /// rumor's. [wrapSigner], [additionalTags] and [beforeSign] work as in
   /// [wrapSeal].
+  ///
+  /// [expiration], in unix seconds, makes the message disappear (NIP-17): it
+  /// goes in a NIP-40 tag on the wrap, before [additionalTags], and on the
+  /// seal, in case it leaks.
   Future<Nip01Event> toGiftWrap({
     required Nip01Event rumor,
     required String recipientPubkey,
     NostrSigner? customSigner,
     NostrSigner? wrapSigner,
+    int? expiration,
     List<List<String>>? additionalTags,
     Future<Nip01Event> Function(Nip01Event wrap)? beforeSign,
   }) async {
@@ -50,12 +55,13 @@ class GiftWrap {
       rumor: rumor,
       recipientPubkey: recipientPubkey,
       customSigner: customSigner,
+      expiration: expiration,
     );
     return wrapSeal(
       recipientPubkey: recipientPubkey,
       seal: seal,
       wrapSigner: wrapSigner,
-      additionalTags: additionalTags,
+      additionalTags: [..._expirationTags(expiration), ...?additionalTags],
       createdAt: _randomCreatedAtBefore(rumor.createdAt),
       beforeSign: beforeSign,
     );
@@ -195,17 +201,22 @@ class GiftWrap {
   ///
   /// The seal gets [createdAt], or else a random one up to two days before the
   /// rumor's.
+  ///
+  /// [expiration], in unix seconds, is the only tag a seal can have: NIP-59
+  /// wants none, and NIP-17 asks for this one on a message that disappears.
+  /// Its wrap needs it too, which [toGiftWrap] does.
   Future<Nip01Event> sealRumor({
     required Nip01Event rumor,
     required String recipientPubkey,
     NostrSigner? customSigner,
     int? createdAt,
+    int? expiration,
   }) async {
     final signer = _getSigner(customSigner: customSigner);
     final seal = Nip01Event(
       pubkey: signer.publicKey,
       kind: kSealEventKind,
-      tags: const [],
+      tags: _expirationTags(expiration),
       content: await _encrypt(
         signer,
         rumor.withoutSig().toJsonString(),
@@ -375,6 +386,10 @@ class GiftWrap {
       );
     }
   }
+
+  static List<List<String>> _expirationTags(int? expiration) => [
+    if (expiration != null) ['expiration', '$expiration'],
+  ];
 
   static int _randomCreatedAtBefore(int referenceCreatedAt) {
     return referenceCreatedAt -

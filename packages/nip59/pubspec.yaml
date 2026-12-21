@@ -1,6 +1,6 @@
 name: dostr_nip59
 description: NIP-59 gift wrap for Nostr, to create rumors, seal and wrap them, and unwrap kind 1059 events.
-version: 0.1.1
+version: 0.1.2
 homepage: https://github.com/nogringo/dostr
 repository: https://github.com/nogringo/dostr
 

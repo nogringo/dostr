@@ -1,3 +1,7 @@
+## 0.1.2
+
+ - `toGiftWrap` and `sealRumor` take an `expiration`, which goes on the seal, and on the wrap for `toGiftWrap`, as NIP-17 asks for a message that disappears. An `expiration` in `additionalTags` still goes on the wrap alone.
+
 ## 0.1.1
 
  - `toGiftWrap` and `wrapSeal` take a `wrapSigner`, which signs the wrap in place of a new key that `GiftWrap` makes and forgets, so that the caller can authenticate as the one-time key (NIP-42) on a relay that takes a wrap only from an authenticated connection, without telling it who the sender is.

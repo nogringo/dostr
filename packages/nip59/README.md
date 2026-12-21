@@ -43,9 +43,9 @@ More in [example/](example/).
 ## API
 
 - `createRumor`: an unsigned event of the signer, with no tags unless `tags` are given. A rumor of another pubkey is a `Nip01Event` without `sig`.
-- `sealRumor` and `unsealRumor`: the kind `13` seal of a rumor, signed by the sender.
+- `sealRumor` and `unsealRumor`: the kind `13` seal of a rumor, signed by the sender. The seal has no tags, unless `expiration` is given (see [Disappearing messages](#disappearing-messages)).
 - `wrapSeal` and `unwrapSeal`: the kind `1059` wrap of a seal, signed by a one-time key.
-- `toGiftWrap`: seals the rumor and wraps the seal for `recipientPubkey`. The seal and the wrap get a `created_at` up to two days before the rumor's. `additionalTags` go on the wrap after its `p` tag, such as a NIP-40 `expiration`, `wrapSigner` signs it (see [Relays that ask for authentication](#relays-that-ask-for-authentication)), and `beforeSign` can mine it (see [Proof of work](#proof-of-work)).
+- `toGiftWrap`: seals the rumor and wraps the seal for `recipientPubkey`. The seal and the wrap get a `created_at` up to two days before the rumor's. `expiration` goes on both (see [Disappearing messages](#disappearing-messages)). `additionalTags` go on the wrap alone, `wrapSigner` signs it (see [Relays that ask for authentication](#relays-that-ask-for-authentication)), and `beforeSign` can mine it (see [Proof of work](#proof-of-work)).
 - `fromGiftWrap`: unwraps a kind `1059` and returns the seal, its `sender`, the rumor and whether the rumor has the sender's pubkey (`isPubkeyMatch`). It throws when the seal's signature is wrong or the rumor does not match its id.
 - `fromGiftWrapUnverified`: the same, without throwing on a bad seal signature or rumor id: `isCryptographicallyValid` tells whether both are valid.
 - `fromCachedGiftWrap`: what `fromGiftWrap` gives, with the same checks, read from the plaintexts a `CachedNostrSigner` kept, without asking the signer (see [Caching the plaintext](#caching-the-plaintext)).
@@ -76,6 +76,21 @@ if (opened.isPubkeyMatch) {
 ```
 
 The wrap's signature is not checked: it only binds the wrap to its one-time key, and relays check it, as does `dostr_core` on receipt.
+
+## Disappearing messages
+
+[NIP-17](https://github.com/nostr-protocol/nips/blob/master/17.md) makes a message disappear with a [NIP-40](https://github.com/nostr-protocol/nips/blob/master/40.md) `expiration` on its wrap, and on its seal as well, in case it leaks.
+`expiration`, in unix seconds, puts it on both:
+
+```dart
+final wrap = await giftWrap.toGiftWrap(
+  rumor: rumor,
+  recipientPubkey: pubkey,
+  expiration: rumor.createdAt + 7 * 24 * 60 * 60,
+);
+```
+
+An `expiration` in `additionalTags` goes on the wrap alone.
 
 ## Relays that ask for authentication
 
