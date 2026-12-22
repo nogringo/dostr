@@ -1,10 +1,18 @@
 import '../cashu_keypair.dart';
 
-/// A mint quote (NUT-04): the [request] to pay before the mint signs [amount].
+/// A mint quote (NUT-04): the [request] to pay before the mint signs ecash.
+///
+/// Some requests can be paid several times, such as an onchain address (NUT-30).
+/// Their quote can be minted from again after each payment, up to [amountPaid]
+/// minus [amountIssued], so it goes from issued back to paid.
 class CashuQuote {
   final String quoteId;
   final String request;
-  final int amount;
+
+  /// What to pay, or null when the payer chooses: an onchain address (NUT-30) or
+  /// a BOLT12 offer without an amount (NUT-25).
+  final int? amount;
+
   final String unit;
   final CashuQuoteState state;
 
@@ -32,7 +40,7 @@ class CashuQuote {
   CashuQuote({
     required this.quoteId,
     required this.request,
-    required this.amount,
+    this.amount,
     required this.unit,
     required this.state,
     this.expiry,
@@ -52,7 +60,7 @@ class CashuQuote {
     return CashuQuote(
       quoteId: map['quote'] as String,
       request: map['request'] as String,
-      amount: map['amount'] as int,
+      amount: map['amount'] as int?,
       unit: map['unit'] as String,
       state: CashuQuoteState.fromMintQuote(map),
       expiry: map['expiry'] as int?,
@@ -68,7 +76,7 @@ class CashuQuote {
     return CashuQuote(
       quoteId: json['quoteId'] as String,
       request: json['request'] as String,
-      amount: json['amount'] as int,
+      amount: json['amount'] as int?,
       unit: json['unit'] as String,
       state: CashuQuoteState.fromValue(json['state'] as String),
       expiry: json['expiry'] as int?,
@@ -84,7 +92,7 @@ class CashuQuote {
     return {
       'quoteId': quoteId,
       'request': request,
-      'amount': amount,
+      'amount': ?amount,
       'unit': unit,
       'state': state.value,
       'expiry': ?expiry,

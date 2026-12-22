@@ -94,6 +94,13 @@ It always checks on a v3 keyset, and on an older one when the mint sends a DLEQ 
 `CashuBdhke.verifyProof` does the same for a proof received in a token, without asking the mint, so it cannot tell whether the proof is already spent.
 It returns null when a proof of an older keyset has no DLEQ proof.
 
+### Minting from an onchain payment
+
+Leave out the `amount` of `getMintQuote` with the `onchain` method (NUT-30): the quote has none, and whatever reaches its `request`, a Bitcoin address, can be minted once confirmed.
+The address can be paid several times, so ask `getMintQuoteByQuoteId` again, mint up to `amountPaid` minus `amountIssued`, and give that `amountIssued` to `mintTokens`.
+Mint with the `quoteKey` of the first quote: the mint only knows its public key.
+A payment below the `min_amount` of the mint, or that it first sees after the `expiry`, is lost.
+
 ### Paying an invoice
 
 A melt answers once the payment settles, so `meltTokens` has no timeout unless you give `HttpCashuRepository` a `meltTimeout`.
@@ -213,7 +220,7 @@ A token that fits in one QR code goes in as its `cashuB` string.
 - NUT-13: deterministic secrets from a BIP-39 seed phrase (`CashuSeed`, `DartCashuKeyDerivation`), for the three keyset id versions.
 - NUT-16: animated QR codes (`CashuTokenUrEncoder`), on the Uniform Resources of a copy of [dart-bc-ur](https://github.com/bukata-sa/dart-bc-ur) by Aleksandr Bukata, MIT licensed (see `lib/src/ur/LICENSE`).
 - NUT-20: mint quotes locked to a key that `CashuKeyDerivation.deriveQuoteKey` derives from the seed, and signed when minting.
-- NUT-30: onchain melts. Onchain mint quotes are not covered.
+- NUT-30: onchain mints and melts.
 
 A decoded v4 token holds its keyset ids and signatures in lowercase hex, as mints do.
 A blinding factor that `CashuBdhke.blindMessage` generates is a uniformly random secp256k1 scalar.

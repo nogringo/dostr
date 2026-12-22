@@ -173,7 +173,7 @@ class HttpCashuRepository implements CashuRepository {
   @override
   Future<CashuQuote> getMintQuote({
     required String mintUrl,
-    required int amount,
+    int? amount,
     required String unit,
     required String method,
     String description = '',
@@ -184,9 +184,9 @@ class HttpCashuRepository implements CashuRepository {
     mintUrl: mintUrl,
     path: 'mint/quote/$method',
     body: {
-      'amount': amount,
+      'amount': ?amount,
       'unit': unit,
-      'description': description,
+      if (description.isNotEmpty) 'description': description,
       'pubkey': quoteKey.publicKey,
     },
     parse: (json) => CashuQuote.fromServerMap(

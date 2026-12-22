@@ -71,6 +71,56 @@ void main() {
       expect(stored.amountIssued, 3);
     });
 
+    test('have no amount onchain, and survive storage', () async {
+      late Map<String, dynamic> sent;
+      final mint = HttpCashuRepository(
+        client: MockClient((request) async {
+          if (request.method == 'POST') {
+            sent = jsonDecode(request.body) as Map<String, dynamic>;
+          }
+          return http.Response(
+            jsonEncode({
+              'quote': 'quote-mint-0004',
+              'request': 'bc1q...',
+              'unit': 'sat',
+              'method': 'onchain',
+              'expiry': 1701704757,
+              'pubkey': quoteKey.publicKey,
+              'amount_paid': 8,
+              'amount_issued': 3,
+              'updated_at': 1701704657,
+            }),
+            200,
+          );
+        }),
+      );
+      final created = await mint.getMintQuote(
+        mintUrl: mintUrl,
+        unit: 'sat',
+        method: 'onchain',
+        quoteKey: quoteKey,
+        quoteKeyCounter: 0,
+      );
+      expect(sent, {'unit': 'sat', 'pubkey': quoteKey.publicKey});
+
+      final fetched = await mint.getMintQuoteByQuoteId(
+        mintUrl: mintUrl,
+        quoteID: 'quote-mint-0004',
+        method: 'onchain',
+      );
+      final stored = CashuQuote.fromJson(
+        jsonDecode(jsonEncode(created.toJson())) as Map<String, dynamic>,
+      );
+      for (final quote in [created, fetched, stored]) {
+        expect(quote.amount, isNull);
+        expect(quote.request, 'bc1q...');
+        expect(quote.state, CashuQuoteState.paid);
+        expect(quote.amountPaid, 8);
+        expect(quote.amountIssued, 3);
+        expect(quote.quoteKey.publicKey, quoteKey.publicKey);
+      }
+    });
+
     test('are checked the same way', () async {
       expect(
         await answering(

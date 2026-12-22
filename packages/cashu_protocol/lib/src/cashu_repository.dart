@@ -36,9 +36,11 @@ abstract class CashuRepository {
     String? keysetId,
   });
 
+  /// [amount] is required by 'bolt11', optional for 'bolt12' (NUT-25), and not
+  /// part of an 'onchain' request (NUT-30).
   Future<CashuQuote> getMintQuote({
     required String mintUrl,
-    required int amount,
+    int? amount,
     required String unit,
     required String method,
     String description = '',
