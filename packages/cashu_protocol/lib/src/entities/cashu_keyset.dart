@@ -56,6 +56,7 @@ class CashuKeyset {
             ),
           )
           .toSet(),
+      fetchedAt: json['fetchedAt'] as int?,
     );
   }
 
@@ -107,7 +108,7 @@ class CashuKeysetResponse {
       mintUrl: mintUrl,
       unit: map['unit'] as String,
       active: map['active'] as bool,
-      inputFeePPK: map['input_fee_ppk'] as int,
+      inputFeePPK: map['input_fee_ppk'] as int? ?? 0,
     );
   }
 }

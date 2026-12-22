@@ -10,9 +10,16 @@ import 'entities/cashu_quote_melt.dart';
 import 'entities/cashu_token_state_response.dart';
 
 /// The mint API: keys, quotes, mint, melt, swap, proof states and restore.
+///
+/// A request the mint refuses throws a `CashuMintException`, one it does not
+/// answer in time a `TimeoutException`, and an answer that does not follow the
+/// NUTs a [FormatException].
 abstract class CashuRepository {
   /// Sends [outputs] in their order, which the signatures follow: sort them by
   /// amount first (NUT-03) and unblind with the same order.
+  ///
+  /// The [proofs] of v3 keysets are signed with the private key of their
+  /// `spendInfo`. Those with spending conditions need their `witness` set.
   Future<List<CashuBlindedSignature>> swap({
     required String mintUrl,
     required List<CashuProof> proofs,
@@ -53,12 +60,15 @@ abstract class CashuRepository {
     required String method,
   });
 
+  /// [amountIssued] is what the mint already issued for the quote, its
+  /// `amountIssued`. Outputs on v3 keysets sign it, and older ones ignore it.
   Future<List<CashuBlindedSignature>> mintTokens({
     required String mintUrl,
     required String quote,
     required List<CashuBlindedMessage> blindedMessagesOutputs,
     required String method,
     required CashuKeypair quoteKey,
+    int amountIssued = 0,
   });
 
   /// [mintUrl] is the URL of the mint \
@@ -87,13 +97,19 @@ abstract class CashuRepository {
   /// [quoteId] is the ID of the melt quote \
   /// [proofs] is a list of [CashuProof] inputs \
   /// [outputs] is a list of blank! [CashuBlindedMessage] outputs \
+  /// [quoteTotal] is the amount of the quote plus its fee reserve. The proofs of
+  /// v3 keysets sign it, so it is required with them \
   /// Returns a [CashuMeltResponse] object containing the melt response details.
+  ///
+  /// The answer can take as long as the payment. When it gets lost,
+  /// [checkMeltQuoteState] has the preimage and the change too.
   Future<CashuMeltResponse> meltTokens({
     required String mintUrl,
     required String quoteId,
     required List<CashuProof> proofs,
     required List<CashuBlindedMessage> outputs,
     required String method,
+    int? quoteTotal,
   });
 
   Future<CashuMintInfo> getMintInfo({required String mintUrl});

@@ -20,14 +20,13 @@ class CashuTokenEncoder {
   static CashuToken? decodedToken(String token) {
     if (!token.startsWith(v4Prefix)) return null;
 
-    final Map obj;
     try {
-      obj = _decodeBase64ToMapByCBOR<Map>(token.substring(v4Prefix.length));
+      return CashuToken.fromV4Json(
+        _decodeBase64ToMapByCBOR<Map>(token.substring(v4Prefix.length)),
+      );
     } catch (_) {
       return null;
     }
-
-    return CashuToken.fromV4Json(obj);
   }
 
   static String _base64urlFromBase64(String base64String) {

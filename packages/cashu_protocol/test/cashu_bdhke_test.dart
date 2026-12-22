@@ -19,7 +19,11 @@ void main() {
         radix: 16,
       );
 
-      final (blindedMessage, returnedR) = CashuBdhke.blindMessage(secret, r: r);
+      final (blindedMessage, returnedR) = CashuBdhke.blindMessage(
+        secret,
+        keysetId: '00ad268c4d1f5826',
+        r: r,
+      );
 
       // Verify the function returns a valid blinded message
       expect(blindedMessage, isNotEmpty);
@@ -39,7 +43,11 @@ void main() {
         radix: 16,
       );
 
-      final (blindedMessage, returnedR) = CashuBdhke.blindMessage(secret, r: r);
+      final (blindedMessage, returnedR) = CashuBdhke.blindMessage(
+        secret,
+        keysetId: '00ad268c4d1f5826',
+        r: r,
+      );
 
       // Verify the function returns a valid blinded message
       expect(blindedMessage, isNotEmpty);
@@ -52,7 +60,10 @@ void main() {
       final secret =
           'd341ee4871f1f889041e63cf0d3823c713eea6aff01e80f1719f08f9e5be98f6';
 
-      final (blindedMessage, r) = CashuBdhke.blindMessage(secret);
+      final (blindedMessage, r) = CashuBdhke.blindMessage(
+        secret,
+        keysetId: '00ad268c4d1f5826',
+      );
 
       // Should return a valid hex string for the blinded message
       expect(blindedMessage, isNotEmpty);
@@ -69,7 +80,10 @@ void main() {
     test('a generated r is a full size scalar', () {
       // a small r lets the mint link B_ to the proof by brute force
       for (var i = 0; i < 20; i++) {
-        final (_, r) = CashuBdhke.blindMessage('secret');
+        final (_, r) = CashuBdhke.blindMessage(
+          'secret',
+          keysetId: '00ad268c4d1f5826',
+        );
         expect(r.bitLength, greaterThan(128));
       }
     });
@@ -83,8 +97,16 @@ void main() {
         radix: 16,
       );
 
-      final (blindedMessage1, r1) = CashuBdhke.blindMessage(secret, r: r);
-      final (blindedMessage2, r2) = CashuBdhke.blindMessage(secret, r: r);
+      final (blindedMessage1, r1) = CashuBdhke.blindMessage(
+        secret,
+        keysetId: '00ad268c4d1f5826',
+        r: r,
+      );
+      final (blindedMessage2, r2) = CashuBdhke.blindMessage(
+        secret,
+        keysetId: '00ad268c4d1f5826',
+        r: r,
+      );
 
       expect(blindedMessage1, equals(blindedMessage2));
       expect(r1, equals(r2));
@@ -104,8 +126,16 @@ void main() {
         radix: 16,
       );
 
-      final (blindedMessage1, _) = CashuBdhke.blindMessage(secret, r: r1);
-      final (blindedMessage2, _) = CashuBdhke.blindMessage(secret, r: r2);
+      final (blindedMessage1, _) = CashuBdhke.blindMessage(
+        secret,
+        keysetId: '00ad268c4d1f5826',
+        r: r1,
+      );
+      final (blindedMessage2, _) = CashuBdhke.blindMessage(
+        secret,
+        keysetId: '00ad268c4d1f5826',
+        r: r2,
+      );
 
       expect(blindedMessage1, isNot(equals(blindedMessage2)));
     });
@@ -114,7 +144,7 @@ void main() {
   group('CashuBdhke.createBlindedMsgForAmounts', () {
     test('derives each output from the next counter', () async {
       final seed = CashuSeed();
-      await seed.setSeedPhrase(
+      seed.setSeedPhrase(
         seedPhrase:
             'half depart obvious quality work element tank gorilla view sugar picture humble',
       );
@@ -142,7 +172,7 @@ void main() {
 
     test('fails instead of skipping an output it cannot derive', () async {
       final seed = CashuSeed();
-      await seed.setSeedPhrase(seedPhrase: CashuSeed.generateSeedPhrase());
+      seed.setSeedPhrase(seedPhrase: CashuSeed.generateSeedPhrase());
 
       expect(
         CashuBdhke.createBlindedMsgForAmounts(

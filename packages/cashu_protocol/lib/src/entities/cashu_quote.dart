@@ -17,8 +17,16 @@ class CashuQuote {
   /// seed alone.
   final int quoteKeyCounter;
 
-  /// expires in seconds
-  final int expiry;
+  /// Unix timestamp in seconds until which [request] can be paid, or null when
+  /// it does not expire.
+  final int? expiry;
+
+  /// What was paid for this quote so far, or null when the mint does not say.
+  final int? amountPaid;
+
+  /// What the mint issued for this quote so far, or null when it does not say.
+  final int? amountIssued;
+
   final String mintUrl;
 
   CashuQuote({
@@ -27,10 +35,12 @@ class CashuQuote {
     required this.amount,
     required this.unit,
     required this.state,
-    required this.expiry,
+    this.expiry,
     required this.mintUrl,
     required this.quoteKey,
     this.quoteKeyCounter = -1,
+    this.amountPaid,
+    this.amountIssued,
   });
 
   factory CashuQuote.fromServerMap({
@@ -44,8 +54,10 @@ class CashuQuote {
       request: map['request'] as String,
       amount: map['amount'] as int,
       unit: map['unit'] as String,
-      state: CashuQuoteState.fromValue(map['state'] as String),
-      expiry: map['expiry'] as int,
+      state: CashuQuoteState.fromMintQuote(map),
+      expiry: map['expiry'] as int?,
+      amountPaid: map['amount_paid'] as int?,
+      amountIssued: map['amount_issued'] as int?,
       mintUrl: mintUrl,
       quoteKey: quoteKey,
       quoteKeyCounter: quoteKeyCounter,
@@ -59,7 +71,9 @@ class CashuQuote {
       amount: json['amount'] as int,
       unit: json['unit'] as String,
       state: CashuQuoteState.fromValue(json['state'] as String),
-      expiry: json['expiry'] as int,
+      expiry: json['expiry'] as int?,
+      amountPaid: json['amountPaid'] as int?,
+      amountIssued: json['amountIssued'] as int?,
       mintUrl: json['mintUrl'] as String,
       quoteKey: CashuKeypair.fromJson(json['quoteKey'] as Map<String, dynamic>),
       quoteKeyCounter: json['quoteKeyCounter'] as int? ?? -1,
@@ -73,7 +87,9 @@ class CashuQuote {
       'amount': amount,
       'unit': unit,
       'state': state.value,
-      'expiry': expiry,
+      'expiry': ?expiry,
+      'amountPaid': ?amountPaid,
+      'amountIssued': ?amountIssued,
       'mintUrl': mintUrl,
       'quoteKey': quoteKey.toJson(),
       'quoteKeyCounter': quoteKeyCounter,
@@ -84,6 +100,8 @@ class CashuQuote {
     CashuQuoteState? state,
     CashuKeypair? quoteKey,
     int? quoteKeyCounter,
+    int? amountPaid,
+    int? amountIssued,
   }) {
     return CashuQuote(
       quoteId: quoteId,
@@ -92,6 +110,8 @@ class CashuQuote {
       unit: unit,
       state: state ?? this.state,
       expiry: expiry,
+      amountPaid: amountPaid ?? this.amountPaid,
+      amountIssued: amountIssued ?? this.amountIssued,
       mintUrl: mintUrl,
       quoteKey: quoteKey ?? this.quoteKey,
       quoteKeyCounter: quoteKeyCounter ?? this.quoteKeyCounter,
@@ -99,22 +119,38 @@ class CashuQuote {
   }
 }
 
-/// Whether a mint or melt quote is unpaid, pending or paid.
+/// Whether a mint or melt quote is unpaid, pending or paid, and for a mint
+/// quote whether everything paid was issued.
 enum CashuQuoteState {
   unpaid('UNPAID'),
 
   pending('PENDING'),
 
-  paid('PAID');
+  paid('PAID'),
+
+  issued('ISSUED');
 
   final String value;
 
   const CashuQuoteState(this.value);
 
+  /// The state of a mint quote as the mint returns it. `amount_paid` and
+  /// `amount_issued` replace `state`, which is deprecated (NUT-23).
+  factory CashuQuoteState.fromMintQuote(Map<String, dynamic> map) {
+    final paid = map['amount_paid'] as int?;
+    final issued = map['amount_issued'] as int?;
+    if (paid == null || issued == null) {
+      return CashuQuoteState.fromValue(map['state'] as String);
+    }
+    if (paid == 0) return CashuQuoteState.unpaid;
+    return issued < paid ? CashuQuoteState.paid : CashuQuoteState.issued;
+  }
+
+  /// Throws a [FormatException] on a state that is not one of the NUTs.
   factory CashuQuoteState.fromValue(String value) {
     return CashuQuoteState.values.firstWhere(
       (t) => t.value == value,
-      orElse: () => CashuQuoteState.unpaid,
+      orElse: () => throw FormatException('Unknown quote state', value),
     );
   }
 }

@@ -14,3 +14,18 @@
  - `HttpCashuRepository.swap` sends the outputs in the order it gets them instead of sorting the caller's list in place.
  - `CashuTokenUrEncoder` (NUT-16 animated QR codes) moved here from the `ur` package, and so did the Uniform Resources encoding of that package, a copy of dart-bc-ur under the MIT license (`lib/src/ur/LICENSE`). There is no `ur` package to depend on anymore: `URDecoder` and `UREncoder` are exported from here, the rest is internal.
  - The UR of a token holds the serialized `cashuB` token as a CBOR byte string, as cashu.me does. It held the token's CBOR map, so neither wallet could read the other's QR codes.
+ - v3 keysets (BLS12-381, NUT-02) for bearer proofs: `DartCashuKeyDerivation`, `CashuBdhke`, `CashuProof.Y`, and `swap`, `meltTokens` and `mintTokens`, which sign their inputs through `CashuTransaction`. `CashuBdhke.blindMessage` takes the `keysetId`, which tells the curve.
+ - `CashuProof` keeps the `witness`, the DLEQ proof (`dleq`) and the `spendInfo` of a token, and sends the witness to the mint. They were lost, so locked proofs could not be spent.
+ - `CashuBdhke.unblindSignatures` throws a `CashuInvalidSignatureException` on a signature that does not match the mint's key, and `CashuBdhke.verifyProof` checks a received proof without the mint.
+ - `CashuToken.resolveKeysetIds` replaces the short keyset ids of a token with full ones.
+ - `CashuTools.calculateInputFees` gives the fee to spend some proofs.
+ - `HttpCashuRepository.meltTokens` waits for the payment, or for the new `meltTimeout`. It gave up after 10 seconds. The requests that had no timeout now have `networkTimeout`.
+ - `CashuQuoteMelt` has the `paymentPreimage` and the `change`, so that a melt whose answer got lost does not lose them. Its `paid` follows `state`.
+ - A mint quote reads its state from `amount_paid` and `amount_issued`, available as `amountPaid` and `amountIssued`, and can be `issued`, which read as unpaid. `CashuQuote.expiry` can be null, and a keyset without `input_fee_ppk` has no fee: both threw.
+ - An unknown quote or proof state throws a `FormatException` instead of reading as unpaid or unspent.
+ - A request the mint refuses throws a `CashuMintException` with its error code, one it does not answer in time a `TimeoutException`, and an answer that does not follow the NUTs a `FormatException`. They were all an `Exception`.
+ - `CashuProofState.unspend` and `spend` are now `unspent` and `spent`, and `CashuMeltResponse.qoteId` is now `quoteId`.
+ - `CashuSeed.setSeedPhrase` is synchronous, so that the constructor throws on an invalid seed phrase. The error was unhandled.
+ - `CashuTokenEncoder.decodedToken` returns null on a malformed `cashuB` token instead of throwing.
+ - `CashuKeyset.fromJson` keeps `fetchedAt`.
+ - `CashuTools.splitAmount` splits amounts past 32 bits on the web. It dropped the rest of the amount there.

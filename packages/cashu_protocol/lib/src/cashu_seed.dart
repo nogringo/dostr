@@ -7,9 +7,14 @@ class CashuSeedDeriveSecretResult {
   final String secretHex;
   final String blindingHex;
 
+  /// The private key of the secret, on a v3 keyset, whose secrets are public
+  /// keys. Null on an older one.
+  final String? secretKeyHex;
+
   CashuSeedDeriveSecretResult({
     required this.secretHex,
     required this.blindingHex,
+    this.secretKeyHex,
   });
 }
 
@@ -21,6 +26,7 @@ class CashuSeed {
   Mnemonic? _userSeedPhrase;
   List<int> _cachedSeed = [];
 
+  /// Throws when [userSeedPhrase] is invalid.
   CashuSeed({CashuUserSeedphrase? userSeedPhrase}) {
     if (userSeedPhrase != null) {
       setSeedPhrase(
@@ -34,11 +40,11 @@ class CashuSeed {
   /// set the user seed phrase
   /// ? calling this function is expensive because it computes the seed
   /// throws an exception if the seed phrase is invalid
-  Future<void> setSeedPhrase({
+  void setSeedPhrase({
     required String seedPhrase,
     Language language = Language.english,
     String passphrase = '',
-  }) async {
+  }) {
     _userSeedPhrase = Mnemonic.fromSentence(
       seedPhrase,
       language,

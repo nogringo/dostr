@@ -20,6 +20,41 @@ class CashuToken {
     required this.mintUrl,
   });
 
+  /// This token with every short keyset id replaced with the one of [keysetIds]
+  /// it stands for (NUT-00). Mints only know full ids, so resolve a received
+  /// token against `getKeysets` before anything else.
+  ///
+  /// Throws a [FormatException] when an id stands for none of [keysetIds], or
+  /// for several.
+  CashuToken resolveKeysetIds(Iterable<String> keysetIds) {
+    final known = keysetIds.toSet();
+    String resolve(String id) {
+      if (known.contains(id)) return id;
+      final matches = [
+        // ids of 8 bytes are v1 ones, which have no short form
+        if (id.length == 16 && !id.startsWith('00'))
+          ...known.where((full) => full.startsWith(id)),
+      ];
+      if (matches.length != 1) {
+        throw FormatException(
+          matches.isEmpty ? 'Unknown keyset id' : 'Ambiguous short keyset id',
+          id,
+        );
+      }
+      return matches.single;
+    }
+
+    return CashuToken(
+      proofs: [
+        for (final proof in proofs)
+          proof.copyWith(keysetId: resolve(proof.keysetId)),
+      ],
+      memo: memo,
+      unit: unit,
+      mintUrl: mintUrl,
+    );
+  }
+
   Map toV4Json() {
     Map<String, List<Map>> allProofs = <String, List<Map>>{};
 

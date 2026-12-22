@@ -30,10 +30,11 @@ class CashuTools {
 
   /// Splits an amount into a list of powers of two.
   /// eg, 5 will be split into [1, 4]
+  // No shifts: they are 32-bit on the web.
   static List<int> splitAmount(int value) {
     return [
-      for (int i = 0; value > 0; i++, value >>= 1)
-        if (value & 1 == 1) 1 << i,
+      for (var power = 1; value > 0; power *= 2, value ~/= 2)
+        if (value.isOdd) power,
     ];
   }
 
@@ -88,7 +89,7 @@ class CashuTools {
 
     addWithLength(utf8.encode(quote));
     for (final output in blindedMessagesOutputs) {
-      addWithLength(_minimalBigEndian(output.amount));
+      addWithLength(minimalBigEndian(output.amount));
       addWithLength(hexToBytes(output.blindedMessage));
     }
 
@@ -96,13 +97,36 @@ class CashuTools {
     return bytesToHex(Schnorr.sign(messageHash, hexToBytes(privateKeyHex)));
   }
 
+  /// [value] in as few bytes as it takes, none for 0.
   // Division, not shifts: shifts are 32-bit on the web.
-  static List<int> _minimalBigEndian(int value) {
+  static List<int> minimalBigEndian(int value) {
     final bytes = <int>[];
     for (var rest = value; rest > 0; rest ~/= 256) {
       bytes.insert(0, rest % 256);
     }
     return bytes;
+  }
+
+  /// The fee in the keyset's unit to spend [proofs] in one swap or melt
+  /// (NUT-02): the inputs must add up to the outputs plus this fee.
+  ///
+  /// [inputFeePPKs] holds the `inputFeePPK` of each keyset by its id. Throws an
+  /// [ArgumentError] when the keyset of a proof is missing.
+  static int calculateInputFees({
+    required List<CashuProof> proofs,
+    required Map<String, int> inputFeePPKs,
+  }) {
+    final sum = proofs.fold(
+      0,
+      (sum, proof) =>
+          sum +
+          (inputFeePPKs[proof.keysetId] ??
+              (throw ArgumentError(
+                'no fee for keyset ${proof.keysetId}',
+                'inputFeePPKs',
+              ))),
+    );
+    return (sum + 999) ~/ 1000;
   }
 
   static Uint8List randomBytes(int length) =>

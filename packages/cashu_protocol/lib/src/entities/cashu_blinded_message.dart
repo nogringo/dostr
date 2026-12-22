@@ -38,12 +38,16 @@ class CashuBlindedMessageItem {
   final CashuBlindedMessage blindedMessage;
   final String secret;
   final BigInt r;
+
+  /// the private key of [secret] on a v3 keyset
+  final String? secretKey;
   final int amount;
 
   CashuBlindedMessageItem({
     required this.blindedMessage,
     required this.secret,
     required this.r,
+    this.secretKey,
     required this.amount,
   });
 }

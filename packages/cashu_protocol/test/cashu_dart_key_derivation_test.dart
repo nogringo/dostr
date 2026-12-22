@@ -16,7 +16,7 @@ void main() {
 
     setUp(() async {
       cashuSeed = CashuSeed();
-      await cashuSeed.setSeedPhrase(seedPhrase: testMnemonic);
+      cashuSeed.setSeedPhrase(seedPhrase: testMnemonic);
       seedBytes = Uint8List.fromList(cashuSeed.getSeedBytes());
     });
 

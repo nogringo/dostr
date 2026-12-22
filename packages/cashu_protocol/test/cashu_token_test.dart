@@ -55,6 +55,8 @@ void main() {
       expect(CashuTokenEncoder.decodedToken('cashuAeyJ0b2tlbiI6W119'), isNull);
       expect(CashuTokenEncoder.decodedToken('cashuB!!!'), isNull);
       expect(CashuTokenEncoder.decodedToken(''), isNull);
+      // {'t': [{'p': []}]}, without the keyset id
+      expect(CashuTokenEncoder.decodedToken('cashuBoWF0gaFhcIA'), isNull);
     });
   });
 }

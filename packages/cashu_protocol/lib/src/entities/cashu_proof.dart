@@ -1,4 +1,8 @@
+import '../bls12_381/hash_to_curve.dart';
 import '../cashu_tools.dart';
+import '../keyset_version.dart';
+import 'cashu_dleq.dart';
+import 'cashu_spend_info.dart';
 
 /// A proof (NUT-00): an amount of ecash, its secret and the unblinded signature
 /// `C` on it.
@@ -18,30 +22,84 @@ class CashuProof {
     required this.amount,
     required this.secret,
     required this.unblindedSig,
-    this.state = CashuProofState.unspend,
+    this.state = CashuProofState.unspent,
+    this.witness,
+    this.dleq,
+    this.spendInfo,
   });
 
-  /// Y derived public key
-  String get Y => CashuTools.ecPointToHex(CashuTools.hashToCurve(secret));
+  /// What unlocks a proof with spending conditions, or signs one of a v3
+  /// keyset, as the JSON string the mint takes.
+  final String? witness;
 
+  /// the mint's proof that it used its published key (NUT-12), before v3
+  final CashuDleq? dleq;
+
+  /// what it takes to spend the proof, on a v3 keyset
+  final CashuSpendInfo? spendInfo;
+
+  /// Y derived public key
+  late final String Y = isV3KeysetId(keysetId)
+      ? CashuTools.bytesToHex(
+          hashToCurveG1(CashuTools.hexToBytes(secret)).toBytes(),
+        )
+      : CashuTools.ecPointToHex(CashuTools.hashToCurve(secret));
+
+  CashuProof copyWith({
+    String? keysetId,
+    CashuProofState? state,
+    String? witness,
+  }) => CashuProof(
+    keysetId: keysetId ?? this.keysetId,
+    amount: amount,
+    secret: secret,
+    unblindedSig: unblindedSig,
+    state: state ?? this.state,
+    witness: witness ?? this.witness,
+    dleq: dleq,
+    spendInfo: spendInfo,
+  );
+
+  /// The input the mint gets. It leaves out [dleq], which would let the mint
+  /// link the proof to its blinded signature, and [spendInfo], which holds a
+  /// private key.
   Map<String, Object> toJson() {
     return {
       'id': keysetId,
       'amount': amount,
       'secret': secret,
       'C': unblindedSig,
+      'witness': ?witness,
     };
   }
 
   Map<String, Object> toV4Json() {
-    return {'a': amount, 's': secret, 'c': CashuTools.hexToBytes(unblindedSig)};
+    final isV3 = isV3KeysetId(keysetId);
+    return {
+      'a': amount,
+      's': secret,
+      'c': CashuTools.hexToBytes(unblindedSig),
+      if (isV3)
+        'si': ?spendInfo?.toV4Json()
+      else ...{
+        'd': ?dleq?.toV4Json(),
+        'w': ?witness,
+      },
+    };
   }
 
   factory CashuProof.fromV4Json({
     required Map json,
     required String keysetId,
-    CashuProofState state = CashuProofState.unspend,
+    CashuProofState state = CashuProofState.unspent,
   }) {
+    final isV3 = isV3KeysetId(keysetId);
+    final dleq = json['d'] as Map?;
+    final spendInfo = json['si'] as Map?;
+    final secret = json['s']?.toString() ?? '';
+    if (isV3 && CashuTools.hexToBytes(secret).length != 33) {
+      throw FormatException('Not the public key a v3 secret is', secret);
+    }
     final unblindedSig = json['c'] as String?;
     if (unblindedSig == null || unblindedSig.isEmpty) {
       throw Exception('Unblinded signature is missing or empty');
@@ -50,9 +108,14 @@ class CashuProof {
     return CashuProof(
       keysetId: keysetId,
       amount: json['a'] ?? 0,
-      secret: json['s']?.toString() ?? '',
+      secret: secret,
       unblindedSig: unblindedSig.toLowerCase(),
       state: state,
+      witness: isV3 ? null : json['w'] as String?,
+      dleq: isV3 || dleq == null ? null : CashuDleq.fromJson(dleq),
+      spendInfo: isV3 && spendInfo != null
+          ? CashuSpendInfo.fromV4Json(spendInfo)
+          : null,
     );
   }
 
@@ -66,18 +129,19 @@ class CashuProof {
 
 /// Whether a proof is unspent, pending or spent at its mint (NUT-07).
 enum CashuProofState {
-  unspend('UNSPENT'),
+  unspent('UNSPENT'),
   pending('PENDING'),
-  spend('SPENT');
+  spent('SPENT');
 
   final String value;
 
   const CashuProofState(this.value);
 
+  /// Throws a [FormatException] on a state that is not one of NUT-07.
   factory CashuProofState.fromValue(String value) {
     return CashuProofState.values.firstWhere(
-      (transactionType) => transactionType.value == value,
-      orElse: () => CashuProofState.unspend,
+      (state) => state.value == value,
+      orElse: () => throw FormatException('Unknown proof state', value),
     );
   }
 

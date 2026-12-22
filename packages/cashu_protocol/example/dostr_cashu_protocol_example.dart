@@ -14,7 +14,7 @@ Future<int> unspentAmount(String encoded) async {
     );
     final unspent = {
       for (final state in states)
-        if (state.state == CashuProofState.unspend) state.Y,
+        if (state.state == CashuProofState.unspent) state.Y,
     };
     return CashuTools.sumOfProofs(
       proofs: token.proofs.where((proof) => unspent.contains(proof.Y)).toList(),

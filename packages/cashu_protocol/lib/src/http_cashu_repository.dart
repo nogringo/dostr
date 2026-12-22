@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'cashu_exceptions.dart';
 import 'cashu_keypair.dart';
 import 'cashu_repository.dart';
 import 'cashu_tools.dart';
+import 'cashu_transaction.dart';
 import 'entities/cashu_blinded_message.dart';
 import 'entities/cashu_blinded_signature.dart';
 import 'entities/cashu_keyset.dart';
@@ -14,137 +17,156 @@ import 'entities/cashu_proof.dart';
 import 'entities/cashu_quote.dart';
 import 'entities/cashu_quote_melt.dart';
 import 'entities/cashu_token_state_response.dart';
+import 'keyset_version.dart';
 
 const _headers = {'Content-Type': 'application/json'};
 
-/// [CashuRepository] over HTTP, with [networkTimeout] on every request.
+/// [CashuRepository] over HTTP, with [networkTimeout] on every request but the
+/// melt, which has [meltTimeout].
 class HttpCashuRepository implements CashuRepository {
   static const Duration networkTimeout = Duration(seconds: 10);
 
   final http.Client client;
 
-  HttpCashuRepository({required this.client});
+  /// How long [meltTokens] waits. Without one, the default, it waits until the
+  /// mint answers: that is when the payment settles, which can take long
+  /// (NUT-05).
+  final Duration? meltTimeout;
+
+  HttpCashuRepository({required this.client, this.meltTimeout});
+
+  /// GETs [path], or POSTs [body] to it, and gives the answer to [parse].
+  Future<T> _request<T>({
+    required String operation,
+    required String mintUrl,
+    required String path,
+    required T Function(Map<String, dynamic> json) parse,
+    Map<String, Object?>? body,
+    Duration? timeout = networkTimeout,
+  }) async {
+    final url = Uri.parse(CashuTools.composeUrl(mintUrl: mintUrl, path: path));
+    var request = body == null
+        ? client.get(url, headers: _headers)
+        : client.post(url, body: jsonEncode(body), headers: _headers);
+    if (timeout != null) {
+      request = request.timeout(
+        timeout,
+        onTimeout: () => throw TimeoutException(
+          'No answer from the mint at $mintUrl to $operation',
+          timeout,
+        ),
+      );
+    }
+
+    final response = await request;
+    if (response.statusCode != 200) {
+      throw _refusal(operation, mintUrl, response);
+    }
+    try {
+      return parse(jsonDecode(response.body) as Map<String, dynamic>);
+    } on TypeError catch (error) {
+      throw FormatException(
+        'Invalid answer from the mint at $mintUrl to $operation: $error',
+        response.body,
+      );
+    }
+  }
+
+  static CashuMintException _refusal(
+    String operation,
+    String mintUrl,
+    http.Response response,
+  ) {
+    Object? json;
+    try {
+      json = jsonDecode(response.body);
+    } on FormatException {
+      // not an answer of the mint itself, such as the page of a proxy
+    }
+    final (code, detail) = json is Map
+        ? (json['code'], json['detail'])
+        : (null, null);
+    return CashuMintException(
+      operation: operation,
+      mintUrl: mintUrl,
+      statusCode: response.statusCode,
+      code: code is int ? code : null,
+      detail: detail is String ? detail : response.body,
+    );
+  }
+
+  static List<CashuBlindedSignature> _parseSignatures(
+    Map<String, dynamic> json,
+  ) {
+    final signatures = json['signatures'] as List;
+    if (signatures.isEmpty) {
+      throw const FormatException('The mint returned no signatures');
+    }
+    return [
+      for (final signature in signatures)
+        CashuBlindedSignature.fromServerMap(signature as Map),
+    ];
+  }
+
+  static bool _hasV3(List<CashuProof> proofs) =>
+      proofs.any((proof) => isV3KeysetId(proof.keysetId));
+
   @override
   Future<List<CashuBlindedSignature>> swap({
     required String mintUrl,
     required List<CashuProof> proofs,
     required List<CashuBlindedMessage> outputs,
   }) async {
-    final url = CashuTools.composeUrl(mintUrl: mintUrl, path: 'swap');
+    final inputs = _hasV3(proofs)
+        ? CashuTransaction.swap(
+            proofs: proofs,
+            outputs: outputs,
+          ).signProofs(proofs)
+        : proofs;
 
-    final body = {
-      'inputs': proofs.map((e) => e.toJson()).toList(),
-      'outputs': outputs.map((e) => e.toJson()).toList(),
-    };
-
-    final response = await client
-        .post(Uri.parse(url), body: jsonEncode(body), headers: _headers)
-        .timeout(
-          networkTimeout,
-          onTimeout: () => throw Exception(
-            'Network timeout: Unable to reach mint at $mintUrl. The mint may be offline.',
-          ),
-        );
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        'Error swapping cashu tokens: ${response.statusCode}, ${response.body}',
-      );
-    }
-
-    final responseBody = jsonDecode(response.body);
-    if (responseBody is! Map<String, dynamic>) {
-      throw Exception('Invalid response format: $responseBody');
-    }
-
-    final List<dynamic> signaturesUnparsed = responseBody['signatures'];
-
-    if (signaturesUnparsed.isEmpty) {
-      throw Exception('No signatures returned from swap');
-    }
-
-    return signaturesUnparsed
-        .map((e) => CashuBlindedSignature.fromServerMap(e))
-        .toList();
+    return _request(
+      operation: 'swap',
+      mintUrl: mintUrl,
+      path: 'swap',
+      body: {
+        'inputs': inputs.map((e) => e.toJson()).toList(),
+        'outputs': outputs.map((e) => e.toJson()).toList(),
+      },
+      parse: _parseSignatures,
+    );
   }
 
   @override
-  Future<List<CashuKeysetResponse>> getKeysets({
-    required String mintUrl,
-  }) async {
-    final url = CashuTools.composeUrl(mintUrl: mintUrl, path: 'keysets');
-
-    final response = await client
-        .get(Uri.parse(url), headers: _headers)
-        .timeout(
-          networkTimeout,
-          onTimeout: () => throw Exception(
-            'Network timeout: Unable to reach mint at $mintUrl. The mint may be offline.',
-          ),
-        );
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        'Error fetching keysets: ${response.statusCode}, ${response.body}',
+  Future<List<CashuKeysetResponse>> getKeysets({required String mintUrl}) =>
+      _request(
+        operation: 'get keysets',
+        mintUrl: mintUrl,
+        path: 'keysets',
+        parse: (json) => [
+          for (final keyset in json['keysets'] as List)
+            CashuKeysetResponse.fromServerMap(
+              map: keyset as Map<String, dynamic>,
+              mintUrl: mintUrl,
+            ),
+        ],
       );
-    }
-    final responseBody = jsonDecode(response.body);
-
-    if (responseBody is! Map) {
-      throw Exception('Invalid response format: $responseBody');
-    }
-    final List<dynamic> keysetsUnparsed = responseBody['keysets'];
-    return keysetsUnparsed
-        .map(
-          (e) => CashuKeysetResponse.fromServerMap(
-            map: e as Map<String, dynamic>,
-            mintUrl: mintUrl,
-          ),
-        )
-        .toList();
-  }
 
   @override
   Future<List<CashuKeysResponse>> getKeys({
     required String mintUrl,
     String? keysetId,
-  }) async {
-    final baseUrl = CashuTools.composeUrl(mintUrl: mintUrl, path: 'keys');
-
-    final String url;
-    if (keysetId != null) {
-      url = '$baseUrl/$keysetId';
-    } else {
-      url = baseUrl;
-    }
-
-    final response = await client
-        .get(Uri.parse(url), headers: _headers)
-        .timeout(
-          networkTimeout,
-          onTimeout: () => throw Exception(
-            'Network timeout: Unable to reach mint at $mintUrl. The mint may be offline.',
-          ),
-        );
-    if (response.statusCode != 200) {
-      throw Exception(
-        'Error fetching keys: ${response.statusCode}, ${response.body}',
-      );
-    }
-    final responseBody = jsonDecode(response.body);
-    if (responseBody is! Map) {
-      throw Exception('Invalid response format: $responseBody');
-    }
-    final List<dynamic> keysUnparsed = responseBody['keysets'];
-    return keysUnparsed
-        .map(
-          (e) => CashuKeysResponse.fromServerMap(
-            map: e as Map<String, dynamic>,
-            mintUrl: mintUrl,
-          ),
-        )
-        .toList();
-  }
+  }) => _request(
+    operation: 'get keys',
+    mintUrl: mintUrl,
+    path: keysetId == null ? 'keys' : 'keys/$keysetId',
+    parse: (json) => [
+      for (final keys in json['keysets'] as List)
+        CashuKeysResponse.fromServerMap(
+          map: keys as Map<String, dynamic>,
+          mintUrl: mintUrl,
+        ),
+    ],
+  );
 
   @override
   Future<CashuQuote> getMintQuote({
@@ -155,105 +177,55 @@ class HttpCashuRepository implements CashuRepository {
     String description = '',
     required CashuKeypair quoteKey,
     required int quoteKeyCounter,
-  }) async {
-    final url = CashuTools.composeUrl(
-      mintUrl: mintUrl,
-      path: 'mint/quote/$method',
-    );
-
-    final body = {
+  }) => _request(
+    operation: 'get mint quote',
+    mintUrl: mintUrl,
+    path: 'mint/quote/$method',
+    body: {
       'amount': amount,
       'unit': unit,
       'description': description,
       'pubkey': quoteKey.publicKey,
-    };
-
-    final response = await client.post(
-      Uri.parse(url),
-      body: jsonEncode(body),
-      headers: _headers,
-    );
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        'Error getting mint quote: ${response.statusCode}, ${response.body}',
-      );
-    }
-
-    final responseBody = jsonDecode(response.body);
-    if (responseBody is! Map<String, dynamic>) {
-      throw Exception('Invalid response format: $responseBody');
-    }
-
-    return CashuQuote.fromServerMap(
-      map: responseBody,
+    },
+    parse: (json) => CashuQuote.fromServerMap(
+      map: json,
       mintUrl: mintUrl,
       quoteKey: quoteKey,
       quoteKeyCounter: quoteKeyCounter,
-    );
-  }
+    ),
+  );
 
   @override
   Future<CashuQuoteState> checkMintQuoteState({
     required String mintUrl,
     required String quoteID,
     required String method,
-  }) async {
-    final url = CashuTools.composeUrl(
-      mintUrl: mintUrl,
-      path: 'mint/quote/$method/$quoteID',
-    );
-
-    final response = await client.get(Uri.parse(url), headers: _headers);
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        'Error checking quote state: ${response.statusCode}, ${response.body}',
-      );
-    }
-
-    final responseBody = jsonDecode(response.body);
-    if (responseBody is! Map<String, dynamic>) {
-      throw Exception('Invalid response format: $responseBody');
-    }
-
-    return CashuQuoteState.fromValue(responseBody['state'] as String);
-  }
+  }) => _request(
+    operation: 'check mint quote',
+    mintUrl: mintUrl,
+    path: 'mint/quote/$method/$quoteID',
+    parse: CashuQuoteState.fromMintQuote,
+  );
 
   @override
   Future<CashuQuote> getMintQuoteByQuoteId({
     required String mintUrl,
     required String quoteID,
     required String method,
-  }) async {
-    final url = CashuTools.composeUrl(
-      mintUrl: mintUrl,
-      path: 'mint/quote/$method/$quoteID',
-    );
-
-    final response = await client.get(Uri.parse(url), headers: _headers);
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        'Error getting mint quote: ${response.statusCode}, ${response.body}',
-      );
-    }
-
-    final responseBody = jsonDecode(response.body);
-    if (responseBody is! Map<String, dynamic>) {
-      throw Exception('Invalid response format: $responseBody');
-    }
-
-    return CashuQuote.fromServerMap(
-      map: responseBody,
+  }) => _request(
+    operation: 'check mint quote',
+    mintUrl: mintUrl,
+    path: 'mint/quote/$method/$quoteID',
+    parse: (json) => CashuQuote.fromServerMap(
+      map: json,
       mintUrl: mintUrl,
       quoteKey: CashuKeypair(
         privateKey: '',
-        publicKey: (responseBody['pubkey'] as String?) ?? '',
+        publicKey: (json['pubkey'] as String?) ?? '',
       ),
       quoteKeyCounter: -1,
-    );
-  }
+    ),
+  );
 
   @override
   Future<List<CashuBlindedSignature>> mintTokens({
@@ -262,53 +234,46 @@ class HttpCashuRepository implements CashuRepository {
     required List<CashuBlindedMessage> blindedMessagesOutputs,
     required String method,
     required CashuKeypair quoteKey,
+    int amountIssued = 0,
   }) async {
-    final url = CashuTools.composeUrl(mintUrl: mintUrl, path: 'mint/$method');
-
     if (blindedMessagesOutputs.isEmpty) {
       throw Exception('No outputs provided for minting');
     }
-
-    final quoteSignature = CashuTools.createMintSignature(
-      quote: quote,
-      blindedMessagesOutputs: blindedMessagesOutputs,
-      privateKeyHex: quoteKey.privateKey,
+    final v3Outputs = blindedMessagesOutputs.where(
+      (output) => isV3KeysetId(output.id),
     );
-
-    final body = {
-      'quote': quote,
-      'outputs': blindedMessagesOutputs.map((e) {
-        return {'id': e.id, 'amount': e.amount, 'B_': e.blindedMessage};
-      }).toList(),
-      "signature": quoteSignature,
-    };
-
-    final response = await client.post(
-      Uri.parse(url),
-      body: jsonEncode(body),
-      headers: _headers,
-    );
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        'Error swapping cashu tokens: ${response.statusCode}, ${response.body}',
+    if (v3Outputs.isNotEmpty &&
+        v3Outputs.length != blindedMessagesOutputs.length) {
+      throw ArgumentError(
+        'must be all on v3 keysets or all on older ones',
+        'blindedMessagesOutputs',
       );
     }
 
-    final responseBody = jsonDecode(response.body);
-    if (responseBody is! Map<String, dynamic>) {
-      throw Exception('Invalid response format: $responseBody');
-    }
+    final signature = v3Outputs.isEmpty
+        ? CashuTools.createMintSignature(
+            quote: quote,
+            blindedMessagesOutputs: blindedMessagesOutputs,
+            privateKeyHex: quoteKey.privateKey,
+          )
+        : CashuTransaction.mint(
+            quoteId: quote,
+            quotePubkey: quoteKey.publicKey,
+            amountIssued: amountIssued,
+            outputs: blindedMessagesOutputs,
+          ).signInput(0, quoteKey.privateKey);
 
-    final List<dynamic> signaturesUnparsed = responseBody['signatures'];
-
-    if (signaturesUnparsed.isEmpty) {
-      throw Exception('No signatures returned from mint');
-    }
-
-    return signaturesUnparsed
-        .map((e) => CashuBlindedSignature.fromServerMap(e))
-        .toList();
+    return _request(
+      operation: 'mint',
+      mintUrl: mintUrl,
+      path: 'mint/$method',
+      body: {
+        'quote': quote,
+        'outputs': blindedMessagesOutputs.map((e) => e.toJson()).toList(),
+        'signature': signature,
+      },
+      parse: _parseSignatures,
+    );
   }
 
   @override
@@ -317,62 +282,29 @@ class HttpCashuRepository implements CashuRepository {
     required String request,
     required String unit,
     required String method,
-  }) async {
-    final url = CashuTools.composeUrl(
-      mintUrl: mintUrl,
-      path: 'melt/quote/$method',
-    );
-
-    final body = {'request': request, 'unit': unit};
-
-    final response = await client
-        .post(Uri.parse(url), body: jsonEncode(body), headers: _headers)
-        .timeout(
-          networkTimeout,
-          onTimeout: () => throw Exception(
-            'Network timeout: Unable to reach mint at $mintUrl. The mint may be offline.',
-          ),
-        );
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        'Error getting melt quote: ${response.statusCode}, ${response.body}',
-      );
-    }
-
-    return CashuQuoteMelt.fromServerMap(
-      json: jsonDecode(response.body) as Map<String, dynamic>,
+  }) => _request(
+    operation: 'get melt quote',
+    mintUrl: mintUrl,
+    path: 'melt/quote/$method',
+    body: {'request': request, 'unit': unit},
+    parse: (json) => CashuQuoteMelt.fromServerMap(
+      json: json,
       mintUrl: mintUrl,
       request: request,
-    );
-  }
+    ),
+  );
 
   @override
   Future<CashuQuoteMelt> checkMeltQuoteState({
     required String mintUrl,
     required String quoteID,
     required String method,
-  }) async {
-    final url = CashuTools.composeUrl(
-      mintUrl: mintUrl,
-      path: 'melt/quote/$method/$quoteID',
-    );
-
-    final response = await client.get(Uri.parse(url), headers: _headers);
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        'Error checking quote state: ${response.statusCode}, ${response.body}',
-      );
-    }
-
-    final responseBody = jsonDecode(response.body);
-    if (responseBody is! Map<String, dynamic>) {
-      throw Exception('Invalid response format: $responseBody');
-    }
-
-    return CashuQuoteMelt.fromServerMap(json: responseBody, mintUrl: mintUrl);
-  }
+  }) => _request(
+    operation: 'check melt quote',
+    mintUrl: mintUrl,
+    path: 'melt/quote/$method/$quoteID',
+    parse: (json) => CashuQuoteMelt.fromServerMap(json: json, mintUrl: mintUrl),
+  );
 
   @override
   Future<CashuMeltResponse> meltTokens({
@@ -381,133 +313,86 @@ class HttpCashuRepository implements CashuRepository {
     required List<CashuProof> proofs,
     required List<CashuBlindedMessage> outputs,
     String method = 'bolt11',
+    int? quoteTotal,
   }) async {
-    final body = {
-      'quote': quoteId,
-      'inputs': proofs.map((e) => e.toJson()).toList(),
-      'outputs': outputs.map((e) => e.toJson()).toList(),
-    };
-    final url = CashuTools.composeUrl(mintUrl: mintUrl, path: 'melt/$method');
-
-    final response = await client
-        .post(Uri.parse(url), body: jsonEncode(body), headers: _headers)
-        .timeout(
-          networkTimeout,
-          onTimeout: () => throw Exception(
-            'Network timeout: Unable to reach mint at $mintUrl. The mint may be offline.',
-          ),
-        );
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        'Error melting cashu tokens: ${response.statusCode}, ${response.body}',
-      );
+    var inputs = proofs;
+    if (_hasV3(proofs)) {
+      if (quoteTotal == null) {
+        throw ArgumentError.notNull('quoteTotal');
+      }
+      inputs = CashuTransaction.melt(
+        proofs: proofs,
+        outputs: outputs,
+        quoteId: quoteId,
+        quoteTotal: quoteTotal,
+      ).signProofs(proofs);
     }
-    final responseBody = jsonDecode(response.body);
-    if (responseBody is! Map<String, dynamic>) {
-      throw Exception('Invalid response format: $responseBody');
-    }
-    return CashuMeltResponse.fromServerMap(
-      map: responseBody,
+
+    return _request(
+      operation: 'melt',
       mintUrl: mintUrl,
-      quoteId: quoteId,
+      path: 'melt/$method',
+      timeout: meltTimeout,
+      body: {
+        'quote': quoteId,
+        'inputs': inputs.map((e) => e.toJson()).toList(),
+        'outputs': outputs.map((e) => e.toJson()).toList(),
+      },
+      parse: (json) => CashuMeltResponse.fromServerMap(
+        map: json,
+        mintUrl: mintUrl,
+        quoteId: quoteId,
+      ),
     );
   }
 
   @override
-  Future<CashuMintInfo> getMintInfo({required String mintUrl}) {
-    final url = CashuTools.composeUrl(mintUrl: mintUrl, path: 'info');
-
-    return client.get(Uri.parse(url), headers: _headers).then((response) {
-      if (response.statusCode != 200) {
-        throw Exception(
-          'Error fetching mint info: ${response.statusCode}, ${response.body}',
-        );
-      }
-      final responseBody = jsonDecode(response.body);
-      if (responseBody is! Map<String, dynamic>) {
-        throw Exception('Invalid response format: $responseBody');
-      }
-      return CashuMintInfo.fromJson(responseBody, mintUrl: mintUrl);
-    });
-  }
+  Future<CashuMintInfo> getMintInfo({required String mintUrl}) => _request(
+    operation: 'get mint info',
+    mintUrl: mintUrl,
+    path: 'info',
+    parse: (json) => CashuMintInfo.fromJson(json, mintUrl: mintUrl),
+  );
 
   @override
   Future<List<CashuTokenStateResponse>> checkTokenState({
     required List<String> proofPubkeys,
     required String mintUrl,
-  }) async {
-    final url = CashuTools.composeUrl(mintUrl: mintUrl, path: 'checkstate');
-
-    final body = {'Ys': proofPubkeys};
-    final response = await client
-        .post(Uri.parse(url), body: jsonEncode(body), headers: _headers)
-        .timeout(
-          networkTimeout,
-          onTimeout: () => throw Exception(
-            'Network timeout: Unable to reach mint at $mintUrl. The mint may be offline.',
-          ),
-        );
-    if (response.statusCode != 200) {
-      throw Exception(
-        'Error checking token state: ${response.statusCode}, ${response.body}',
-      );
-    }
-    final responseBody = jsonDecode(response.body);
-    if (responseBody is! Map<String, dynamic>) {
-      throw Exception('Invalid response format: $responseBody');
-    }
-    final List<dynamic> statesUnparsed = responseBody['states'];
-    if (statesUnparsed.isEmpty) {
-      throw Exception('No states returned from check state');
-    }
-
-    return statesUnparsed
-        .map(
-          (e) =>
-              CashuTokenStateResponse.fromServerMap(e as Map<String, dynamic>),
-        )
-        .toList();
-  }
+  }) => _request(
+    operation: 'check state',
+    mintUrl: mintUrl,
+    path: 'checkstate',
+    body: {'Ys': proofPubkeys},
+    parse: (json) {
+      final states = json['states'] as List;
+      if (states.isEmpty) {
+        throw const FormatException('The mint returned no states');
+      }
+      return [
+        for (final state in states)
+          CashuTokenStateResponse.fromServerMap(state as Map<String, dynamic>),
+      ];
+    },
+  );
 
   @override
   Future<(List<CashuBlindedMessage>, List<CashuBlindedSignature>)> restore({
     required String mintUrl,
     required List<CashuBlindedMessage> outputs,
-  }) async {
-    final url = CashuTools.composeUrl(mintUrl: mintUrl, path: 'restore');
-
-    final body = {'outputs': outputs.map((e) => e.toJson()).toList()};
-
-    final response = await client.post(
-      Uri.parse(url),
-      body: jsonEncode(body),
-      headers: _headers,
-    );
-
-    if (response.statusCode != 200) {
-      throw Exception(
-        'Error restoring from mint: ${response.statusCode}, ${response.body}',
-      );
-    }
-
-    final responseBody = jsonDecode(response.body);
-    if (responseBody is! Map<String, dynamic>) {
-      throw Exception('Invalid response format: $responseBody');
-    }
-
-    // Parse outputs if present (NUT-09 spec includes them)
-    final List<dynamic> outputsUnparsed = responseBody['outputs'] ?? [];
-    final List<CashuBlindedMessage> restoredOutputs = outputsUnparsed
-        .map((e) => CashuBlindedMessage.fromServerMap(e))
-        .toList();
-
-    // Parse signatures
-    final List<dynamic> signaturesUnparsed = responseBody['signatures'] ?? [];
-    final List<CashuBlindedSignature> signatures = signaturesUnparsed
-        .map((e) => CashuBlindedSignature.fromServerMap(e))
-        .toList();
-
-    return (restoredOutputs, signatures);
-  }
+  }) => _request(
+    operation: 'restore',
+    mintUrl: mintUrl,
+    path: 'restore',
+    body: {'outputs': outputs.map((e) => e.toJson()).toList()},
+    parse: (json) => (
+      [
+        for (final output in json['outputs'] as List? ?? const [])
+          CashuBlindedMessage.fromServerMap(output as Map),
+      ],
+      [
+        for (final signature in json['signatures'] as List? ?? const [])
+          CashuBlindedSignature.fromServerMap(signature as Map),
+      ],
+    ),
+  );
 }

@@ -26,7 +26,10 @@ class FakeMint {
   );
 
   CashuBlindedMessageItem output(String secret, int amount) {
-    final (blindedMessage, r) = CashuBdhke.blindMessage(secret);
+    final (blindedMessage, r) = CashuBdhke.blindMessage(
+      secret,
+      keysetId: keyset.id,
+    );
     return CashuBlindedMessageItem(
       blindedMessage: CashuBlindedMessage(
         id: keyset.id,

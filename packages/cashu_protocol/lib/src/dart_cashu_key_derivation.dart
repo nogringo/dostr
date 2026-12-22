@@ -5,10 +5,12 @@ import 'package:bip32_keys/bip32_keys.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 
+import 'bls12_381/curve.dart';
 import 'cashu_key_derivation.dart';
 import 'cashu_keypair.dart';
 import 'cashu_seed.dart';
 import 'cashu_tools.dart';
+import 'keyset_version.dart';
 
 /// What a NUT-13 derivation produces: a secret, a blinding factor or a quote
 /// key.
@@ -23,7 +25,7 @@ enum DerivationType {
 }
 
 /// [CashuKeyDerivation] in pure Dart: BIP-32 for `00` keyset ids, HMAC-SHA256
-/// for `01` ones.
+/// for `01` and `02` ones.
 class DartCashuKeyDerivation implements CashuKeyDerivation {
   static const int derivationPurpose = 129372;
   static const int derivationCoinType = 0;
@@ -62,6 +64,8 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
         keysetId: keysetId,
         counter: counter,
       );
+    } else if (isV3KeysetId(keysetId)) {
+      return _deriveV3(seed: seedBytes, keysetId: keysetId, counter: counter);
     }
 
     throw Exception(
@@ -184,6 +188,50 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
 
     return hmacDigest;
   }
+
+  static CashuSeedDeriveSecretResult _deriveV3({
+    required Uint8List seed,
+    required String keysetId,
+    required int counter,
+  }) {
+    final scope = CashuTools.hexToBytes(keysetId);
+    if (scope.length != 33) {
+      throw ArgumentError.value(keysetId, 'keysetId', 'must be a full id');
+    }
+    if (counter < 0) throw ArgumentError.value(counter, 'counter');
+
+    Uint8List derive(DerivationType type, BigInt order) {
+      for (var attempt = 0; attempt < 1 << 16; attempt++) {
+        final digest = Uint8List.fromList(
+          Hmac(sha256, seed).convert([
+            ...utf8.encode('Cashu_KDF_HMAC_SHA256'),
+            ..._uint32BE(scope.length),
+            ...scope,
+            ..._bigUint64BE(counter),
+            type.value,
+            ..._uint32BE(attempt),
+          ]).bytes,
+        );
+        final value = _bytesToBigInt(digest);
+        if (value > BigInt.zero && value < order) return digest;
+      }
+      throw StateError('No valid scalar');
+    }
+
+    final secretKey = CashuTools.bytesToHex(
+      derive(DerivationType.secret, secp256k1Order),
+    );
+    return CashuSeedDeriveSecretResult(
+      secretHex: CashuKeypair.fromPrivateKeyHex(secretKey).publicKey,
+      blindingHex: CashuTools.bytesToHex(
+        derive(DerivationType.blindingFactor, blsOrder),
+      ),
+      secretKeyHex: secretKey,
+    );
+  }
+
+  static Uint8List _uint32BE(int value) =>
+      Uint8List(4)..buffer.asByteData().setUint32(0, value);
 
   /// Deprecated BIP32-based derivation with explicit seed parameter
   static CashuSeedDeriveSecretResult _deriveDeprecatedWithSeed({

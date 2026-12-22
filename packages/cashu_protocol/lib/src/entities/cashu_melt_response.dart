@@ -4,14 +4,14 @@ import 'cashu_quote.dart';
 /// The mint's reply to a melt (NUT-05), with the preimage once paid and the
 /// NUT-08 change.
 class CashuMeltResponse {
-  final String qoteId;
+  final String quoteId;
   final String mintUrl;
   final CashuQuoteState state;
   final String? paymentPreimage;
   final List<CashuBlindedSignature> change;
 
   CashuMeltResponse({
-    required this.qoteId,
+    required this.quoteId,
     required this.mintUrl,
     required this.state,
     this.paymentPreimage,
@@ -24,7 +24,7 @@ class CashuMeltResponse {
     required String quoteId,
   }) {
     return CashuMeltResponse(
-      qoteId: quoteId,
+      quoteId: quoteId,
       mintUrl: mintUrl,
       state: CashuQuoteState.fromValue(map['state'] as String),
       paymentPreimage: map['payment_preimage'] as String?,
