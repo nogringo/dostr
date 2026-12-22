@@ -22,6 +22,36 @@ void main() {
     expect(CashuKeyset.fromJson(keyset.toJson()).fetchedAt, 5);
   });
 
+  test('CashuQuoteMelt keeps a null expiry and fee reserve in storage', () {
+    CashuQuoteMelt read(int? expiry, int? feeReserve) =>
+        CashuQuoteMelt.fromJson(
+          CashuQuoteMelt(
+            quoteId: 'q',
+            amount: 1,
+            feeReserve: feeReserve,
+            paid: false,
+            expiry: expiry,
+            mintUrl: 'https://mint.test',
+            state: CashuQuoteState.unpaid,
+            unit: 'sat',
+            request: 'lnbc1',
+          ).toJson(),
+        );
+
+    expect(read(null, null).expiry, isNull);
+    expect(read(null, null).feeReserve, isNull);
+    expect(read(5, 2).expiry, 5);
+    expect(read(5, 2).feeReserve, 2);
+    expect(read(0, 2).expiry, isNull);
+  });
+
+  test('CashuMintInfo has no URL when nothing gives one', () {
+    expect(CashuMintInfo.fromJson({}).urls, isEmpty);
+    expect(CashuMintInfo.fromJson({}, mintUrl: 'https://mint.test').urls, [
+      'https://mint.test',
+    ]);
+  });
+
   test('CashuTools.splitAmount splits amounts past 32 bits', () {
     const amount = 5 * 4294967296 + 3;
     expect(CashuTools.splitAmount(amount), [1, 2, 4294967296, 4 * 4294967296]);

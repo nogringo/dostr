@@ -92,12 +92,14 @@ class CashuQuoteMelt {
   }
 
   factory CashuQuoteMelt.fromJson(Map<String, dynamic> json) {
+    final expiry = json['expiry'] as int?;
     return CashuQuoteMelt(
       quoteId: json['quoteId'] as String,
       amount: json['amount'] as int,
       unit: json['unit'] as String,
       state: CashuQuoteState.fromValue(json['state'] as String),
-      expiry: json['expiry'] as int?,
+      // ndk_cashu stored 0 for a quote that does not expire
+      expiry: expiry == 0 ? null : expiry,
       paid: json['paid'] as bool,
       feeReserve: json['feeReserve'] as int?,
       request: json['request'] as String,
@@ -124,9 +126,9 @@ class CashuQuoteMelt {
     return {
       'quoteId': quoteId,
       'amount': amount,
-      'feeReserve': feeReserve ?? 0,
+      'feeReserve': ?feeReserve,
       'paid': paid,
-      'expiry': expiry ?? 0,
+      'expiry': ?expiry,
       'mintUrl': mintUrl,
       'state': state.value,
       'unit': unit,

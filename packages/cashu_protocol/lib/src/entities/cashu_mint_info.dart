@@ -77,7 +77,7 @@ class CashuMintInfo {
           .toList(),
       motd: json['motd'] as String?,
       iconUrl: json['icon_url'] as String?,
-      urls: ((json['urls'] as List?) ?? [mintUrl])
+      urls: ((json['urls'] as List?) ?? [?mintUrl])
           .map((e) => e.toString())
           .toList(),
       time: (json['time'] is num) ? (json['time'] as num).toInt() : null,

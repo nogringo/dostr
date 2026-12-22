@@ -7,6 +7,7 @@ import 'entities/cashu_token.dart';
 /// Encodes and decodes `cashuB` tokens (NUT-00 v4).
 class CashuTokenEncoder {
   static final v4Prefix = 'cashuB';
+  static final _uriScheme = RegExp('^cashu:', caseSensitive: false);
 
   static String encodeTokenV4({required CashuToken token}) {
     final json = token.toV4Json();
@@ -16,13 +17,15 @@ class CashuTokenEncoder {
     return v4Prefix + base64URL;
   }
 
-  /// null when [token] is not a `cashuB` token
+  /// [token] can have the `cashu:` URI scheme. Null when it is not a `cashuB`
+  /// token.
   static CashuToken? decodedToken(String token) {
-    if (!token.startsWith(v4Prefix)) return null;
+    final serialized = token.replaceFirst(_uriScheme, '');
+    if (!serialized.startsWith(v4Prefix)) return null;
 
     try {
       return CashuToken.fromV4Json(
-        _decodeBase64ToMapByCBOR<Map>(token.substring(v4Prefix.length)),
+        _decodeBase64ToMapByCBOR<Map>(serialized.substring(v4Prefix.length)),
       );
     } catch (_) {
       return null;

@@ -51,6 +51,15 @@ void main() {
       );
     });
 
+    test('decodes a token with the cashu: URI scheme', () {
+      for (final scheme in ['cashu:', 'CASHU:']) {
+        final token = CashuTokenEncoder.decodedToken('$scheme$nut00Token')!;
+        expect(token.proofs, hasLength(3));
+      }
+      expect(CashuTokenEncoder.decodedToken('cashu:'), isNull);
+      expect(CashuTokenEncoder.decodedToken('cashu:cashu:$nut00Token'), isNull);
+    });
+
     test('returns null for what is not a v4 token', () {
       expect(CashuTokenEncoder.decodedToken('cashuAeyJ0b2tlbiI6W119'), isNull);
       expect(CashuTokenEncoder.decodedToken('cashuB!!!'), isNull);

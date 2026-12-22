@@ -29,7 +29,10 @@
  - `CashuProofState.unspend` and `spend` are now `unspent` and `spent`, and `CashuMeltResponse.qoteId` is now `quoteId`.
  - `CashuSeed.setSeedPhrase` is synchronous, so that the constructor throws on an invalid seed phrase. The error was unhandled.
  - `CashuTokenEncoder.decodedToken` returns null on a malformed `cashuB` token instead of throwing.
+ - `CashuTokenEncoder.decodedToken` reads a token with the `cashu:` URI scheme (NUT-00).
  - `CashuKeyset.fromJson` keeps `fetchedAt`.
+ - `CashuQuoteMelt.toJson` leaves out a null `expiry` or `feeReserve`. It stored them as 0, so a quote that does not expire read as expired.
+ - `CashuMintInfo.fromJson` gives no `urls` when neither the JSON nor `mintUrl` has one. It gave the text `null`.
  - `CashuTools.splitAmount` splits amounts past 32 bits on the web. It dropped the rest of the amount there.
  - Spending conditions of v3 keysets (NUT-10, NUT-28): `CashuLock` and `CashuBdhke.createLockedMsg` lock an output, `CashuSpendPaths` reads how a proof can be spent, and `swap`, `meltTokens` and `verifyProof` take the `privateKeys` and `preimages` that unlock it. `CashuMintNut.leaves` holds the conditions a mint can spend.
  - `CashuKeyset.fromResponses` throws a `FormatException` when the keyset id is not the one of its keys, which `CashuTools.deriveKeysetId` gives. `CashuKeyset` has the `finalExpiry` of the keyset.
