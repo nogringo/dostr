@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import 'cashu_exceptions.dart';
 import 'cashu_keypair.dart';
+import 'cashu_p2pk.dart';
 import 'cashu_repository.dart';
 import 'cashu_tools.dart';
 import 'cashu_transaction.dart';
@@ -123,12 +124,13 @@ class HttpCashuRepository implements CashuRepository {
     List<String> privateKeys = const [],
     List<String> preimages = const [],
   }) async {
-    final inputs = _hasV3(proofs)
-        ? CashuTransaction.swap(
-            proofs: proofs,
-            outputs: outputs,
-          ).signProofs(proofs, privateKeys: privateKeys, preimages: preimages)
-        : proofs;
+    var inputs = CashuP2pk.signProofs(proofs, privateKeys: privateKeys);
+    if (_hasV3(proofs)) {
+      inputs = CashuTransaction.swap(
+        proofs: proofs,
+        outputs: outputs,
+      ).signProofs(inputs, privateKeys: privateKeys, preimages: preimages);
+    }
 
     return _request(
       operation: 'swap',
@@ -321,7 +323,7 @@ class HttpCashuRepository implements CashuRepository {
     List<String> privateKeys = const [],
     List<String> preimages = const [],
   }) async {
-    var inputs = proofs;
+    var inputs = CashuP2pk.signProofs(proofs, privateKeys: privateKeys);
     if (_hasV3(proofs)) {
       if (quoteTotal == null) {
         throw ArgumentError.notNull('quoteTotal');
@@ -332,7 +334,7 @@ class HttpCashuRepository implements CashuRepository {
         quoteId: quoteId,
         quoteTotal: quoteTotal,
         feeIndex: feeIndex,
-      ).signProofs(proofs, privateKeys: privateKeys, preimages: preimages);
+      ).signProofs(inputs, privateKeys: privateKeys, preimages: preimages);
     }
 
     return _request(

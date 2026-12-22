@@ -92,7 +92,7 @@ Persist it before the swap: a counter used twice derives an output the mint alre
 `CashuBdhke.unblindSignatures` throws a `FormatException` when the mint did not sign every output for the amount it asks, and a `CashuInvalidSignatureException` when it did not sign with its published key.
 It always checks on a v3 keyset, and on an older one when the mint sends a DLEQ proof (NUT-12).
 `CashuBdhke.verifyProof` does the same for a proof received in a token, without asking the mint, so it cannot tell whether the proof is already spent.
-It returns null when it cannot tell, on an older keyset: the proof has no DLEQ proof, or its secret holds spending conditions (P2PK, HTLC), which are not checked. Only accept a payment offline on `true`.
+It returns null when it cannot tell, on an older keyset: the proof has no DLEQ proof, or its secret holds spending conditions other than P2PK, or P2PK with `SIG_ALL`, which are not checked. Only accept a payment offline on `true`.
 
 ### Minting from an onchain payment
 
@@ -214,6 +214,32 @@ Swap it at once, or read `CashuSpendPaths.of(proof, privateKeys: [...])` before 
 
 When a leaf needs several signers, each one signs the same `CashuTransaction.inputDigest` with `CashuSpendPaths.signLeaf`, and `scriptWitness` makes the `witness` of the proof from their signatures.
 
+### P2PK on older keysets
+
+A keyset older than v3 locks an output with a P2PK secret (NUT-11), the one NIP-61 nutzaps use:
+
+```dart
+final output = CashuBdhke.createP2pkMsg(
+  keysetId: keyset.id,
+  amount: 8,
+  lock: CashuP2pk.toKeys(
+    [receiverPublicKey],
+    locktime: refundTime,
+    refundKeys: [senderPublicKey],
+  ),
+);
+```
+
+Without `refundKeys`, anyone can spend the proof after the `locktime`.
+On a mint that does not support P2PK, anyone can spend it at any time, so check `mintInfo.nuts[11]?.supported` first.
+As on v3 keysets, make a lock for each output, and store the output before the swap.
+
+The receiver gives `privateKeys` to `verifyProof`, `swap` and `meltTokens`, as above: they check the lock and sign the witness.
+`CashuP2pk.parse(proof.secret)` tells who else can spend the proof, and when.
+When a lock needs several signers, each one signs with `CashuP2pk.sign`, and the `witness` of the proof is the JSON `{"signatures": [...]}` of them all.
+
+HTLC proofs (NUT-14) and those locked with `SIG_ALL` need a `witness` you make yourself.
+
 ### Animated QR codes
 
 Show a token too large for one QR code as an animated QR code (NUT-16):
@@ -249,7 +275,8 @@ A token that fits in one QR code goes in as its `cashuB` string.
 - NUT-06: mint info (`CashuMintInfo`).
 - NUT-07: proof states.
 - NUT-09: restore.
-- NUT-10, NUT-28: spending conditions and blinded keys on v3 keysets (`CashuLock`, `CashuSpendPaths`). On older ones, a locked proof needs a `witness` you make yourself.
+- NUT-10, NUT-28: spending conditions and blinded keys on v3 keysets (`CashuLock`, `CashuSpendPaths`).
+- NUT-11: P2PK secrets on older keysets (`CashuP2pk`), with several signers, a locktime and refund keys, signed with `SIG_INPUTS`.
 - NUT-12: DLEQ proofs (`CashuDleq`).
 - NUT-13: deterministic secrets from a BIP-39 seed phrase (`CashuSeed`, `DartCashuKeyDerivation`), for the three keyset id versions.
 - NUT-16: animated QR codes (`CashuTokenUrEncoder`), on the Uniform Resources of a copy of [dart-bc-ur](https://github.com/bukata-sa/dart-bc-ur) by Aleksandr Bukata, MIT licensed (see `lib/src/ur/LICENSE`).

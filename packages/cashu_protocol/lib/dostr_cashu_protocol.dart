@@ -22,6 +22,7 @@ export 'src/cashu_keypair.dart';
 export 'src/cashu_lock.dart';
 export 'src/cashu_nutroot.dart';
 export 'src/cashu_p2bk.dart' show CashuP2bk;
+export 'src/cashu_p2pk.dart';
 export 'src/cashu_repository.dart';
 export 'src/cashu_seed.dart';
 export 'src/cashu_spend_paths.dart';

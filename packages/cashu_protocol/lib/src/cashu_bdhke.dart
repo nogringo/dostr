@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dostr_secp256k1/dostr_secp256k1.dart';
@@ -9,6 +10,7 @@ import 'bls12_381/pairing.dart';
 import 'cashu_exceptions.dart';
 import 'cashu_key_derivation.dart';
 import 'cashu_lock.dart';
+import 'cashu_p2pk.dart';
 import 'cashu_seed.dart';
 import 'cashu_spend_paths.dart';
 import 'cashu_tools.dart';
@@ -73,7 +75,7 @@ class CashuBdhke {
   }
 
   /// An output of the v3 keyset [keysetId] that [lock] locks. Give each output
-  /// a lock of its own.
+  /// a lock of its own. Older keysets go through [createP2pkMsg].
   ///
   /// The seed phrase cannot restore it: store it before the mint gets it.
   static CashuBlindedMessageItem createLockedMsg({
@@ -97,6 +99,38 @@ class CashuBdhke {
       secret: lock.secret,
       r: r,
       spendInfo: lock.spendInfo,
+      amount: amount,
+    );
+  }
+
+  /// An output of [keysetId], older than v3, that [lock] locks. Give each output
+  /// a lock of its own.
+  ///
+  /// The seed phrase cannot restore it: store it before the mint gets it.
+  static CashuBlindedMessageItem createP2pkMsg({
+    required String keysetId,
+    required int amount,
+    required CashuP2pk lock,
+  }) {
+    if (isV3KeysetId(keysetId)) {
+      throw ArgumentError.value(
+        keysetId,
+        'keysetId',
+        'a v3 keyset, which takes a CashuLock',
+      );
+    }
+    final (blindedMessageHex, r) = blindMessage(
+      lock.secret,
+      keysetId: keysetId,
+    );
+    return CashuBlindedMessageItem(
+      blindedMessage: CashuBlindedMessage(
+        id: keysetId,
+        amount: amount,
+        blindedMessage: blindedMessageHex,
+      ),
+      secret: lock.secret,
+      r: r,
       amount: amount,
     );
   }
@@ -348,9 +382,10 @@ class CashuBdhke {
   ///
   /// On an older keyset, that is a valid DLEQ proof (NUT-12). Null when the
   /// proof has none, or one without its blinding factor: only the mint can tell.
-  /// Null too when its secret holds spending conditions (legacy NUT-10), which
-  /// are not checked: it may be locked to someone else, whatever [privateKeys]
-  /// and [preimages] are.
+  /// A P2PK secret (NUT-11) also needs [privateKeys] that can spend it now, and
+  /// others may be able to as well: read [CashuP2pk.parse] before keeping it.
+  /// Null with other spending conditions, such as a hashlock or `SIG_ALL`, which
+  /// are not checked.
   static bool? verifyProof({
     required CashuProof proof,
     required CashuKeyset keyset,
@@ -384,7 +419,12 @@ class CashuBdhke {
             CashuTools.hashToCurve(proof.secret) + Secp256k1Point.generator * r,
         blindedSignature: pointFromHex(proof.unblindedSig) + mintKey * r,
       );
-      return isSigned && _mayHoldConditions(proof.secret) ? null : isSigned;
+      if (!isSigned || !_mayHoldConditions(proof.secret)) return isSigned;
+      final lock = CashuP2pk.parse(proof.secret);
+      if (lock == null || lock.isSigAll || !_hasOneReading(proof.secret)) {
+        return null;
+      }
+      return lock.canSpend(privateKeys: privateKeys);
     } on FormatException {
       return false;
     }
@@ -393,6 +433,12 @@ class CashuBdhke {
   // Not jsonDecode: the parser of a mint can accept what Dart refuses.
   static bool _mayHoldConditions(String secret) =>
       secret.trimLeft().startsWith('[');
+
+  // A field given twice could be read as another lock by the mint.
+  static bool _hasOneReading(String json) {
+    String withoutSpaces(String text) => text.replaceAll(RegExp(r'\s'), '');
+    return withoutSpaces(json) == withoutSpaces(jsonEncode(jsonDecode(json)));
+  }
 
   // Batch verification of NUT-00
   static bool _verifyV3Signatures(

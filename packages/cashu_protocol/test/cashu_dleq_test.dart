@@ -7,6 +7,9 @@ import 'package:test/test.dart';
 
 const generatorHex =
     '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798';
+final generatorKey = '1'.padLeft(64, '0');
+const otherKey =
+    '02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5';
 
 void main() {
   // https://github.com/cashubtc/nuts/blob/main/legacy/tests/12-tests.md
@@ -87,8 +90,12 @@ void main() {
         'daf4dd00a2b68a0858a80450f52c8a7d2ccf87d375e43e216e0c571f089f63e9';
     const r =
         'a6d13fcd7a18442e6076f5e1e7c887ad5de40a019824bdfa9fe740d302e8d861';
-    bool? verify(CashuProof proof) =>
-        CashuBdhke.verifyProof(proof: proof, keyset: keyset);
+    bool? verify(CashuProof proof, {List<String> privateKeys = const []}) =>
+        CashuBdhke.verifyProof(
+          proof: proof,
+          keyset: keyset,
+          privateKeys: privateKeys,
+        );
 
     test('accepts the vector', () {
       expect(verify(proof(secret: secret, r: r)), isTrue);
@@ -104,46 +111,71 @@ void main() {
       expect(verify(proof(secret: secret)), isNull);
     });
 
-    test('cannot tell when the secret holds spending conditions', () {
-      // The mint key is the generator, so C is Y and C_ is B_.
-      CashuProof signed(String secret) {
-        final Y = CashuTools.hashToCurve(secret);
-        final blinded = Y + Secp256k1Point.generator * BigInt.two;
-        String hex(Secp256k1Point point, {bool compressed = false}) => point
-            .toSec1(compressed: compressed)
-            .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
-            .join();
-        final nonce = BigInt.from(3);
-        final e = sha256.convert(
-          utf8.encode(
-            [
-              Secp256k1Point.generator * nonce,
-              blinded * nonce,
-              Secp256k1Point.generator,
-              blinded,
-            ].map(hex).join(),
-          ),
-        );
-        final s = (BigInt.parse('$e', radix: 16) + nonce) % secp256k1Order;
-        return CashuProof(
-          keysetId: keyset.id,
-          amount: 1,
-          secret: secret,
-          unblindedSig: hex(Y, compressed: true),
-          dleq: CashuDleq(
-            e: '$e',
-            s: s.toRadixString(16).padLeft(64, '0'),
-            r: '2',
-          ),
-        );
-      }
+    // The mint key is the generator, so C is Y and C_ is B_.
+    CashuProof signed(String secret) {
+      final Y = CashuTools.hashToCurve(secret);
+      final blinded = Y + Secp256k1Point.generator * BigInt.two;
+      String hex(Secp256k1Point point, {bool compressed = false}) => point
+          .toSec1(compressed: compressed)
+          .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+          .join();
+      final nonce = BigInt.from(3);
+      final e = sha256.convert(
+        utf8.encode(
+          [
+            Secp256k1Point.generator * nonce,
+            blinded * nonce,
+            Secp256k1Point.generator,
+            blinded,
+          ].map(hex).join(),
+        ),
+      );
+      final s = (BigInt.parse('$e', radix: 16) + nonce) % secp256k1Order;
+      return CashuProof(
+        keysetId: keyset.id,
+        amount: 1,
+        secret: secret,
+        unblindedSig: hex(Y, compressed: true),
+        dleq: CashuDleq(
+          e: '$e',
+          s: s.toRadixString(16).padLeft(64, '0'),
+          r: '2',
+        ),
+      );
+    }
 
+    test('cannot tell when the secret holds conditions it does not check', () {
       expect(verify(signed(secret)), isTrue);
-      final locked = '["P2PK",{"nonce":"00","data":"$generatorHex"}]';
-      for (final secret in [locked, ' $locked', '["HTLC",{"data":NaN}]']) {
-        expect(verify(signed(secret)), isNull, reason: secret);
+      for (final secret in [
+        '["HTLC",{"data":NaN}]',
+        '["P2PK",{"nonce":"00","data":"$generatorHex",'
+            '"tags":[["sigflag","SIG_ALL"]]}]',
+        '["P2PK",{"nonce":"00","data":"$otherKey","data":"$generatorHex"}]',
+      ]) {
+        expect(
+          verify(signed(secret), privateKeys: [generatorKey]),
+          isNull,
+          reason: secret,
+        );
       }
-      expect(verify(proof(secret: locked, r: r)), isFalse);
+    });
+
+    test('checks a P2PK secret against the private keys', () {
+      final locked = '["P2PK",{"nonce":"00","data":"$generatorHex"}]';
+      for (final secret in [locked, ' $locked', locked.replaceAll(':', ': ')]) {
+        expect(verify(signed(secret), privateKeys: [generatorKey]), isTrue);
+        expect(verify(signed(secret), privateKeys: ['2' * 64]), isFalse);
+        expect(verify(signed(secret)), isFalse);
+      }
+      expect(verify(proof(secret: locked)), isNull);
+      expect(
+        verify(
+          proof(secret: locked, r: r),
+          privateKeys: [generatorKey],
+        ),
+        isFalse,
+      );
+      expect(verify(signed('["P2PK",{"nonce":"00","data":"02aa"}]')), isFalse);
     });
   });
 

@@ -19,8 +19,9 @@ abstract class CashuRepository {
   /// amount first (NUT-03) and unblind with the same order.
   ///
   /// The [proofs] of v3 keysets are signed with the private key they carry, or
-  /// for locked ones with the [privateKeys] and [preimages] that unlock them. A
-  /// proof that has a `witness` already keeps it.
+  /// for locked ones with the [privateKeys] and [preimages] that unlock them. On
+  /// older keysets, [privateKeys] sign for the proofs of a `CashuP2pk`. A proof
+  /// that has a `witness` already keeps it.
   Future<List<CashuBlindedSignature>> swap({
     required String mintUrl,
     required List<CashuProof> proofs,

@@ -46,7 +46,8 @@
  - A mint URL can end with a slash. The requests went to `//v1/`.
  - `DartCashuKeyDerivation` derives the secrets of a `00` keyset faster: it keeps the part of the path that all counters share.
  - `CashuTools.calculateNumberOfBlankOutputs` no longer counts one output too many for some powers of two, such as 2^29.
- - `CashuBdhke.verifyProof` returns null on a proof of a keyset older than v3 whose secret holds spending conditions. It returned true, even when the proof was locked to someone else.
+ - P2PK on keysets older than v3 (NUT-11): `CashuP2pk` and `CashuBdhke.createP2pkMsg` lock an output, and `swap` and `meltTokens` sign the locked proofs with their `privateKeys`. They throw an `ArgumentError` on a proof that these cannot spend, instead of sending it without a witness.
+ - `CashuBdhke.verifyProof` checks a P2PK secret of a keyset older than v3 against the `privateKeys`, and returns null when the secret holds other spending conditions. It returned true, even when the proof was locked to someone else.
  - A token without a mint URL, a unit, an amount or a secret is malformed: `CashuTokenEncoder.decodedToken` returns null. They read as empty strings and 0.
  - `mintTokens`, and `swap` and `meltTokens` with v3 proofs, send the same request when called again with the same arguments, so that a mint can give its cached answer (NUT-19). They signed with fresh random bytes each time.
  - `HttpCashuRepository.checkTokenState` throws a `FormatException` when the states are not those of the proofs asked, in their order. It only refused an empty answer.
