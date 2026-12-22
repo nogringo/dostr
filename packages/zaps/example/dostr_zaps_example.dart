@@ -45,13 +45,30 @@ Future<void> main(List<String> args) async {
     lnurl: lnurl,
   );
 
-  final nostrPubkey = (await lnurl.getLnurlResponse(lud16Link))?.nostrPubkey;
+  try {
+    await run(zaps, lnurl, lud16Link, recipient, relay);
+  } on LnurlException catch (e) {
+    print('${args[2]}: $e');
+  } finally {
+    await relayManager.dispose();
+  }
+}
+
+Future<void> run(
+  Zaps zaps,
+  Lnurl lnurl,
+  String lud16Link,
+  String recipient,
+  RelayUrl relay,
+) async {
+  final nostrPubkey = (await lnurl.getLnurlResponse(lud16Link)).nostrPubkey;
   if (nostrPubkey == null) {
-    print('${args[2]} does not take zaps');
+    print('the recipient does not take zaps');
   } else {
     final receipts = zaps.fetchZappedReceipts(
       pubkey: recipient,
       nostrPubkey: nostrPubkey,
+      limit: 100,
     );
     await for (final receipt in receipts) {
       print(
@@ -65,6 +82,7 @@ Future<void> main(List<String> args) async {
     amountSats: 21,
     signer: Bip340Signer(key.privateKey),
     pubkey: recipient,
+    lud16Link: lud16Link,
     relays: [relay],
   );
   final invoice = await zaps.fetchInvoice(
@@ -72,7 +90,5 @@ Future<void> main(List<String> args) async {
     amountSats: 21,
     zapRequest: zapRequest,
   );
-  print(invoice?.invoice ?? 'no invoice from ${args[2]}');
-
-  await relayManager.dispose();
+  print('${invoice.isZap ? 'zap' : 'plain'} invoice: ${invoice.invoice}');
 }

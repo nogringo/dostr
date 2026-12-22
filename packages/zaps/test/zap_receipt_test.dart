@@ -54,16 +54,18 @@ Nip01Event receipt({
 void main() {
   group('ZapReceipt.fromEvent', () {
     test('reads the receipt and its zap request', () {
-      final zapReceipt = ZapReceipt.fromEvent(
-        receipt(
-          tags: [
-            ['preimage', 'preimage'],
-            ['e', 'eventId'],
-            ['anon', 'anon'],
-          ],
-        ),
+      final event = receipt(
+        tags: [
+          ['preimage', 'preimage'],
+          ['e', 'eventId'],
+          ['anon', 'anon'],
+          ['a', '30023:pubkey:d'],
+        ],
       );
+      final zapReceipt = ZapReceipt.fromEvent(event);
 
+      expect(zapReceipt.id, event.id);
+      expect(zapReceipt.addressableId, '30023:pubkey:d');
       expect(zapReceipt.pubkey, server);
       expect(zapReceipt.paidAt, 1234567890);
       expect(zapReceipt.bolt11, 'lnbc15u1p3xnhl2pp5');

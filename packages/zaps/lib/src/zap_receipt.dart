@@ -12,6 +12,9 @@ import 'zap_request.dart';
 final class ZapReceipt {
   static const kKind = 9735;
 
+  /// the id of the receipt event
+  final String id;
+
   /// the LNURL server that signed the receipt
   final String pubkey;
 
@@ -33,6 +36,9 @@ final class ZapReceipt {
   /// the zapped event, from the `e` tag
   final String? eventId;
 
+  /// the `kind:pubkey:d` coordinate of the zapped event, from the `a` tag
+  final String? addressableId;
+
   /// the `anon` tag, as the receipt has it
   final String? anon;
 
@@ -40,6 +46,7 @@ final class ZapReceipt {
   final ZapRequest? zapRequest;
 
   const ZapReceipt._({
+    required this.id,
     required this.pubkey,
     required this.paidAt,
     required this.bolt11,
@@ -47,6 +54,7 @@ final class ZapReceipt {
     required this.preimage,
     required this.recipient,
     required this.eventId,
+    required this.addressableId,
     required this.anon,
     required this.zapRequest,
   });
@@ -64,6 +72,7 @@ final class ZapReceipt {
     }
     final bolt11 = event.getFirstTag('bolt11');
     return ZapReceipt._(
+      id: event.id,
       pubkey: event.pubkey,
       paidAt: event.createdAt,
       bolt11: bolt11,
@@ -71,6 +80,7 @@ final class ZapReceipt {
       preimage: event.getFirstTag('preimage'),
       recipient: event.getFirstTag('p'),
       eventId: event.getFirstTag('e'),
+      addressableId: event.getFirstTag('a'),
       anon: event.getFirstTag('anon'),
       zapRequest: _zapRequestOf(event.getFirstTag('description')),
     );
@@ -136,5 +146,5 @@ final class ZapReceipt {
 
   @override
   String toString() =>
-      'ZapReceipt(pubkey: $pubkey, paidAt: $paidAt, amountMsats: $amountMsats, recipient: $recipient, eventId: $eventId, sender: $sender, comment: $comment)';
+      'ZapReceipt(id: $id, pubkey: $pubkey, paidAt: $paidAt, amountMsats: $amountMsats, recipient: $recipient, eventId: $eventId, addressableId: $addressableId, sender: $sender, comment: $comment)';
 }

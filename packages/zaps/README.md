@@ -1,6 +1,6 @@
 # dostr_zaps
 
-[NIP-57](https://github.com/nostr-protocol/nips/blob/master/57.md) zaps for Nostr: create zap requests, fetch the invoice to pay from a lightning address ([LUD-06](https://github.com/lnurl/luds/blob/luds/06.md), [LUD-16](https://github.com/lnurl/luds/blob/luds/16.md)), and read zap receipts.
+[NIP-57](https://github.com/nostr-protocol/nips/blob/master/57.md) zaps for Nostr: create zap requests, share a zap between several recipients, fetch the invoice to pay from a lightning address ([LUD-06](https://github.com/lnurl/luds/blob/luds/06.md), [LUD-16](https://github.com/lnurl/luds/blob/luds/16.md)), and read zap receipts.
 Paying the invoice is up to your wallet.
 
 ## Standalone
@@ -34,6 +34,7 @@ final zapRequest = await zaps.createZapRequest(
   amountSats: 21,
   signer: Bip340Signer(key.privateKey),
   pubkey: recipient,
+  lud16Link: lud16Link,
   relays: [RelayUrl.parse('wss://relay.example.com')],
 );
 final invoice = await zaps.fetchInvoice(
@@ -44,7 +45,7 @@ final invoice = await zaps.fetchInvoice(
 
 final server = await lnurl.getLnurlResponse(lud16Link);
 final receipts = await zaps
-    .fetchZappedReceipts(pubkey: recipient, nostrPubkey: server!.nostrPubkey!)
+    .fetchZappedReceipts(pubkey: recipient, nostrPubkey: server.nostrPubkey!)
     .toList();
 ```
 
@@ -52,11 +53,35 @@ final receipts = await zaps
 `subscribe` opens a live subscription to a filter and returns its events, with their signatures verified, and a `close` to end it.
 `lnurl` fetches the LNURL-pay metadata and the invoices, `HttpLnurlTransport` does it over HTTPS.
 
-`fetchInvoice` encodes the zap request in the invoice only when the LNURL server allows Nostr and the request is signed.
-Without a zap request it returns a plain lightning invoice.
-Pass `eventId` or `addressableId` to `createZapRequest` to zap an event, and `comment` for a message.
+Pass `eventId` or `addressableId` to `createZapRequest` to zap an event, with its kind as `eventKind`, and `comment` for a message.
+`lud16Link` adds the `lnurl` tag that NIP-57 recommends.
+
+The invoice carries the zap request only when the LNURL server supports zaps.
+Otherwise, or without a zap request, it is a plain lightning invoice: `invoice.isZap` is false, and paying it publishes no receipt.
+
+`fetchInvoice` and `getLnurlResponse` throw a `LnurlException` when they have nothing to give:
+
+- `LnurlAmountOutOfRangeException`: the server does not take this amount, its `minSendable` and `maxSendable` say what it takes.
+- `LnurlRefusedException`: the server answered with an error, its `reason` says why.
+- `LnurlInvoiceAmountException`: the invoice is not for the amount asked, do not pay it.
+- `LnurlRequestException`: the server cannot be reached, or does not answer as a LNURL-pay server.
 
 More in [example/](example/), which runs `query` and `subscribe` on the `RelayReqs` of [`dostr_core`](https://pub.dev/packages/dostr_core).
+
+## Splits
+
+An event can name who to zap instead of its author, with weights, in its `zap` tags.
+`ZapSplit.fromEvent` reads them and `ZapSplit.share` shares an amount between them, in whole sats that add up to it:
+
+```dart
+final splits = ZapSplit.fromEvent(event);
+for (final (:split, :amountSats) in ZapSplit.share(1000, splits)) {
+  print('$amountSats sats to ${split.pubkey}, found on ${split.relay}');
+}
+```
+
+Each share is a zap of its own, with its own zap request and invoice, to the lightning address of `split.pubkey`.
+`splits` is empty when the event names nobody: zap its author.
 
 ## Receipts
 
@@ -80,15 +105,20 @@ await live.close();
 ```
 
 `nostrPubkey` is the `nostrPubkey` of the recipient's LNURL server, which `getLnurlResponse(link)` of your `Lnurl` returns.
+It is null when that server does not support zaps.
 Only the receipts it signed are asked for, and only those that pass `ZapReceipt.isValid`, the checks of NIP-57, come out:
 
 - The receipt names the recipient of the zap request it carries.
 - The invoice has the amount of the zap request, to the millisat.
-- The `lnurl` of the zap request is the recipient's, when you pass it as `recipientLnurl`.
+- The `lnurl` of the zap request, when it has one, is the recipient's, when you pass it as `recipientLnurl`. `Lnurl.encodeLink(lud16Link)` gives it.
 
 Per NIP-57 this proves the receipt came from that server, not that the payment happened.
 Receipts from a server the recipient used before no longer pass.
 `ZapReceipt.isValid` trusts the pubkey of the event, so `query` and `subscribe` must verify the signatures, as `RelayReqs` of `dostr_core` does.
+
+Relays cap how many events they return, so a total over a much zapped recipient needs several queries.
+`fetchZappedReceipts` takes `since`, `until` and `limit` for that: ask again with the `paidAt` of the oldest receipt as `until`, and skip the receipts whose `id` you already have.
+Page through one relay at a time, since each one stops at a different date.
 
 `ZapReceipt.fromEvent(event)` reads a receipt without checking it, and `bolt11AmountMsats(invoice)` reads the amount of an invoice.
 
@@ -98,6 +128,7 @@ Receipts from a server the recipient used before no longer pass.
 The deep imports under `package:ndk/domain_layer/usecases/zaps/`, `package:ndk/domain_layer/usecases/lnurl/`, `package:ndk/domain_layer/repositories/lnurl_transport.dart` and `package:ndk/data_layer/repositories/lnurl_http_impl.dart` are now `package:dostr_zaps/dostr_zaps.dart`.
 `Zaps` takes `query` and `subscribe` instead of `requests`.
 `fetchZappedReceipts` and `subscribeToZapReceipts` take the `nostrPubkey` of the recipient's LNURL server, and give only the receipts that pass `ZapReceipt.isValid`.
+`fetchInvoice` and `getLnurlResponse` throw a `LnurlException` instead of returning null, and `fetchInvoice` an `ArgumentError` for a zap request that is not signed.
 `subscribeToZapReceipts` returns a `ZapReceiptsSubscription` instead of an `NdkResponse`: read the `ZapReceipt`s of `receipts` instead of the events of `stream`, and call `close()` instead of `ndk.requests.closeSubscription(response.requestId)`.
 `Lnurl.getAmountFromBolt11(bolt11)` is now `bolt11AmountMsats(bolt11)`, in millisats, and null rather than 0 for an invoice it cannot read.
 `ZapReceipt`, `LnurlResponse` and `InvoiceResponse` are immutable.

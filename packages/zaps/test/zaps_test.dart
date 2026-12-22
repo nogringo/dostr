@@ -58,7 +58,7 @@ void main() {
                 "message": "Payment Received!",
               },
               "routes": [],
-              "pr": "lnbc1000....",
+              "pr": "lnbc10u1p",
             }),
             200,
           );
@@ -83,17 +83,35 @@ void main() {
         amountSats: amount,
         zapRequest: zapRequest,
       );
-      expect(invoiceResponse!.amountSats, amount);
-      expect(invoiceResponse.invoice, startsWith("lnbc$amount"));
+      expect(invoiceResponse.amountSats, amount);
+      expect(invoiceResponse.invoice, 'lnbc10u1p');
     });
 
-    test('fetchInvoice returns null for invalid input', () async {
-      var invoiceCode = await zaps.fetchInvoice(
-        lud16Link: 'invalid',
-        amountSats: 1000,
+    test('fetchInvoice throws when the server cannot be reached', () {
+      expect(
+        zaps.fetchInvoice(lud16Link: 'invalid', amountSats: 1000),
+        throwsA(isA<LnurlRequestException>()),
       );
-      expect(invoiceCode, isNull);
     });
+
+    test(
+      'createZapRequest names the lnurl and the kind of the event',
+      () async {
+        const link = 'https://domain.com/.well-known/lnurlp/name';
+        final zapRequest = await zaps.createZapRequest(
+          amountSats: 21,
+          signer: Bip340Signer(key.privateKey),
+          pubkey: 'pubkey',
+          lud16Link: link,
+          addressableId: '30023:pubkey:d',
+          eventKind: 30023,
+          relays: [relay1],
+        );
+
+        expect(zapRequest.getFirstTag('lnurl'), Lnurl.encodeLink(link));
+        expect(zapRequest.getFirstTag('k'), '30023');
+      },
+    );
 
     test('fetchInvoice sends the comment to the callback', () async {
       final link = 'https://domain.com/.well-known/lnurlp/name';
@@ -307,6 +325,21 @@ void main() {
           .toList();
 
       expect(receipts.single.amountMsats, 2100000);
+    });
+
+    test('fetchZappedReceipts bounds the receipts', () async {
+      await zaps
+          .fetchZappedReceipts(
+            pubkey: 'recipient',
+            nostrPubkey: server,
+            since: 1,
+            until: 2,
+            limit: 3,
+          )
+          .toList();
+
+      final filter = relays.queries.single.filter;
+      expect((filter.since, filter.until, filter.limit), (1, 2, 3));
     });
 
     test('fetchZappedReceipts passes its timeout and addressable id', () async {

@@ -1,5 +1,5 @@
-/// Nostr zaps (NIP-57): zap requests, LNURL-pay invoices and zap
-/// receipts.
+/// Nostr zaps (NIP-57): zap requests, LNURL-pay invoices, zap receipts and
+/// zap splits.
 ///
 /// ```dart
 /// final zaps = Zaps(
@@ -17,8 +17,10 @@ export 'src/bolt11.dart';
 export 'src/http_lnurl_transport.dart';
 export 'src/invoice_response.dart';
 export 'src/lnurl.dart';
+export 'src/lnurl_exception.dart';
 export 'src/lnurl_response.dart';
 export 'src/lnurl_transport.dart';
 export 'src/zap_receipt.dart';
 export 'src/zap_request.dart';
+export 'src/zap_split.dart';
 export 'src/zaps.dart';

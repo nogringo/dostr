@@ -6,7 +6,8 @@ import 'package:dostr_signer/dostr_signer.dart';
 
 import 'invoice_response.dart';
 import 'lnurl.dart';
-import 'logger.dart';
+import 'lnurl_exception.dart';
+import 'lnurl_response.dart';
 import 'zap_receipt.dart';
 import 'zap_request.dart';
 
@@ -51,46 +52,42 @@ class Zaps {
        _lnurl = lnurl;
 
   /// The invoice of [amountSats] that the LNURL-pay server at [lud16Link]
-  /// issues, or null when the server cannot be reached or gives none.
+  /// issues.
   ///
-  /// The invoice carries [zapRequest] when the server allows Nostr and
-  /// [zapRequest] is signed, and [comment] when the server takes comments.
-  Future<InvoiceResponse?> fetchInvoice({
+  /// It carries [zapRequest] when the server supports zaps, and is a plain
+  /// invoice otherwise: [InvoiceResponse.isZap] tells which. It carries
+  /// [comment] when the server takes comments.
+  ///
+  /// Throws an [ArgumentError] when [zapRequest] is not signed, and a
+  /// [LnurlException] when there is no invoice to pay, as
+  /// [Lnurl.fetchInvoice] and [Lnurl.getLnurlResponse] do.
+  Future<InvoiceResponse> fetchInvoice({
     required String lud16Link,
     required int amountSats,
     ZapRequest? zapRequest,
     String? comment,
-  }) async {
-    final lnurlResponse = await _lnurl.getLnurlResponse(lud16Link);
-    if (lnurlResponse == null) {
-      return null;
-    }
-
-    try {
-      return await _lnurl.fetchInvoice(
-        lnurlResponse: lnurlResponse,
-        amountSats: amountSats,
-        zapRequest: zapRequest,
-        comment: comment,
-      );
-    } catch (e) {
-      logger.fine(() => e);
-      return null;
-    }
-  }
+  }) async => _lnurl.fetchInvoice(
+    lnurlResponse: await _lnurl.getLnurlResponse(lud16Link),
+    amountSats: amountSats,
+    zapRequest: zapRequest,
+    comment: comment,
+  );
 
   /// A zap request of [amountSats] to [pubkey], signed by [signer], that asks
   /// the recipient's LNURL server to publish its receipt to [relays].
   ///
-  /// [eventId] or [addressableId] zaps an event rather than a profile,
-  /// [comment] is the sender's message, and [pollOption] votes in a zap poll.
+  /// [lud16Link] is the link the invoice will be asked to, for the `lnurl` tag
+  /// that NIP-57 recommends. [eventId] or [addressableId] zaps an event rather
+  /// than a profile, and [eventKind] is the kind of that event. [comment] is the sender's message, and [pollOption] votes in a zap poll.
   /// Throws an [ArgumentError] when [amountSats] is negative.
   Future<ZapRequest> createZapRequest({
     required int amountSats,
     required NostrSigner signer,
     required String pubkey,
+    String? lud16Link,
     String? eventId,
     String? addressableId,
+    int? eventKind,
     String? comment,
     required Iterable<RelayUrl> relays,
     String? pollOption,
@@ -107,9 +104,11 @@ class Zaps {
       tags: [
         ['relays', ...relays],
         ['amount', '${amountSats * 1000}'],
+        if (lud16Link != null) ['lnurl', Lnurl.encodeLink(lud16Link)],
         ['p', pubkey],
         if (eventId != null) ['e', eventId],
         if (addressableId != null) ['a', addressableId],
+        if (eventKind != null) ['k', '$eventKind'],
         if (pollOption != null) ['poll_option', pollOption],
       ],
       content: comment ?? '',
@@ -126,12 +125,19 @@ class Zaps {
   /// out. Receipts from a server the recipient left are not valid anymore.
   ///
   /// Pass [eventId] or [addressableId] for the zaps of one event.
+  ///
+  /// [since] and [until] bound [ZapReceipt.paidAt], in Unix seconds, both
+  /// included. [limit] is the most receipts each relay returns, the newest
+  /// ones, before the invalid ones are dropped.
   Stream<ZapReceipt> fetchZappedReceipts({
     required String pubkey,
     required String nostrPubkey,
     String? recipientLnurl,
     String? eventId,
     String? addressableId,
+    int? since,
+    int? until,
+    int? limit,
     Duration timeout = const Duration(seconds: 10),
   }) {
     final filter = _receiptsFilter(
@@ -139,6 +145,9 @@ class Zaps {
       nostrPubkey: nostrPubkey,
       eventId: eventId,
       addressableId: addressableId,
+      since: since,
+      until: until,
+      limit: limit,
     );
     return _validReceipts(
       _query(filter, timeout: timeout),
@@ -180,12 +189,18 @@ class Zaps {
     required String nostrPubkey,
     required String? eventId,
     required String? addressableId,
+    int? since,
+    int? until,
+    int? limit,
   }) => Filter(
     kinds: [ZapReceipt.kKind],
     authors: [nostrPubkey],
     eTags: eventId != null ? [eventId] : null,
     aTags: addressableId != null ? [addressableId] : null,
     pTags: [pubkey],
+    since: since,
+    until: until,
+    limit: limit,
   );
 
   static Stream<ZapReceipt> _validReceipts(
