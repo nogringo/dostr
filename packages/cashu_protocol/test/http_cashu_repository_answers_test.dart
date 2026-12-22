@@ -264,6 +264,107 @@ void main() {
     );
   });
 
+  test('proof states are those of the proofs asked, in order', () async {
+    Future<List<CashuTokenStateResponse>> check(List<String> answered) =>
+        answering({
+          'states': [
+            for (final y in answered) {'Y': y, 'state': 'UNSPENT'},
+          ],
+        }).checkTokenState(mintUrl: mintUrl, proofPubkeys: ['02aa', '02bb']);
+
+    expect((await check(['02AA', '02bb'])).length, 2);
+    await expectLater(check([]), throwsFormatException);
+    await expectLater(check(['02aa']), throwsFormatException);
+    await expectLater(check(['02aa', '02cc']), throwsFormatException);
+    await expectLater(check(['02bb', '02aa']), throwsFormatException);
+  });
+
+  group('the same call sends the same request (NUT-19)', () {
+    final bodies = <String>[];
+    final mint = HttpCashuRepository(
+      client: MockClient((request) async {
+        bodies.add(request.body);
+        return http.Response(
+          jsonEncode({
+            'state': 'PAID',
+            'signatures': [signature],
+          }),
+          200,
+        );
+      }),
+    );
+    setUp(bodies.clear);
+
+    Future<void> expectSameTwice(Future<Object> Function() call) async {
+      await call();
+      await call();
+      expect(bodies, hasLength(2));
+      expect(bodies.first, bodies.last);
+    }
+
+    final v3Id = '02${'ab' * 32}';
+    final v3Outputs = [
+      CashuBlindedMessage(id: v3Id, amount: 1, blindedMessage: 'aa' * 48),
+    ];
+    final bearer = CashuProof(
+      keysetId: v3Id,
+      amount: 1,
+      secret: quoteKey.publicKey,
+      unblindedSig: 'aa' * 48,
+      spendInfo: CashuSpendInfo(privateKey: quoteKey.privateKey),
+    );
+    final lock = CashuLock.toConditions([
+      CashuConditionLeaf.threshold(keys: [quoteKey.publicKey]),
+    ]);
+    final locked = CashuProof(
+      keysetId: v3Id,
+      amount: 1,
+      secret: lock.secret,
+      unblindedSig: 'aa' * 48,
+      spendInfo: lock.spendInfo,
+    );
+
+    for (final (name, mintOutputs) in [
+      ('an older', outputs),
+      ('a v3', v3Outputs),
+    ]) {
+      test('to mint on $name keyset', () async {
+        await expectSameTwice(
+          () => mint.mintTokens(
+            mintUrl: mintUrl,
+            quote: 'q',
+            blindedMessagesOutputs: mintOutputs,
+            method: 'bolt11',
+            quoteKey: quoteKey,
+          ),
+        );
+      });
+    }
+
+    test('to swap v3 proofs, locked ones included', () async {
+      await expectSameTwice(
+        () => mint.swap(
+          mintUrl: mintUrl,
+          proofs: [bearer, locked],
+          outputs: v3Outputs,
+          privateKeys: [quoteKey.privateKey],
+        ),
+      );
+    });
+
+    test('to melt v3 proofs', () async {
+      await expectSameTwice(
+        () => mint.meltTokens(
+          mintUrl: mintUrl,
+          quoteId: 'q',
+          proofs: [bearer],
+          outputs: v3Outputs,
+          quoteTotal: 1,
+        ),
+      );
+    });
+  });
+
   group('melt', () {
     const answer = {
       'quote': 'q',

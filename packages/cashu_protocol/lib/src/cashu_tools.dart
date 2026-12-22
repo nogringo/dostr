@@ -7,6 +7,7 @@ import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 import 'encoding.dart';
 import 'entities/cashu_blinded_message.dart';
 import 'entities/cashu_proof.dart';
+import 'scalars.dart';
 
 /// The calculations of the NUTs that belong to no single type: hash_to_curve,
 /// keyset ids, mint quote signatures, amounts and fees.
@@ -71,7 +72,7 @@ class CashuTools {
     }
 
     final messageHash = sha256.convert(message.takeBytes()).bytes;
-    return bytesToHex(Schnorr.sign(messageHash, hexToBytes(privateKeyHex)));
+    return signDigest(messageHash, privateKeyHex);
   }
 
   /// The id that [keys], public keys by amount, derive (NUT-02), in the version

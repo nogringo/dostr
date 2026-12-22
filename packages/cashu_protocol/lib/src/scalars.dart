@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:dostr_secp256k1/dostr_secp256k1.dart';
@@ -17,6 +18,13 @@ List<int> taggedHash(String tag, List<List<int>> parts) {
     for (final part in parts) ...part,
   ]).bytes;
 }
+
+/// The BIP-340 signature of [digest], as hex, always the same for a key: a
+/// request sent again must be identical for the mint to find its cached answer
+/// (NUT-19).
+String signDigest(List<int> digest, String privateKeyHex) => bytesToHex(
+  Schnorr.sign(digest, hexToBytes(privateKeyHex), auxRand: Uint8List(32)),
+);
 
 String scalarToHex(BigInt scalar) => scalar.toRadixString(16).padLeft(64, '0');
 

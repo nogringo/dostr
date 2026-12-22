@@ -48,3 +48,5 @@
  - `CashuTools.calculateNumberOfBlankOutputs` no longer counts one output too many for some powers of two, such as 2^29.
  - `CashuBdhke.verifyProof` returns null on a proof of a keyset older than v3 whose secret holds spending conditions. It returned true, even when the proof was locked to someone else.
  - A token without a mint URL, a unit, an amount or a secret is malformed: `CashuTokenEncoder.decodedToken` returns null. They read as empty strings and 0.
+ - `mintTokens`, and `swap` and `meltTokens` with v3 proofs, send the same request when called again with the same arguments, so that a mint can give its cached answer (NUT-19). They signed with fresh random bytes each time.
+ - `HttpCashuRepository.checkTokenState` throws a `FormatException` when the states are not those of the proofs asked, in their order. It only refused an empty answer.

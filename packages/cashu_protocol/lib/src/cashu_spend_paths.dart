@@ -170,7 +170,7 @@ class CashuSpendPaths {
   }) {
     if (privateKey case final key?) {
       return jsonEncode({
-        'signatures': [_sign(inputDigest, key)],
+        'signatures': [signDigest(inputDigest, key)],
       });
     }
     final open = _openLeaf(preimages, now);
@@ -194,10 +194,7 @@ class CashuSpendPaths {
     List<int> inputDigest,
     CashuConditionLeaf leaf,
     String privateKey,
-  ) => _sign(CashuNutroot.scriptDigest(inputDigest, leaf), privateKey);
-
-  static String _sign(List<int> digest, String privateKey) =>
-      bytesToHex(Schnorr.sign(digest, hexToBytes(privateKey)));
+  ) => signDigest(CashuNutroot.scriptDigest(inputDigest, leaf), privateKey);
 
   /// The witness that spends through [leaf] the input whose digest is
   /// [inputDigest], with [signatures] in any order.

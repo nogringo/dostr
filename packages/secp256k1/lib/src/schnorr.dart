@@ -27,8 +27,9 @@ abstract final class Schnorr {
   /// The 64-byte signature of [message], of any length, with [privateKey].
   ///
   /// Throws an [ArgumentError] when [privateKey] is not 32 bytes between 1
-  /// and n - 1. [auxRand] is for test vectors only: each signature takes 32
-  /// fresh random bytes by default.
+  /// and n - 1. Each signature takes 32 fresh random bytes by default: give
+  /// a fixed [auxRand] for test vectors, or when signing again must give the same
+  /// signature.
   static Uint8List sign(
     List<int> message,
     List<int> privateKey, {

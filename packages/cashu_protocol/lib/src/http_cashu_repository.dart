@@ -373,13 +373,25 @@ class HttpCashuRepository implements CashuRepository {
     body: {'Ys': proofPubkeys},
     parse: (json) {
       final states = json['states'] as List;
-      if (states.isEmpty) {
-        throw const FormatException('The mint returned no states');
+      if (states.length != proofPubkeys.length) {
+        throw FormatException(
+          'The mint returned ${states.length} states for '
+          '${proofPubkeys.length} proofs',
+        );
       }
-      return [
+      final parsed = [
         for (final state in states)
           CashuTokenStateResponse.fromServerMap(state as Map<String, dynamic>),
       ];
+      for (final (i, state) in parsed.indexed) {
+        if (state.Y.toLowerCase() != proofPubkeys[i].toLowerCase()) {
+          throw FormatException(
+            'The state at index $i is not the one of the proof asked',
+            state.Y,
+          );
+        }
+      }
+      return parsed;
     },
   );
 

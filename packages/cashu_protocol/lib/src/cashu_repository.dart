@@ -128,6 +128,8 @@ abstract class CashuRepository {
 
   Future<CashuMintInfo> getMintInfo({required String mintUrl});
 
+  /// The state of each of [proofPubkeys], the `Y` of the proofs, in their order
+  /// (NUT-07). Throws a [FormatException] when the mint answers for others.
   Future<List<CashuTokenStateResponse>> checkTokenState({
     required List<String> proofPubkeys,
     required String mintUrl,

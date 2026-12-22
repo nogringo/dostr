@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 
 import 'cashu_spend_paths.dart';
 import 'encoding.dart';
@@ -71,7 +70,7 @@ class CashuTransaction {
 
   /// The signature, as hex, of the input at [index] with its key.
   String signInput(int index, String privateKeyHex) =>
-      bytesToHex(Schnorr.sign(inputDigest(index), hexToBytes(privateKeyHex)));
+      signDigest(inputDigest(index), privateKeyHex);
 
   /// [proofs], the inputs of this transaction, where each one of a v3 keyset
   /// carries a witness. One that has a witness already keeps it.
