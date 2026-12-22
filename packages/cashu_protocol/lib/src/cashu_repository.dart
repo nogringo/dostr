@@ -12,8 +12,13 @@ import 'entities/cashu_token_state_response.dart';
 /// The mint API: keys, quotes, mint, melt, swap, proof states and restore.
 ///
 /// A request the mint refuses throws a `CashuMintException`, one it does not
-/// answer in time a `TimeoutException`, and an answer that does not follow the
+/// answer in time a `TimeoutException`, one whose connection fails the
+/// `ClientException` of `package:http`, and an answer that does not follow the
 /// NUTs a [FormatException].
+///
+/// After a `TimeoutException` or a `ClientException`, the mint may still have
+/// done what was asked: keep the outputs, and make the same call again (NUT-19)
+/// or use [restore].
 abstract class CashuRepository {
   /// Sends [outputs] in their order, which the signatures follow: sort them by
   /// amount first (NUT-03) and unblind with the same order.

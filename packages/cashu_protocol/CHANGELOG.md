@@ -25,7 +25,7 @@
  - `CashuQuoteMelt` has the `paymentPreimage` and the `change`, so that a melt whose answer got lost does not lose them. Its `paid` follows `state`.
  - A mint quote reads its state from `amount_paid` and `amount_issued`, available as `amountPaid` and `amountIssued`, and can be `issued`, which read as unpaid. `CashuQuote.expiry` can be null, and a keyset without `input_fee_ppk` has no fee: both threw.
  - An unknown quote or proof state throws a `FormatException` instead of reading as unpaid or unspent.
- - A request the mint refuses throws a `CashuMintException` with its error code, one it does not answer in time a `TimeoutException`, and an answer that does not follow the NUTs a `FormatException`. They were all an `Exception`.
+ - A request the mint refuses throws a `CashuMintException` with its error code, one it does not answer in time a `TimeoutException`, and an answer that does not follow the NUTs a `FormatException`. They were all an `Exception`. A connection that fails throws the `ClientException` of `package:http`.
  - `CashuProofState.unspend` and `spend` are now `unspent` and `spent`, and `CashuMeltResponse.qoteId` is now `quoteId`.
  - `CashuSeed.setSeedPhrase` is synchronous, so that the constructor throws on an invalid seed phrase. The error was unhandled.
  - `CashuTokenEncoder.decodedToken` returns null on a malformed `cashuB` token instead of throwing.

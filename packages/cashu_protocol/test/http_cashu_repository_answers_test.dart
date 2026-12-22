@@ -554,6 +554,19 @@ void main() {
     });
   });
 
+  test('a connection that fails is a ClientException', () {
+    final mint = HttpCashuRepository(
+      client: MockClient(
+        (request) async =>
+            throw http.ClientException('Connection closed', request.url),
+      ),
+    );
+    expect(
+      mint.swap(mintUrl: mintUrl, proofs: [], outputs: outputs),
+      throwsA(isA<http.ClientException>()),
+    );
+  });
+
   test('an answer that is not the expected one is a FormatException', () {
     for (final body in ['<html>', '[]', '{}']) {
       expect(

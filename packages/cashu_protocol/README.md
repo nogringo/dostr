@@ -149,8 +149,9 @@ try {
 
 A mint that refuses throws a `CashuMintException`, with its error code.
 One that does not answer in time throws a `TimeoutException`, and one whose answer does not follow the NUTs a `FormatException`.
+A mint that cannot be reached, or a connection that drops, throws the `ClientException` of `package:http`.
 
-After a `TimeoutException`, the mint may still have done what you asked.
+After a `TimeoutException` or a `ClientException`, the mint may still have done what you asked, so keep the outputs.
 Make the same call again, with the same proofs and outputs: it sends the same request, and a mint that lists its path in `mintInfo.nuts[19]?.cachedEndpoints` gives the answer that got lost (NUT-19).
 With another mint, or once the `ttl` of its cache is over, get the signatures of a swap or a mint with `restore`.
 
