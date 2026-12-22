@@ -35,6 +35,11 @@ class CashuQuote {
   /// What the mint issued for this quote so far, or null when it does not say.
   final int? amountIssued;
 
+  /// Unix timestamp in seconds of the last change of the quote, or null when the
+  /// mint does not say. An answer with a lower one than the quote you stored is
+  /// stale: do not replace the quote with it (NUT-04).
+  final int? updatedAt;
+
   final String mintUrl;
 
   CashuQuote({
@@ -49,6 +54,7 @@ class CashuQuote {
     this.quoteKeyCounter = -1,
     this.amountPaid,
     this.amountIssued,
+    this.updatedAt,
   });
 
   factory CashuQuote.fromServerMap({
@@ -66,6 +72,7 @@ class CashuQuote {
       expiry: map['expiry'] as int?,
       amountPaid: map['amount_paid'] as int?,
       amountIssued: map['amount_issued'] as int?,
+      updatedAt: map['updated_at'] as int?,
       mintUrl: mintUrl,
       quoteKey: quoteKey,
       quoteKeyCounter: quoteKeyCounter,
@@ -82,6 +89,7 @@ class CashuQuote {
       expiry: json['expiry'] as int?,
       amountPaid: json['amountPaid'] as int?,
       amountIssued: json['amountIssued'] as int?,
+      updatedAt: json['updatedAt'] as int?,
       mintUrl: json['mintUrl'] as String,
       quoteKey: CashuKeypair.fromJson(json['quoteKey'] as Map<String, dynamic>),
       quoteKeyCounter: json['quoteKeyCounter'] as int? ?? -1,
@@ -98,6 +106,7 @@ class CashuQuote {
       'expiry': ?expiry,
       'amountPaid': ?amountPaid,
       'amountIssued': ?amountIssued,
+      'updatedAt': ?updatedAt,
       'mintUrl': mintUrl,
       'quoteKey': quoteKey.toJson(),
       'quoteKeyCounter': quoteKeyCounter,
@@ -110,6 +119,7 @@ class CashuQuote {
     int? quoteKeyCounter,
     int? amountPaid,
     int? amountIssued,
+    int? updatedAt,
   }) {
     return CashuQuote(
       quoteId: quoteId,
@@ -120,6 +130,7 @@ class CashuQuote {
       expiry: expiry,
       amountPaid: amountPaid ?? this.amountPaid,
       amountIssued: amountIssued ?? this.amountIssued,
+      updatedAt: updatedAt ?? this.updatedAt,
       mintUrl: mintUrl,
       quoteKey: quoteKey ?? this.quoteKey,
       quoteKeyCounter: quoteKeyCounter ?? this.quoteKeyCounter,

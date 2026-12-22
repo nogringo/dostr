@@ -67,6 +67,7 @@ void main() {
         jsonDecode(jsonEncode(parsed.toJson())) as Map<String, dynamic>,
       );
       expect(stored.expiry, isNull);
+      expect(stored.updatedAt, isNull);
       expect(stored.amountPaid, 8);
       expect(stored.amountIssued, 3);
     });
@@ -111,7 +112,8 @@ void main() {
       final stored = CashuQuote.fromJson(
         jsonDecode(jsonEncode(created.toJson())) as Map<String, dynamic>,
       );
-      for (final quote in [created, fetched, stored]) {
+      for (final quote in [created, fetched, stored, stored.copyWith()]) {
+        expect(quote.updatedAt, 1701704657);
         expect(quote.amount, isNull);
         expect(quote.request, 'bc1q...');
         expect(quote.state, CashuQuoteState.paid);

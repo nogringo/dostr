@@ -33,3 +33,4 @@
  - `CashuKeyset.fromResponses` throws a `FormatException` when the keyset id is not the one of its keys, which `CashuTools.deriveKeysetId` gives. `CashuKeyset` has the `finalExpiry` of the keyset.
  - Onchain melts (NUT-30): `getMeltQuote` takes an `amount`, `CashuQuoteMelt` has the `feeOptions`, the `selectedFeeIndex`, the `outpoint` and the `total` to pay, and `meltTokens` takes a `feeIndex`.
  - Onchain mint quotes (NUT-30) and BOLT12 ones without an amount (NUT-25): `CashuQuote.amount` can be null, and `getMintQuote` can go without an `amount`. Reading such a quote threw. `getMintQuote` no longer sends an empty `description`.
+ - `CashuQuote.updatedAt` tells a stale answer of the mint from a newer one (NUT-04).

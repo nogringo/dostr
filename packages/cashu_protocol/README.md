@@ -98,6 +98,7 @@ It returns null when a proof of an older keyset has no DLEQ proof.
 
 Leave out the `amount` of `getMintQuote` with the `onchain` method (NUT-30): the quote has none, and whatever reaches its `request`, a Bitcoin address, can be minted once confirmed.
 The address can be paid several times, so ask `getMintQuoteByQuoteId` again, mint up to `amountPaid` minus `amountIssued`, and give that `amountIssued` to `mintTokens`.
+Ignore an answer whose `updatedAt` is lower than the one you stored: it is stale.
 Mint with the `quoteKey` of the first quote: the mint only knows its public key.
 A payment below the `min_amount` of the mint, or that it first sees after the `expiry`, is lost.
 
