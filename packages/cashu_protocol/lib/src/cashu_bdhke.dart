@@ -348,6 +348,9 @@ class CashuBdhke {
   ///
   /// On an older keyset, that is a valid DLEQ proof (NUT-12). Null when the
   /// proof has none, or one without its blinding factor: only the mint can tell.
+  /// Null too when its secret holds spending conditions (legacy NUT-10), which
+  /// are not checked: it may be locked to someone else, whatever [privateKeys]
+  /// and [preimages] are.
   static bool? verifyProof({
     required CashuProof proof,
     required CashuKeyset keyset,
@@ -375,16 +378,21 @@ class CashuBdhke {
       if (dleq == null || factor == null) return null;
       final r = BigInt.parse(factor, radix: 16);
       final mintKey = pointFromHex(mintPubkey);
-      return dleq.verify(
+      final isSigned = dleq.verify(
         mintKey: mintKey,
         blindedMessage:
             CashuTools.hashToCurve(proof.secret) + Secp256k1Point.generator * r,
         blindedSignature: pointFromHex(proof.unblindedSig) + mintKey * r,
       );
+      return isSigned && _mayHoldConditions(proof.secret) ? null : isSigned;
     } on FormatException {
       return false;
     }
   }
+
+  // Not jsonDecode: the parser of a mint can accept what Dart refuses.
+  static bool _mayHoldConditions(String secret) =>
+      secret.trimLeft().startsWith('[');
 
   // Batch verification of NUT-00
   static bool _verifyV3Signatures(

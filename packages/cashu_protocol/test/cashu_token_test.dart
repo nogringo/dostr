@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:cbor/cbor.dart';
 import 'package:dostr_cashu_protocol/dostr_cashu_protocol.dart';
 import 'package:test/test.dart';
 
@@ -66,6 +69,49 @@ void main() {
       expect(CashuTokenEncoder.decodedToken(''), isNull);
       // {'t': [{'p': []}]}, without the keyset id
       expect(CashuTokenEncoder.decodedToken('cashuBoWF0gaFhcIA'), isNull);
+    });
+
+    test('returns null when a required field is missing or empty', () {
+      CashuToken? decode({
+        Map<String, Object?> token = const {},
+        Map<String, Object?> proof = const {},
+      }) {
+        final json = {
+          'm': 'https://mint.example',
+          'u': 'sat',
+          't': [
+            {
+              'i': CborBytes([0, 1, 2, 3, 4, 5, 6, 7]),
+              'p': [
+                {
+                  'a': 1,
+                  's': 'secret',
+                  'c': CborBytes([2, 3]),
+                  ...proof,
+                }..removeWhere((_, value) => value == null),
+              ],
+            },
+          ],
+          ...token,
+        }..removeWhere((_, value) => value == null);
+        final bytes = cbor.encode(CborValue(json));
+        return CashuTokenEncoder.decodedToken(
+          'cashuB${base64Url.encode(bytes).replaceAll('=', '')}',
+        );
+      }
+
+      expect(decode(), isNotNull);
+      for (final field in ['m', 'u', 't']) {
+        expect(decode(token: {field: null}), isNull, reason: field);
+        expect(decode(token: {field: ''}), isNull, reason: field);
+      }
+      for (final field in ['a', 's', 'c']) {
+        expect(decode(proof: {field: null}), isNull, reason: field);
+        expect(decode(proof: {field: ''}), isNull, reason: field);
+      }
+      for (final amount in [0, -1]) {
+        expect(decode(proof: {'a': amount}), isNull, reason: '$amount');
+      }
     });
   });
 }

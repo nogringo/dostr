@@ -125,7 +125,14 @@ class CashuProof {
     final isV3 = isV3KeysetId(keysetId);
     final dleq = json['d'] as Map?;
     final spendInfo = json['si'] as Map?;
-    final secret = json['s']?.toString() ?? '';
+    final amount = json['a'];
+    if (amount is! int || amount < 1) {
+      throw FormatException('Not the amount of a proof', amount);
+    }
+    final secret = json['s'];
+    if (secret is! String || secret.isEmpty) {
+      throw const FormatException('Secret is missing or empty');
+    }
     if (isV3 && hexToBytes(secret).length != 33) {
       throw FormatException('Not the public key a v3 secret is', secret);
     }
@@ -136,7 +143,7 @@ class CashuProof {
 
     return CashuProof(
       keysetId: keysetId,
-      amount: json['a'] ?? 0,
+      amount: amount,
       secret: secret,
       unblindedSig: unblindedSig.toLowerCase(),
       state: state,

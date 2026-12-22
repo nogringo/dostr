@@ -1,4 +1,8 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:dostr_cashu_protocol/dostr_cashu_protocol.dart';
+import 'package:dostr_secp256k1/dostr_secp256k1.dart' show secp256k1Order;
 import 'package:test/test.dart';
 
 const generatorHex =
@@ -98,6 +102,48 @@ void main() {
     test('cannot tell without the DLEQ proof or its blinding factor', () {
       expect(verify(proof(secret: secret, withDleq: false)), isNull);
       expect(verify(proof(secret: secret)), isNull);
+    });
+
+    test('cannot tell when the secret holds spending conditions', () {
+      // The mint key is the generator, so C is Y and C_ is B_.
+      CashuProof signed(String secret) {
+        final Y = CashuTools.hashToCurve(secret);
+        final blinded = Y + Secp256k1Point.generator * BigInt.two;
+        String hex(Secp256k1Point point, {bool compressed = false}) => point
+            .toSec1(compressed: compressed)
+            .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+            .join();
+        final nonce = BigInt.from(3);
+        final e = sha256.convert(
+          utf8.encode(
+            [
+              Secp256k1Point.generator * nonce,
+              blinded * nonce,
+              Secp256k1Point.generator,
+              blinded,
+            ].map(hex).join(),
+          ),
+        );
+        final s = (BigInt.parse('$e', radix: 16) + nonce) % secp256k1Order;
+        return CashuProof(
+          keysetId: keyset.id,
+          amount: 1,
+          secret: secret,
+          unblindedSig: hex(Y, compressed: true),
+          dleq: CashuDleq(
+            e: '$e',
+            s: s.toRadixString(16).padLeft(64, '0'),
+            r: '2',
+          ),
+        );
+      }
+
+      expect(verify(signed(secret)), isTrue);
+      final locked = '["P2PK",{"nonce":"00","data":"$generatorHex"}]';
+      for (final secret in [locked, ' $locked', '["HTLC",{"data":NaN}]']) {
+        expect(verify(signed(secret)), isNull, reason: secret);
+      }
+      expect(verify(proof(secret: locked, r: r)), isFalse);
     });
   });
 

@@ -46,3 +46,5 @@
  - A mint URL can end with a slash. The requests went to `//v1/`.
  - `DartCashuKeyDerivation` derives the secrets of a `00` keyset faster: it keeps the part of the path that all counters share.
  - `CashuTools.calculateNumberOfBlankOutputs` no longer counts one output too many for some powers of two, such as 2^29.
+ - `CashuBdhke.verifyProof` returns null on a proof of a keyset older than v3 whose secret holds spending conditions. It returned true, even when the proof was locked to someone else.
+ - A token without a mint URL, a unit, an amount or a secret is malformed: `CashuTokenEncoder.decodedToken` returns null. They read as empty strings and 0.

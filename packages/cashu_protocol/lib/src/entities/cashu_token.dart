@@ -81,10 +81,13 @@ class CashuToken {
   }
 
   factory CashuToken.fromV4Json(Map json) {
-    final mint = json['m']?.toString() ?? '';
-    final unit = json['u']?.toString() ?? '';
+    final mint = json['m'];
+    final unit = json['u'];
+    if (mint is! String || mint.isEmpty || unit is! String || unit.isEmpty) {
+      throw const FormatException('Mint URL or unit is missing or empty');
+    }
     final memo = json['d']?.toString() ?? '';
-    final tokensJson = json['t'] ?? [];
+    final tokensJson = json['t'];
 
     if (tokensJson is! List) {
       throw const FormatException('Invalid token format: "t" should be a list');

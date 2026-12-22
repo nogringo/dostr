@@ -92,7 +92,7 @@ Persist it before the swap: a counter used twice derives an output the mint alre
 `CashuBdhke.unblindSignatures` throws a `FormatException` when the mint did not sign every output for the amount it asks, and a `CashuInvalidSignatureException` when it did not sign with its published key.
 It always checks on a v3 keyset, and on an older one when the mint sends a DLEQ proof (NUT-12).
 `CashuBdhke.verifyProof` does the same for a proof received in a token, without asking the mint, so it cannot tell whether the proof is already spent.
-It returns null when a proof of an older keyset has no DLEQ proof.
+It returns null when it cannot tell, on an older keyset: the proof has no DLEQ proof, or its secret holds spending conditions (P2PK, HTLC), which are not checked. Only accept a payment offline on `true`.
 
 ### Minting from an onchain payment
 
