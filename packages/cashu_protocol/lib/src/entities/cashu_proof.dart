@@ -63,7 +63,7 @@ class CashuProof {
   /// The input the mint gets. It leaves out [dleq], which would let the mint
   /// link the proof to its blinded signature, and [spendInfo], which holds a
   /// private key.
-  Map<String, Object> toJson() {
+  Map<String, Object> toServerMap() {
     return {
       'id': keysetId,
       'amount': amount,
@@ -71,6 +71,35 @@ class CashuProof {
       'C': unblindedSig,
       'witness': ?witness,
     };
+  }
+
+  /// Everything there is to store, [spendInfo] and its private key included.
+  /// Never send it to the mint, which gets [toServerMap].
+  Map<String, Object> toJson() => {
+    'keysetId': keysetId,
+    'amount': amount,
+    'secret': secret,
+    'unblindedSig': unblindedSig,
+    'state': state.value,
+    'witness': ?witness,
+    'dleq': ?dleq?.toJson(),
+    'spendInfo': ?spendInfo?.toJson(),
+  };
+
+  /// Reads what [toJson] gives.
+  factory CashuProof.fromJson(Map<String, dynamic> json) {
+    final dleq = json['dleq'] as Map?;
+    final spendInfo = json['spendInfo'] as Map?;
+    return CashuProof(
+      keysetId: json['keysetId'] as String,
+      amount: json['amount'] as int,
+      secret: json['secret'] as String,
+      unblindedSig: json['unblindedSig'] as String,
+      state: CashuProofState.fromValue(json['state'] as String),
+      witness: json['witness'] as String?,
+      dleq: dleq == null ? null : CashuDleq.fromJson(dleq),
+      spendInfo: spendInfo == null ? null : CashuSpendInfo.fromJson(spendInfo),
+    );
   }
 
   Map<String, Object> toV4Json() {

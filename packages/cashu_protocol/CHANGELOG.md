@@ -5,7 +5,9 @@
  - A decoded v4 token holds lowercase hex keyset ids and signatures, as mints do. They came out in uppercase, so the keyset ids matched no keyset.
  - `CashuBdhke.blindMessage` generates a uniformly random blinding factor. It was a number below one million, which a mint can guess to link a proof to the blinded message it signed.
  - `CashuBdhke.unblindSignatures` pairs each signature with the output at its position. It sorted both lists by amount, which mixed up outputs of the same amount past 32 of them. It throws a `FormatException` when a signature is missing, has another amount than its output or comes from another keyset.
- - `CashuBdhke.unblindBlankOutputs` unblinds NUT-08 change and restored outputs (NUT-09), whose amounts come from the mint.
+ - `CashuBdhke.unblindBlankOutputs` unblinds NUT-08 change, whose amounts come from the mint.
+ - `CashuBdhke.unblindRestored` unblinds the outputs of a restore (NUT-09). It matches them by `B_`, as the mint leaves out those it never signed.
+ - `CashuProof` and `CashuBlindedMessageItem` have a `toJson` and a `fromJson` to store them, private keys included. The input that the mint gets, which `CashuProof.toJson` was, is now `CashuProof.toServerMap`.
  - `CashuRepo` is now `CashuRepository`, and `CashuRepoImpl` is now `HttpCashuRepository`.
  - secp256k1 points are `Secp256k1Point` from `dostr_secp256k1`, which this package exports, instead of the `ECPoint` of pointycastle: in `CashuTools.hashToCurve`, `CashuKeypair.derivePublicKey` and `CashuBdhke.unblindingSignature`, which no longer returns null. The package no longer depends on `bip340` and `pointycastle`.
  - `CashuTools.getG` and `CashuTools.fastGMultiply` are gone: multiply `Secp256k1Point.generator`, which goes through a table of its multiples. `DartCashuKeyDerivation.secp256k1N` is gone too: use `secp256k1Order`.

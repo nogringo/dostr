@@ -293,6 +293,54 @@ void main() {
       });
     });
 
+    group('restore', () {
+      final outputs = [
+        for (var i = 0; i < 4; i++) mint.output('restored $i', 0),
+      ];
+      List<CashuProof> restore(List<(int, int)> signed, {int? signatures}) =>
+          CashuBdhke.unblindRestored(
+            restoredOutputs: [
+              for (final (index, _) in signed) outputs[index].blindedMessage,
+            ],
+            mintSignatures: [
+              for (final (index, amount) in signed)
+                mint.sign(outputs[index].blindedMessage, amount),
+            ].take(signatures ?? signed.length).toList(),
+            blindedMessages: outputs.take(3).toList(),
+            mintPublicKeys: mint.keyset,
+          );
+
+      test('matches the outputs that the mint signed, in any order', () {
+        final proofs = restore([(2, 8), (1, 4)]);
+
+        expect(proofs.map((proof) => proof.secret), [
+          'restored 2',
+          'restored 1',
+        ]);
+        expect(proofs.map((proof) => proof.unblindedSig), [
+          mint.expectedC('restored 2', 8),
+          mint.expectedC('restored 1', 4),
+        ]);
+      });
+
+      test('of nothing gives no proofs', () => expect(restore([]), isEmpty));
+
+      test('refuses an output that was not asked', () {
+        expect(() => restore([(3, 8)]), throwsFormatException);
+      });
+
+      test('refuses an output given twice', () {
+        expect(() => restore([(1, 8), (1, 8)]), throwsFormatException);
+      });
+
+      test('refuses a missing signature', () {
+        expect(
+          () => restore([(0, 8), (1, 8)], signatures: 1),
+          throwsFormatException,
+        );
+      });
+    });
+
     test('throws when there are more signatures than outputs', () {
       final outputs = [mint.output('only', 1)];
       final signature = mint.sign(outputs[0].blindedMessage, 1);

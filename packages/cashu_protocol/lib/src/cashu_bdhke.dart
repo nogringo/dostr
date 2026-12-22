@@ -183,8 +183,8 @@ class CashuBdhke {
   }
 
   /// The proofs of outputs whose amounts the mint tells: NUT-08 change, which
-  /// can have fewer signatures than [blindedMessages], and restored outputs
-  /// (NUT-09).
+  /// can have fewer signatures than [blindedMessages]. Restored outputs go
+  /// through [unblindRestored].
   ///
   /// The i-th of [mintSignatures] signs the i-th of [blindedMessages]. Throws as
   /// [unblindSignatures] does, but does not compare the amounts: check their sum
@@ -222,6 +222,46 @@ class CashuBdhke {
       );
     }
     return proofs;
+  }
+
+  /// The proofs of a restore (NUT-09), from the [restoredOutputs] and the
+  /// [mintSignatures] that the mint answers with.
+  ///
+  /// The mint leaves out the outputs it never signed, so each signature goes to
+  /// the one of [blindedMessages] that has the same `B_`. The proofs come in the
+  /// order of the answer.
+  ///
+  /// Throws a [FormatException] when the answer has an output that is not one of
+  /// [blindedMessages], has one twice, or has not one signature for each. Throws
+  /// a [CashuInvalidSignatureException] as [unblindSignatures] does.
+  static List<CashuProof> unblindRestored({
+    required List<CashuBlindedMessage> restoredOutputs,
+    required List<CashuBlindedSignature> mintSignatures,
+    required List<CashuBlindedMessageItem> blindedMessages,
+    required CashuKeyset mintPublicKeys,
+  }) {
+    if (mintSignatures.length != restoredOutputs.length) {
+      throw FormatException(
+        'The mint returned ${mintSignatures.length} signatures for '
+        '${restoredOutputs.length} restored outputs',
+      );
+    }
+    final itemsByMessage = {
+      for (final item in blindedMessages)
+        item.blindedMessage.blindedMessage.toLowerCase(): item,
+    };
+    return unblindBlankOutputs(
+      mintSignatures: mintSignatures,
+      blindedMessages: [
+        for (final output in restoredOutputs)
+          itemsByMessage.remove(output.blindedMessage.toLowerCase()) ??
+              (throw FormatException(
+                'The mint restored an output that was not asked, or twice',
+                output.blindedMessage,
+              )),
+      ],
+      mintPublicKeys: mintPublicKeys,
+    );
   }
 
   static CashuProof _unblind(

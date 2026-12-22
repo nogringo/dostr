@@ -135,7 +135,7 @@ class HttpCashuRepository implements CashuRepository {
       mintUrl: mintUrl,
       path: 'swap',
       body: {
-        'inputs': inputs.map((e) => e.toJson()).toList(),
+        'inputs': inputs.map((e) => e.toServerMap()).toList(),
         'outputs': outputs.map((e) => e.toJson()).toList(),
       },
       parse: _parseSignatures,
@@ -343,7 +343,7 @@ class HttpCashuRepository implements CashuRepository {
       body: {
         'quote': quoteId,
         'fee_index': ?feeIndex,
-        'inputs': inputs.map((e) => e.toJson()).toList(),
+        'inputs': inputs.map((e) => e.toServerMap()).toList(),
         'outputs': outputs.map((e) => e.toJson()).toList(),
       },
       parse: (json) => CashuMeltResponse.fromServerMap(

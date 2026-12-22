@@ -44,6 +44,23 @@ class CashuSpendInfo {
       numsOffset == null &&
       tree == null;
 
+  factory CashuSpendInfo.fromJson(Map json) => CashuSpendInfo(
+    privateKey: json['privateKey'] as String?,
+    ephemeralKey: json['ephemeralKey'] as String?,
+    internalKey: json['internalKey'] as String?,
+    numsOffset: json['numsOffset'] as String?,
+    tree: (json['tree'] as List?)?.cast<String>().toList(),
+  );
+
+  /// Holds the [privateKey] in clear.
+  Map<String, Object> toJson() => {
+    'privateKey': ?privateKey,
+    'ephemeralKey': ?ephemeralKey,
+    'internalKey': ?internalKey,
+    'numsOffset': ?numsOffset,
+    'tree': ?tree,
+  };
+
   factory CashuSpendInfo.fromV4Json(Map json) {
     String? hex(String key) => (json[key] as String?)?.toLowerCase();
     return CashuSpendInfo(

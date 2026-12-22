@@ -121,6 +121,12 @@ void main() {
 
     expect(decoded.witness, proof.witness);
     expect(decoded.dleq!.toJson(), proof.dleq!.toJson());
-    expect(decoded.toJson().keys, ['id', 'amount', 'secret', 'C', 'witness']);
+    expect(decoded.toServerMap().keys, [
+      'id',
+      'amount',
+      'secret',
+      'C',
+      'witness',
+    ]);
   });
 }

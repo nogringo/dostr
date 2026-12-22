@@ -137,6 +137,8 @@ abstract class CashuRepository {
   /// [outputs] is a list of [CashuBlindedMessage] to restore \
   /// Returns a tuple of (outputs, signatures) - the matched blinded messages and their signatures.
   /// According to NUT-09, the response includes both outputs (with amounts filled in) and signatures.
+  /// The mint leaves out the outputs it never signed: unblind the rest with
+  /// `CashuBdhke.unblindRestored`.
   /// This endpoint is used for wallet restoration (NUT-09).
   Future<(List<CashuBlindedMessage>, List<CashuBlindedSignature>)> restore({
     required String mintUrl,

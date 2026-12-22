@@ -107,7 +107,32 @@ A payment below the `min_amount` of the mint, or that it first sees after the `e
 A melt answers once the payment settles, so `meltTokens` has no timeout unless you give `HttpCashuRepository` a `meltTimeout`.
 An onchain quote (NUT-30) has `feeOptions` instead of one fee reserve: give the index of one to `total` and to `meltTokens`. Its melt answers at once as pending, so ask `checkMeltQuoteState` until it is paid.
 When the answer gets lost, `checkMeltQuoteState` has the preimage and the NUT-08 change too: keep the blank outputs until then.
-Unblind the change with `CashuBdhke.unblindBlankOutputs`: the mint sets the amounts, and signs only the outputs it needs. The outputs of a `restore` go through it too.
+Unblind the change with `CashuBdhke.unblindBlankOutputs`: the mint sets the amounts, and signs only the outputs it needs.
+
+### Restoring from the seed
+
+Derive the outputs again from counter 0, with an amount of 0 as the mint tells the real ones, and ask the mint which ones it signed (NUT-09):
+
+```dart
+final (restoredOutputs, signatures) = await mint.restore(
+  mintUrl: mintUrl,
+  outputs: outputs.map((output) => output.blindedMessage).toList(),
+);
+final proofs = CashuBdhke.unblindRestored(
+  restoredOutputs: restoredOutputs,
+  mintSignatures: signatures,
+  blindedMessages: outputs,
+  mintPublicKeys: keyset,
+);
+```
+
+The mint leaves out the outputs it never signed, and `unblindRestored` finds which of yours each signature is for.
+Some proofs may be spent already: ask `checkTokenState`.
+
+### Storing proofs and outputs
+
+`CashuProof` and `CashuBlindedMessageItem` have a `toJson` and a `fromJson` for the storage of the app.
+Their JSON holds private keys and blinding factors in clear, so never send it to the mint: `CashuProof.toServerMap` is what the mint gets.
 
 ### Errors
 
@@ -129,7 +154,7 @@ One that does not answer in time throws a `TimeoutException`, and one whose answ
 On a v3 keyset (NUT-02, ids that start with `02`), a mint signs on BLS12-381 and each proof is spent with a private key.
 The same calls handle them:
 
-- The proofs of `unblindSignatures` hold their key in `spendInfo.privateKey`. `swap` and `meltTokens` sign with it, and a token carries it. Store it with the proof: `CashuProof.toJson` is what the mint gets and leaves it out.
+- The proofs of `unblindSignatures` hold their key in `spendInfo.privateKey`. `swap` and `meltTokens` sign with it, and a token carries it. `CashuProof.toJson` stores it with the proof, and `toServerMap`, what the mint gets, leaves it out.
 - `meltTokens` needs `quoteTotal`, the `total()` of the quote: its amount plus its fee reserve.
 - `mintTokens` needs the `amountIssued` of a quote that was already partly issued.
 
@@ -234,7 +259,8 @@ Besides the import:
 
 - `CashuRepo` is `CashuRepository`, and `CashuRepoImpl` is `HttpCashuRepository`.
 - `CashuBdhke.createBlindedMsgForAmounts` takes a `nextCounter` callback instead of `cacheManager` and `mintUrl`, and throws when it cannot derive an output instead of leaving it out.
-- `CashuBdhke.unblindSignatures` pairs signatures and outputs by position, as the mint returns them, and throws when an output is missing or has another amount. NUT-08 change and restored outputs go through `CashuBdhke.unblindBlankOutputs`, which takes the amounts from the signatures.
+- `CashuBdhke.unblindSignatures` pairs signatures and outputs by position, as the mint returns them, and throws when an output is missing or has another amount. NUT-08 change goes through `CashuBdhke.unblindBlankOutputs`, which takes the amounts from the signatures, and restored outputs through `CashuBdhke.unblindRestored`.
+- `CashuProof.toJson` is the JSON to store, with the private key of a v3 proof. What the mint gets is `CashuProof.toServerMap`.
 - `HttpCashuRepository.swap` no longer sorts the outputs: sort them before.
 - `kQuoteKeyDerivationCounterSlot` is not here, as it names a storage slot.
 - `CashuConfig` is not here. Its network timeout is `HttpCashuRepository.networkTimeout`, and its protocol constants are internal.

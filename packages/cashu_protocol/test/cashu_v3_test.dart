@@ -172,7 +172,7 @@ void main() {
     });
 
     test('never send the private key to the mint', () {
-      expect(bearerProof().toJson().keys, ['id', 'amount', 'secret', 'C']);
+      expect(bearerProof().toServerMap().keys, ['id', 'amount', 'secret', 'C']);
     });
 
     test('a secret that is not a public key makes no token', () {

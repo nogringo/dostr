@@ -1,3 +1,4 @@
+import '../scalars.dart';
 import 'cashu_spend_info.dart';
 
 /// An output sent to the mint to sign, with its blinded secret `B_` (NUT-00).
@@ -56,4 +57,30 @@ class CashuBlindedMessageItem {
     this.spendInfo,
     required this.amount,
   });
+
+  /// What to store until the output is unblinded. It holds the secrets of the
+  /// output: the mint only gets [blindedMessage].
+  Map<String, Object> toJson() => {
+    'blindedMessage': blindedMessage.toJson(),
+    'secret': secret,
+    'r': scalarToHex(r),
+    'secretKey': ?secretKey,
+    'spendInfo': ?spendInfo?.toJson(),
+    'amount': amount,
+  };
+
+  /// Reads what [toJson] gives.
+  factory CashuBlindedMessageItem.fromJson(Map<String, dynamic> json) {
+    final spendInfo = json['spendInfo'] as Map?;
+    return CashuBlindedMessageItem(
+      blindedMessage: CashuBlindedMessage.fromServerMap(
+        json['blindedMessage'] as Map,
+      ),
+      secret: json['secret'] as String,
+      r: BigInt.parse(json['r'] as String, radix: 16),
+      secretKey: json['secretKey'] as String?,
+      spendInfo: spendInfo == null ? null : CashuSpendInfo.fromJson(spendInfo),
+      amount: json['amount'] as int,
+    );
+  }
 }
