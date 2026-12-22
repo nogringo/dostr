@@ -16,7 +16,7 @@
  - `HttpCashuRepository.swap` sends the outputs in the order it gets them instead of sorting the caller's list in place.
  - `CashuTokenUrEncoder` (NUT-16 animated QR codes) moved here from the `ur` package, and so did the Uniform Resources encoding of that package, a copy of dart-bc-ur under the MIT license (`lib/src/ur/LICENSE`). There is no `ur` package to depend on anymore: `URDecoder` and `UREncoder` are exported from here, the rest is internal.
  - The UR of a token holds the serialized `cashuB` token as a CBOR byte string, as cashu.me does. It held the token's CBOR map, so neither wallet could read the other's QR codes.
- - v3 keysets (BLS12-381, NUT-02) for bearer proofs: `DartCashuKeyDerivation`, `CashuBdhke`, `CashuProof.Y`, and `swap`, `meltTokens` and `mintTokens`, which sign their inputs through `CashuTransaction`. `CashuBdhke.blindMessage` takes the `keysetId`, which tells the curve.
+ - v3 keysets (BLS12-381, NUT-02) for bearer proofs: `DartCashuKeyDerivation`, `CashuBdhke`, `CashuProof.Y`, and `swap`, `meltTokens` and `mintTokens`, which sign their inputs through `CashuTransaction`. `CashuBdhke.blindMessage` takes the `keysetId`, which tells the curve. On the web, their arithmetic uses the BigInt of JavaScript.
  - `CashuProof` keeps the `witness`, the DLEQ proof (`dleq`) and the `spendInfo` of a token, and sends the witness to the mint. They were lost, so locked proofs could not be spent.
  - `CashuBdhke.unblindSignatures` throws a `CashuInvalidSignatureException` on a signature that does not match the mint's key, and `CashuBdhke.verifyProof` checks a received proof without the mint.
  - `CashuToken.resolveKeysetIds` replaces the short keyset ids of a token with full ones.

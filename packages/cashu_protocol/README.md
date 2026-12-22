@@ -160,7 +160,10 @@ The same calls handle them:
 
 A mint can give each user other keys to tell them apart, so `CashuKeyset.fromResponses` throws a `FormatException` when a keyset id is not the one of its keys, on every version of NUT-02.
 
-The BLS12-381 arithmetic is in pure Dart, passes the test vectors of the NUTs and does not run in constant time.
+The BLS12-381 arithmetic is in Dart, passes the test vectors of the NUTs and does not run in constant time.
+On the web it computes with the BigInt of JavaScript.
+On an Apple Silicon laptop, in Chrome as in a native app, `unblindSignatures` takes about 0.1 s for 10 outputs of different amounts, and `verifyProof` about 15 ms.
+Both are synchronous.
 
 ### Spending conditions
 

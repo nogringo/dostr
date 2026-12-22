@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../encoding.dart';
 import 'fields.dart';
 
 /// The order r of G1 and G2: a scalar is between 1 and r - 1.
@@ -9,7 +10,7 @@ final blsOrder = BigInt.parse(
 );
 
 final _p = blsFieldPrime;
-final _four = BigInt.from(4);
+final _four = FieldInteger.parseHex('4');
 
 /// A point of y^2 = x^3 + b in Jacobian coordinates. None of the arithmetic
 /// runs in constant time.
@@ -24,7 +25,7 @@ sealed class BlsPoint<F, P extends BlsPoint<F, P>> {
   P get _self;
   P _point(F x, F y, F z);
 
-  bool get isInfinity => _z == _field.zero;
+  bool get isInfinity => _field.isZero(_z);
 
   /// Throws a [StateError] on the point at infinity.
   late final (F x, F y) affine = _toAffine();
@@ -33,7 +34,7 @@ sealed class BlsPoint<F, P extends BlsPoint<F, P>> {
     if (isInfinity) {
       throw StateError('The point at infinity has no coordinates');
     }
-    if (_z == _field.one) return (_x, _y);
+    if (_field.equals(_z, _field.one)) return (_x, _y);
     final inverse = _field.inverse(_z);
     final inverse2 = _field.square(inverse);
     return (
@@ -74,8 +75,8 @@ sealed class BlsPoint<F, P extends BlsPoint<F, P>> {
     final h = f.subtract(f.multiply(other._x, z1z1), u1);
     final s1 = f.multiply(_y, f.multiply(z2z2, other._z));
     final r = f.subtract(f.multiply(other._y, f.multiply(z1z1, _z)), s1);
-    if (h == f.zero) {
-      return r == f.zero ? doubled() : _point(f.one, f.one, f.zero);
+    if (f.isZero(h)) {
+      return f.isZero(r) ? doubled() : _point(f.one, f.one, f.zero);
     }
     final hh = f.square(h);
     final hhh = f.multiply(h, hh);
@@ -114,24 +115,27 @@ sealed class BlsPoint<F, P extends BlsPoint<F, P>> {
       other is BlsPoint<F, P> &&
       (isInfinity
           ? other.isInfinity
-          : !other.isInfinity && affine == other.affine);
+          : !other.isInfinity &&
+                _field.equals(affine.$1, other.affine.$1) &&
+                _field.equals(affine.$2, other.affine.$2));
 
   @override
-  int get hashCode => isInfinity ? 0 : affine.hashCode;
+  int get hashCode => isInfinity ? 0 : Object.hashAll(toBytes());
 }
 
-final class BlsG1 extends BlsPoint<BigInt, BlsG1> {
+final class BlsG1 extends BlsPoint<FieldInteger, BlsG1> {
   BlsG1._(super.x, super.y, super.z);
 
   /// The caller checks that the point is on the curve.
-  BlsG1.unchecked(BigInt x, BigInt y) : super(x, y, BigInt.one);
+  BlsG1.unchecked(FieldInteger x, FieldInteger y)
+    : super(x, y, FieldInteger.one);
 
   /// The point that [bytes] encode, or null when they are not the canonical
   /// compressed encoding of a point of G1 other than the point at infinity.
   static BlsG1? fromBytes(List<int> bytes) {
     final header = _parseHeader(bytes, 48);
     if (header == null) return null;
-    final (sign, x) = (header.sign, _toBigInt(header.bytes));
+    final (sign, x) = (header.sign, _toInteger(header.bytes));
     if (x >= _p) return null;
     final root = fp.sqrt((x * x * x + _four) % _p);
     if (root == null) return null;
@@ -143,11 +147,12 @@ final class BlsG1 extends BlsPoint<BigInt, BlsG1> {
   }
 
   @override
-  Field<BigInt> get _field => fp;
+  Field<FieldInteger> get _field => fp;
   @override
   BlsG1 get _self => this;
   @override
-  BlsG1 _point(BigInt x, BigInt y, BigInt z) => BlsG1._(x, y, z);
+  BlsG1 _point(FieldInteger x, FieldInteger y, FieldInteger z) =>
+      BlsG1._(x, y, z);
 
   @override
   Uint8List toBytes() {
@@ -161,27 +166,23 @@ final class BlsG2 extends BlsPoint<Fp2Element, BlsG2> {
 
   static final generator = BlsG2._(
     (
-      BigInt.parse(
+      FieldInteger.parseHex(
         '024aa2b2f08f0a91260805272dc51051c6e47ad4fa403b02b4510b647ae3d177'
         '0bac0326a805bbefd48056c8c121bdb8',
-        radix: 16,
       ),
-      BigInt.parse(
+      FieldInteger.parseHex(
         '13e02b6052719f607dacd3a088274f65596bd0d09920b61ab5da61bbdc7f5049'
         '334cf11213945d57e5ac7d055d042b7e',
-        radix: 16,
       ),
     ),
     (
-      BigInt.parse(
+      FieldInteger.parseHex(
         '0ce5d527727d6e118cc9cdc6da2e351aadfd9baa8cbdd3a76d429a695160d12c'
         '923ac9cc3baca289e193548608b82801',
-        radix: 16,
       ),
-      BigInt.parse(
+      FieldInteger.parseHex(
         '0606c4a02ea734cc32acd2b02bc28b99cb3e287e85a763af267492ab572e99ab'
         '3f370d275cec1da1aaa9075ff05f79be',
-        radix: 16,
       ),
     ),
     fp2.one,
@@ -193,8 +194,8 @@ final class BlsG2 extends BlsPoint<Fp2Element, BlsG2> {
     final header = _parseHeader(bytes, 96);
     if (header == null) return null;
     final x = (
-      _toBigInt(header.bytes.sublist(48)),
-      _toBigInt(header.bytes.sublist(0, 48)),
+      _toInteger(header.bytes.sublist(48)),
+      _toInteger(header.bytes.sublist(0, 48)),
     );
     if (x.$1 >= _p || x.$2 >= _p) return null;
     final root = fp2.sqrt(
@@ -238,20 +239,13 @@ final class BlsG2 extends BlsPoint<Fp2Element, BlsG2> {
 Uint8List _withHeader(Uint8List bytes, bool sign) =>
     bytes..[0] |= sign ? 0xa0 : 0x80;
 
-bool _isLarge(BigInt y) => y > (_p >> 1);
+// y > -y, that is 2y > p, which is odd
+bool _isLarge(FieldInteger y) => y + y >= _p;
 
-bool _isLargeFp2(Fp2Element y) =>
-    y.$2 == BigInt.zero ? _isLarge(y.$1) : _isLarge(y.$2);
+bool _isLargeFp2(Fp2Element y) => y.$2.isZero ? _isLarge(y.$1) : _isLarge(y.$2);
 
-BigInt _toBigInt(List<int> bytes) => BigInt.parse(
-  bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join(),
-  radix: 16,
-);
+FieldInteger _toInteger(List<int> bytes) =>
+    FieldInteger.parseHex(bytesToHex(bytes));
 
-Uint8List _toBytes(BigInt value) {
-  final hex = value.toRadixString(16).padLeft(96, '0');
-  return Uint8List.fromList([
-    for (var i = 0; i < 96; i += 2)
-      int.parse(hex.substring(i, i + 2), radix: 16),
-  ]);
-}
+Uint8List _toBytes(FieldInteger value) =>
+    hexToBytes(value.toHex().padLeft(96, '0'));

@@ -28,7 +28,9 @@ bool isPairingProductOne(List<(BlsG1, BlsG2)> pairs) {
     fp12Conjugate(b),
   );
   final result = fp12Multiply(c, fp12Multiply(fp12Multiply(m, m), m));
-  return result.indexed.every((entry) => entry.$2 == fp12One[entry.$1]);
+  return result.indexed.every(
+    (entry) => fp2.equals(entry.$2, fp12One[entry.$1]),
+  );
 }
 
 Fp12Element _powX(Fp12Element a) {
@@ -43,7 +45,7 @@ Fp12Element _powX(Fp12Element a) {
 Fp12Element _powXMinusOne(Fp12Element a) =>
     fp12Multiply(_powX(a), fp12Conjugate(a));
 
-typedef _AffineG1 = (BigInt, BigInt);
+typedef _AffineG1 = (FieldInteger, FieldInteger);
 typedef _AffineG2 = (Fp2Element, Fp2Element);
 
 // Without the final conjugation that the negative parameter calls for: it
@@ -92,7 +94,7 @@ Fp12Element _line(_AffineG2 t, Fp2Element slope, _AffineG1 p) => [
   fp2.subtract(fp2.multiply(slope, t.$1), t.$2),
   fp2.zero,
   fp2.scale(slope, fp.negate(p.$1)),
-  (p.$2, BigInt.zero),
+  (p.$2, FieldInteger.zero),
   fp2.zero,
   fp2.zero,
 ];
