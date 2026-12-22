@@ -1,9 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:dostr_cashu_protocol/dostr_cashu_protocol.dart';
-import 'package:dostr_cashu_protocol/src/encoding.dart';
-import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 import 'package:test/test.dart';
 
 import 'tools/simple_profiler.dart';
@@ -521,61 +518,6 @@ void main() {
 
         profiler.checkpoint('Version 2: Single derivation');
         profiler.end();
-      });
-
-      test('Profile each step of V2 derivation', () {
-        final cachedSeed = seedBytes;
-        const keysetId =
-            "015ba18a8adcd02e715a58358eb618da4a4b3791151a4bee5e968bb88406ccf76a";
-
-        final timings = <String, int>{};
-
-        for (var counter = 0; counter < 100; counter++) {
-          var sw = Stopwatch()..start();
-          final keysetBytes = hexToBytes(keysetId);
-          timings['hex_decode'] =
-              (timings['hex_decode'] ?? 0) + sw.elapsedMicroseconds;
-
-          sw = Stopwatch()..start();
-          final counterBytes = Uint8List(8)
-            ..buffer.asByteData().setUint64(0, counter, Endian.big);
-          // Use counterBytes to avoid warning
-          expect(counterBytes.length, 8);
-          timings['counter_encode'] =
-              (timings['counter_encode'] ?? 0) + sw.elapsedMicroseconds;
-
-          sw = Stopwatch()..start();
-          final message = Uint8List(21 + keysetBytes.length + 8 + 1);
-          timings['allocate'] =
-              (timings['allocate'] ?? 0) + sw.elapsedMicroseconds;
-
-          sw = Stopwatch()..start();
-          final result = Uint8List.fromList(
-            Hmac(sha256, cachedSeed).convert(message).bytes,
-          );
-          timings['hmac'] = (timings['hmac'] ?? 0) + sw.elapsedMicroseconds;
-
-          sw = Stopwatch()..start();
-          final x = BigInt.parse(bytesToHex(result), radix: 16);
-          timings['bigint_parse'] =
-              (timings['bigint_parse'] ?? 0) + sw.elapsedMicroseconds;
-
-          sw = Stopwatch()..start();
-          final r = x % secp256k1Order;
-          timings['modulo'] = (timings['modulo'] ?? 0) + sw.elapsedMicroseconds;
-
-          sw = Stopwatch()..start();
-          final hexResult = r.toRadixString(16).padLeft(64, '0');
-          // Use hexResult to avoid warning
-          expect(hexResult.length, 64);
-          timings['bigint_to_hex'] =
-              (timings['bigint_to_hex'] ?? 0) + sw.elapsedMicroseconds;
-        }
-
-        print('\nPer-operation timings (100 iterations):');
-        timings.forEach((key, value) {
-          print('  $key: ${value / 100}μs avg, ${value / 1000}ms total');
-        });
       });
 
       test('Diagnose mnemonic.seed performance', () {

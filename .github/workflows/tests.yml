@@ -27,7 +27,7 @@ jobs:
           - package: secp256k1
             test_command: dart test && dart test -p chrome
           - package: cashu_protocol
-            test_command: dart test && dart test -p chrome test/bls12_381 test/cashu_v3_test.dart test/cashu_conditions_test.dart test/cashu_misc_test.dart && dart test -p chrome -c dart2wasm test/bls12_381 test/cashu_v3_test.dart
+            test_command: dart test && dart test -p chrome && dart test -p chrome -c dart2wasm
           - package: blossom
             test_command: dart test && dart test -p chrome test/browser && dart test -p chrome -c dart2wasm test/browser
           - package: nip07
