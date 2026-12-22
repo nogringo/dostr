@@ -123,6 +123,16 @@ void main() {
       }
       expect(stored.quoteKey?.privateKey, quoteKey.privateKey);
       expect(stored.quoteKeyCounter, 0);
+
+      final withoutCounter = await mint.getMintQuote(
+        mintUrl: mintUrl,
+        unit: 'sat',
+        method: 'onchain',
+        quoteKey: quoteKey,
+      );
+      expect(withoutCounter.quoteKey, quoteKey);
+      expect(withoutCounter.quoteKeyCounter, isNull);
+
       expect(fetched.quoteKey, isNull);
       expect(fetched.quoteKeyCounter, isNull);
 
@@ -454,7 +464,11 @@ void main() {
       expect(() => quote.total(feeIndex: 0), throwsArgumentError);
     });
 
-    HttpCashuRepository slow({Duration? meltTimeout}) => HttpCashuRepository(
+    HttpCashuRepository slow({
+      Duration networkTimeout = defaultCashuNetworkTimeout,
+      Duration? meltTimeout,
+    }) => HttpCashuRepository(
+      networkTimeout: networkTimeout,
       client: MockClient(
         (_) => Future.delayed(
           const Duration(minutes: 5),
@@ -475,7 +489,10 @@ void main() {
 
     test('gives up after meltTimeout, and the rest after networkTimeout', () {
       fakeAsync((async) {
-        final mint = slow(meltTimeout: const Duration(minutes: 1));
+        final mint = slow(
+          networkTimeout: const Duration(seconds: 30),
+          meltTimeout: const Duration(minutes: 1),
+        );
         final errors = <String, Object>{};
         melt(mint).then(
           (_) {},
@@ -492,7 +509,9 @@ void main() {
               },
             );
 
-        async.elapse(HttpCashuRepository.networkTimeout);
+        async.elapse(const Duration(seconds: 29));
+        expect(errors, isEmpty);
+        async.elapse(const Duration(seconds: 1));
         expect(errors.keys, ['info']);
         async.elapse(const Duration(minutes: 1));
         expect(errors.values, everyElement(isA<TimeoutException>()));

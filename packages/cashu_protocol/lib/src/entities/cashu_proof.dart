@@ -17,7 +17,7 @@ class CashuProof {
   /// C unblinded signature
   final String unblindedSig;
 
-  CashuProofState state;
+  final CashuProofState state;
 
   CashuProof({
     required this.keysetId,

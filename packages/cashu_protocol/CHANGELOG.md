@@ -51,3 +51,8 @@
  - A token without a mint URL, a unit, an amount or a secret is malformed: `CashuTokenEncoder.decodedToken` returns null. They read as empty strings and 0.
  - `mintTokens`, and `swap` and `meltTokens` with v3 proofs, send the same request when called again with the same arguments, so that a mint can give its cached answer (NUT-19). They signed with fresh random bytes each time.
  - `HttpCashuRepository.checkTokenState` throws a `FormatException` when the states are not those of the proofs asked, in their order. It only refused an empty answer.
+ - `CashuTools.splitAmount` takes the `keyset`, and only gives amounts it has a key for. It gave powers of two, which some keysets do not all have.
+ - `HttpCashuRepository` takes a `networkTimeout`, 10 seconds by default (`defaultCashuNetworkTimeout`).
+ - `CashuRepository.getMintQuote` can go without a `quoteKeyCounter`, for a key that is not from the seed.
+ - `CashuProof.state` is final: use `copyWith`.
+ - `DartCashuKeyDerivation.deriveSecret` throws an `ArgumentError` on a short keyset id of any version. It derived secrets that the full id does not restore.

@@ -22,19 +22,25 @@ import 'keyset_version.dart';
 
 const _headers = {'Content-Type': 'application/json'};
 
-/// [CashuRepository] over HTTP, with [networkTimeout] on every request but the
-/// melt, which has [meltTimeout].
-class HttpCashuRepository implements CashuRepository {
-  static const Duration networkTimeout = Duration(seconds: 10);
+const Duration defaultCashuNetworkTimeout = Duration(seconds: 10);
 
+/// [CashuRepository] over HTTP.
+class HttpCashuRepository implements CashuRepository {
   final http.Client client;
+
+  /// How long every request but [meltTokens] waits for the mint.
+  final Duration networkTimeout;
 
   /// How long [meltTokens] waits. Without one, the default, it waits until the
   /// mint answers: that is when the payment settles, which can take long
   /// (NUT-05).
   final Duration? meltTimeout;
 
-  HttpCashuRepository({required this.client, this.meltTimeout});
+  HttpCashuRepository({
+    required this.client,
+    this.networkTimeout = defaultCashuNetworkTimeout,
+    this.meltTimeout,
+  });
 
   // The URL of a received token can end with a slash.
   static Uri _url(String mintUrl, String path) =>
@@ -47,7 +53,23 @@ class HttpCashuRepository implements CashuRepository {
     required String path,
     required T Function(Map<String, dynamic> json) parse,
     Map<String, Object?>? body,
-    Duration? timeout = networkTimeout,
+  }) => _requestWithin(
+    networkTimeout,
+    operation: operation,
+    mintUrl: mintUrl,
+    path: path,
+    parse: parse,
+    body: body,
+  );
+
+  /// Waits until the mint answers when [timeout] is null.
+  Future<T> _requestWithin<T>(
+    Duration? timeout, {
+    required String operation,
+    required String mintUrl,
+    required String path,
+    required T Function(Map<String, dynamic> json) parse,
+    Map<String, Object?>? body,
   }) async {
     final url = _url(mintUrl, path);
     var request = body == null
@@ -184,7 +206,7 @@ class HttpCashuRepository implements CashuRepository {
     required String method,
     String description = '',
     required CashuKeypair quoteKey,
-    required int quoteKeyCounter,
+    int? quoteKeyCounter,
   }) => _request(
     operation: 'get mint quote',
     mintUrl: mintUrl,
@@ -337,11 +359,11 @@ class HttpCashuRepository implements CashuRepository {
       ).signProofs(inputs, privateKeys: privateKeys, preimages: preimages);
     }
 
-    return _request(
+    return _requestWithin(
+      meltTimeout,
       operation: 'melt',
       mintUrl: mintUrl,
       path: 'melt/$method',
-      timeout: meltTimeout,
       body: {
         'quote': quoteId,
         'fee_index': ?feeIndex,

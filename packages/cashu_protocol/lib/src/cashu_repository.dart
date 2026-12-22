@@ -39,6 +39,9 @@ abstract class CashuRepository {
 
   /// [amount] is required by 'bolt11', optional for 'bolt12' (NUT-25), and not
   /// part of an 'onchain' request (NUT-30).
+  ///
+  /// [quoteKeyCounter] is the derivation counter of [quoteKey], kept in the
+  /// returned quote. Leave it out for a key that is not from the seed.
   Future<CashuQuote> getMintQuote({
     required String mintUrl,
     int? amount,
@@ -46,7 +49,7 @@ abstract class CashuRepository {
     required String method,
     String description = '',
     required CashuKeypair quoteKey,
-    required int quoteKeyCounter,
+    int? quoteKeyCounter,
   });
 
   Future<CashuQuoteState> checkMintQuoteState({

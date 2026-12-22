@@ -11,7 +11,6 @@ import 'cashu_key_derivation.dart';
 import 'cashu_keypair.dart';
 import 'cashu_seed.dart';
 import 'encoding.dart';
-import 'keyset_version.dart';
 
 /// What a NUT-13 derivation produces: a secret, a blinding factor or a quote
 /// key.
@@ -53,9 +52,19 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
     required String keysetId,
   }) async {
     // Validate keysetId format
-    final isValidHex = RegExp(r'^[a-fA-F0-9]+$').hasMatch(keysetId);
+    final isValidHex = RegExp(r'^[a-fA-F0-9]{2,}$').hasMatch(keysetId);
     if (!isValidHex) {
       throw ArgumentError.value(keysetId, 'keysetId', 'must be hex');
+    }
+
+    // A short id would derive secrets that the full one does not restore.
+    final fullLength = switch (keysetId.substring(0, 2)) {
+      '00' => 16,
+      '01' || '02' => 66,
+      _ => throw ArgumentError.value(keysetId, 'keysetId', 'unknown version'),
+    };
+    if (keysetId.length != fullLength) {
+      throw ArgumentError.value(keysetId, 'keysetId', 'must be a full id');
     }
 
     // Choose derivation method based on keyset version
@@ -71,11 +80,8 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
         keysetId: keysetId,
         counter: counter,
       );
-    } else if (isV3KeysetId(keysetId)) {
-      return _deriveV3(seed: seedBytes, keysetId: keysetId, counter: counter);
     }
-
-    throw ArgumentError.value(keysetId, 'keysetId', 'unknown version');
+    return _deriveV3(seed: seedBytes, keysetId: keysetId, counter: counter);
   }
 
   @override
@@ -189,9 +195,6 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
     required int counter,
   }) {
     final scope = hexToBytes(keysetId);
-    if (scope.length != 33) {
-      throw ArgumentError.value(keysetId, 'keysetId', 'must be a full id');
-    }
     if (counter < 0) throw ArgumentError.value(counter, 'counter');
 
     Uint8List derive(DerivationType type, BigInt order) {

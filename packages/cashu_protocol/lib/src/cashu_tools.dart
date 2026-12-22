@@ -6,6 +6,7 @@ import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 
 import 'encoding.dart';
 import 'entities/cashu_blinded_message.dart';
+import 'entities/cashu_keyset.dart';
 import 'entities/cashu_proof.dart';
 import 'scalars.dart';
 
@@ -17,14 +18,32 @@ class CashuTools {
   static const String _mintQuoteSignatureDomainSeparator =
       'Cashu_MintQuoteSig_v1';
 
-  /// Splits an amount into a list of powers of two.
-  /// eg, 5 will be split into [1, 4]
-  // No shifts: they are 32-bit on the web.
-  static List<int> splitAmount(int value) {
-    return [
-      for (var power = 1; value > 0; power *= 2, value ~/= 2)
-        if (value.isOdd) power,
-    ];
+  /// Splits [value] into amounts that [keyset] has a key for, largest first,
+  /// and gives them in ascending order: 5 is [1, 4] with keys for powers of two.
+  ///
+  /// Throws an [ArgumentError] when a part of [value] is left that no key can
+  /// sign.
+  static List<int> splitAmount(int value, {required CashuKeyset keyset}) {
+    if (value < 0) throw ArgumentError.value(value, 'value', 'negative');
+    final keyAmounts = {
+      for (final pair in keyset.mintKeyPairs)
+        if (pair.amount > 0) pair.amount,
+    }.toList()..sort();
+
+    final parts = <int>[];
+    var rest = value;
+    for (final amount in keyAmounts.reversed) {
+      parts.addAll(List.filled(rest ~/ amount, amount));
+      rest %= amount;
+    }
+    if (rest > 0) {
+      throw ArgumentError.value(
+        value,
+        'value',
+        'leaves $rest that no key of keyset ${keyset.id} can sign',
+      );
+    }
+    return parts.reversed.toList();
   }
 
   static Secp256k1Point hashToCurve(String hash) {

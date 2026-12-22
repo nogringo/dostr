@@ -296,6 +296,24 @@ void main() {
           throwsArgumentError,
         );
       });
+
+      test('should throw on a short keyset ID', () async {
+        for (final keysetId in [
+          '009a1f29',
+          '015ba18a8adcd02e',
+          '02abababababababab',
+        ]) {
+          await expectLater(
+            DartCashuKeyDerivation().deriveSecret(
+              seedBytes: seedBytes,
+              counter: 0,
+              keysetId: keysetId,
+            ),
+            throwsArgumentError,
+            reason: keysetId,
+          );
+        }
+      });
     });
 
     test('one instance keeps seeds and keysets apart', () async {

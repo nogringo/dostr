@@ -1,6 +1,17 @@
 import 'package:dostr_cashu_protocol/dostr_cashu_protocol.dart';
 import 'package:test/test.dart';
 
+CashuKeyset keysetOf(List<int> amounts) => CashuKeyset(
+  id: '00ab',
+  mintUrl: 'https://mint.example',
+  unit: 'sat',
+  active: true,
+  inputFeePPK: 0,
+  mintKeyPairs: {
+    for (final amount in amounts) CashuMintKeyPair(amount: amount, pubkey: ''),
+  },
+);
+
 void main() {
   test('CashuSeed throws on an invalid seed phrase', () {
     expect(
@@ -54,7 +65,26 @@ void main() {
 
   test('CashuTools.splitAmount splits amounts past 32 bits', () {
     const amount = 5 * 4294967296 + 3;
-    expect(CashuTools.splitAmount(amount), [1, 2, 4294967296, 4 * 4294967296]);
+    final keyset = keysetOf([
+      for (var power = 1; power <= 4 * 4294967296; power *= 2) power,
+    ]);
+    expect(CashuTools.splitAmount(amount, keyset: keyset), [
+      1,
+      2,
+      4294967296,
+      4 * 4294967296,
+    ]);
+  });
+
+  test('CashuTools.splitAmount only gives amounts of the keyset', () {
+    List<int> split(int value, List<int> amounts) =>
+        CashuTools.splitAmount(value, keyset: keysetOf(amounts));
+    expect(split(0, [1, 2]), isEmpty);
+    expect(split(21, [4, 1, 8, 2]), [1, 4, 8, 8]);
+    expect(split(125, [1, 10, 100]), [1, 1, 1, 1, 1, 10, 10, 100]);
+    expect(() => split(5, [2, 4]), throwsArgumentError);
+    expect(() => split(5, []), throwsArgumentError);
+    expect(() => split(-1, [1]), throwsArgumentError);
   });
 
   test('CashuTools.calculateNumberOfBlankOutputs follows NUT-08', () {

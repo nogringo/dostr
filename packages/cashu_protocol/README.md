@@ -63,6 +63,7 @@ final outputs = await CashuBdhke.createBlindedMsgForAmounts(
   keysetId: keyset.id,
   amounts: CashuTools.splitAmount(
     CashuTools.sumOfProofs(proofs: received.proofs) - fee,
+    keyset: keyset,
   ),
   cashuSeed: seed,
   cashuSeedSecretGenerator: DartCashuKeyDerivation(),
@@ -296,8 +297,10 @@ Besides the import:
 - `CashuBdhke.unblindSignatures` pairs signatures and outputs by position, as the mint returns them, and throws when an output is missing or has another amount. NUT-08 change goes through `CashuBdhke.unblindBlankOutputs`, which takes the amounts from the signatures, and restored outputs through `CashuBdhke.unblindRestored`.
 - `CashuProof.toJson` is the JSON to store, with the private key of a v3 proof. What the mint gets is `CashuProof.toServerMap`.
 - `HttpCashuRepository.swap` no longer sorts the outputs: sort them before.
+- `CashuTools.splitAmount` takes the `keyset`, and only gives amounts it has a key for.
+- `CashuProof.state` is final: use `copyWith`.
 - `kQuoteKeyDerivationCounterSlot` is not here, as it names a storage slot.
-- `CashuConfig` is not here. Its network timeout is `HttpCashuRepository.networkTimeout`, and its protocol constants are internal.
+- `CashuConfig` is not here. Its network timeout is the `networkTimeout` of `HttpCashuRepository`, and its protocol constants are internal.
 - `CashuBdhke.blindMessage` takes the `keysetId`, which tells the curve.
 - `CashuProofState.unspend` and `spend` are `unspent` and `spent`, and `CashuMeltResponse.qoteId` is `quoteId`.
 - `CashuTools` only keeps the calculations of the NUTs. Its hex, random, point and URL helpers are internal, and its keyset and proof filters are gone, as is `CashuSeed.keysetIdToInt`.
