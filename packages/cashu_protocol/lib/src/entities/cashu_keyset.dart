@@ -1,3 +1,5 @@
+import '../cashu_tools.dart';
+
 /// A mint keyset: its id, unit, input fee and the public key for each amount
 /// (NUT-01, NUT-02).
 class CashuKeyset {
@@ -6,6 +8,9 @@ class CashuKeyset {
   final String unit;
   final bool active;
   final int inputFeePPK;
+
+  /// when the mint may stop honoring the keyset, in unix seconds
+  final int? finalExpiry;
   final Set<CashuMintKeyPair> mintKeyPairs;
   int? fetchedAt;
 
@@ -16,11 +21,16 @@ class CashuKeyset {
     required this.active,
     required this.inputFeePPK,
     required this.mintKeyPairs,
+    this.finalExpiry,
     this.fetchedAt,
   }) {
     fetchedAt ??= DateTime.now().millisecondsSinceEpoch ~/ 1000;
   }
 
+  /// Throws an [ArgumentError] when the responses are about two keysets, and a
+  /// [FormatException] when the id is not the one that the keys derive (NUT-02):
+  /// the mint may be giving each user other keys, to tell them apart. An id of
+  /// a version older than NUT-02 has nothing to check.
   factory CashuKeyset.fromResponses({
     required CashuKeysetResponse keysetResponse,
     required CashuKeysResponse keysResponse,
@@ -30,6 +40,20 @@ class CashuKeyset {
         keysetResponse.unit != keysResponse.unit) {
       throw ArgumentError('Keyset and keys responses do not match');
     }
+    final derivedId = CashuTools.deriveKeysetId(
+      version: keysetResponse.id,
+      keys: keysResponse.allKeys,
+      unit: keysetResponse.unit,
+      inputFeePPK: keysetResponse.inputFeePPK,
+      finalExpiry: keysetResponse.finalExpiry,
+    );
+    if (derivedId != null && derivedId != keysetResponse.id) {
+      throw FormatException(
+        'The id of a keyset of ${keysetResponse.mintUrl} is not the one of its '
+        'keys, $derivedId',
+        keysetResponse.id,
+      );
+    }
 
     return CashuKeyset(
       id: keysetResponse.id,
@@ -37,6 +61,7 @@ class CashuKeyset {
       unit: keysetResponse.unit,
       active: keysetResponse.active,
       inputFeePPK: keysetResponse.inputFeePPK,
+      finalExpiry: keysetResponse.finalExpiry,
       mintKeyPairs: keysResponse.mintKeyPairs,
     );
   }
@@ -56,6 +81,7 @@ class CashuKeyset {
             ),
           )
           .toSet(),
+      finalExpiry: json['finalExpiry'] as int?,
       fetchedAt: json['fetchedAt'] as int?,
     );
   }
@@ -70,6 +96,7 @@ class CashuKeyset {
       'mintKeyPairs': mintKeyPairs
           .map((pair) => {'amount': pair.amount, 'pubkey': pair.pubkey})
           .toList(),
+      'finalExpiry': ?finalExpiry,
       'fetchedAt': fetchedAt,
     };
   }
@@ -91,12 +118,16 @@ class CashuKeysetResponse {
   final bool active;
   final int inputFeePPK;
 
+  /// when the mint may stop honoring the keyset, in unix seconds
+  final int? finalExpiry;
+
   CashuKeysetResponse({
     required this.id,
     required this.mintUrl,
     required this.unit,
     required this.active,
     required this.inputFeePPK,
+    this.finalExpiry,
   });
 
   factory CashuKeysetResponse.fromServerMap({
@@ -109,6 +140,7 @@ class CashuKeysetResponse {
       unit: map['unit'] as String,
       active: map['active'] as bool,
       inputFeePPK: map['input_fee_ppk'] as int? ?? 0,
+      finalExpiry: map['final_expiry'] as int?,
     );
   }
 }
@@ -120,12 +152,22 @@ class CashuKeysResponse {
   final String unit;
   final Set<CashuMintKeyPair> mintKeyPairs;
 
+  /// Every key by its amount, those that [mintKeyPairs] leaves out included:
+  /// the keyset id commits to all of them.
+  final Map<BigInt, String> allKeys;
+
   CashuKeysResponse({
     required this.id,
     required this.mintUrl,
     required this.unit,
     required this.mintKeyPairs,
-  });
+    Map<BigInt, String>? allKeys,
+  }) : allKeys =
+           allKeys ??
+           {
+             for (final pair in mintKeyPairs)
+               BigInt.from(pair.amount): pair.pubkey,
+           };
 
   factory CashuKeysResponse.fromServerMap({
     required Map<String, dynamic> map,
@@ -149,6 +191,10 @@ class CashuKeysResponse {
       mintUrl: mintUrl,
       unit: map['unit'] as String,
       mintKeyPairs: mintKeyPairs,
+      allKeys: {
+        for (final MapEntry(:key, :value) in keys.entries)
+          BigInt.parse(key): value as String,
+      },
     );
   }
 }

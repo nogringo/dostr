@@ -2,21 +2,20 @@ import '../cashu_tools.dart';
 
 /// What the receiver of a v3 proof needs to spend it (NUT-00), as hex.
 ///
-/// This package spends with [privateKey] only. The other fields, for the
-/// spending conditions of NUT-10 and NUT-28, are kept from one token to the
-/// next.
+/// `CashuLock` makes the one of a proof with spending conditions (NUT-10,
+/// NUT-28), and `CashuSpendPaths` reads it.
 class CashuSpendInfo {
   /// `k`, the private key of the proof's secret: whoever has it can spend the
   /// proof
   final String? privateKey;
 
-  /// `E`
+  /// `E`, from which the receiver derives their private key (NUT-28)
   final String? ephemeralKey;
 
-  /// `K`
+  /// `K`, the key that the secret is built from
   final String? internalKey;
 
-  /// `u`
+  /// `u`, which proves that nobody has the private key of [internalKey]
   final String? numsOffset;
 
   /// `tree`, the serialized condition leaves
@@ -33,6 +32,13 @@ class CashuSpendInfo {
   /// Whether this is a [privateKey] and nothing else.
   bool get isBearer =>
       privateKey != null &&
+      ephemeralKey == null &&
+      internalKey == null &&
+      numsOffset == null &&
+      tree == null;
+
+  bool get isEmpty =>
+      privateKey == null &&
       ephemeralKey == null &&
       internalKey == null &&
       numsOffset == null &&

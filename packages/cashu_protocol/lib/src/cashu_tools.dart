@@ -107,6 +107,67 @@ class CashuTools {
     return bytes;
   }
 
+  /// The id that [keys], public keys by amount, derive (NUT-02), in the version
+  /// that [version] starts with: an id, or its first two digits. Null when that
+  /// is not a version of NUT-02, as with the base64 ids of old mints.
+  ///
+  /// Throws a [FormatException] on a [unit] that a v3 keyset cannot have.
+  static String? deriveKeysetId({
+    required String version,
+    required Map<BigInt, String> keys,
+    required String unit,
+    int inputFeePPK = 0,
+    int? finalExpiry,
+  }) {
+    final amounts = keys.keys.toList()..sort();
+    if (version.startsWith('00') && (version.length == 16 || version == '00')) {
+      final hash = sha256.convert([
+        for (final amount in amounts) ...hexToBytes(keys[amount]!),
+      ]);
+      return '00${hash.toString().substring(0, 14)}';
+    }
+    // A base64 id can start with the same digits.
+    if (version.length != 66 && version.length != 2) return null;
+
+    if (version.startsWith('01')) {
+      final preimage = [
+        [for (final amount in amounts) '$amount:${keys[amount]!.toLowerCase()}']
+            .join(','),
+        'unit:${unit.toLowerCase()}',
+        if (inputFeePPK != 0) 'input_fee_ppk:$inputFeePPK',
+        if (finalExpiry != null && finalExpiry != 0)
+          'final_expiry:$finalExpiry',
+      ].join('|');
+      return '01${sha256.convert(utf8.encode(preimage))}';
+    }
+
+    if (!version.startsWith('02')) return null;
+    if (!RegExp(r'^[a-z0-9_-]+$').hasMatch(unit)) {
+      throw FormatException('Not the unit of a v3 keyset', unit);
+    }
+    List<int> framed(List<int> bytes) => [
+      ...Uint8List(4)..buffer.asByteData().setUint32(0, bytes.length),
+      ...bytes,
+    ];
+    final preimage = [
+      ...framed([
+        for (final amount in amounts) ...[
+          ...framed(_minimalBytes(amount)),
+          ...framed(hexToBytes(keys[amount]!)),
+        ],
+      ]),
+      ...framed(utf8.encode(unit)),
+      ...framed(minimalBigEndian(inputFeePPK)),
+    ];
+    return '02${sha256.convert(preimage)}';
+  }
+
+  static List<int> _minimalBytes(BigInt value) {
+    if (value == BigInt.zero) return const [];
+    final hex = value.toRadixString(16);
+    return hexToBytes(hex.length.isOdd ? '0$hex' : hex);
+  }
+
   /// The fee in the keyset's unit to spend [proofs] in one swap or melt
   /// (NUT-02): the inputs must add up to the outputs plus this fee.
   ///

@@ -356,6 +356,59 @@ void main() {
     });
   });
 
+  test('melt that selects a fee option', () {
+    for (final (feeIndex, expected) in [
+      (0, 'ff335ab70d725a2c0120bcb5ac0cf123bae1782d33945c4e9f2740fc9f1caa98'),
+      (1, '645620b705612d2164dec1a1f4d36777acd247288f63e19dc07de30846855575'),
+    ]) {
+      final transaction = CashuTransaction.melt(
+        proofs: [bearerProof()],
+        outputs: [],
+        quoteId: 'quote-melt-0003',
+        quoteTotal: 8,
+        feeIndex: feeIndex,
+      );
+      expect(digest(transaction), expected);
+    }
+  });
+
+  test('the keyset id is the one of its keys', () {
+    CashuKeyset build(int fee) => CashuKeyset.fromResponses(
+      keysetResponse: CashuKeysetResponse(
+        id: keysetId,
+        mintUrl: mintUrl,
+        unit: 'sat',
+        active: true,
+        inputFeePPK: fee,
+      ),
+      keysResponse: CashuKeysResponse(
+        id: keysetId,
+        mintUrl: mintUrl,
+        unit: 'sat',
+        mintKeyPairs: keyset.mintKeyPairs,
+      ),
+    );
+    expect(build(0).id, keysetId);
+    expect(() => build(100), throwsFormatException);
+
+    String? derive(String unit, {int fee = 0, int? expiry}) =>
+        CashuTools.deriveKeysetId(
+          version: '02',
+          keys: {
+            for (final pair in keyset.mintKeyPairs)
+              BigInt.from(pair.amount): pair.pubkey,
+          },
+          unit: unit,
+          inputFeePPK: fee,
+          finalExpiry: expiry,
+        );
+    expect(
+      derive('sat', fee: 100, expiry: 2000000000),
+      '027f0dcd008156363a8418b88f38ddd5155a38c46a3f27c15c7eb40ec5f04cb4b3',
+    );
+    expect(() => derive('SAT'), throwsFormatException);
+  });
+
   group('HttpCashuRepository', () {
     late Map<String, dynamic> sent;
     final mint = HttpCashuRepository(
@@ -409,6 +462,92 @@ void main() {
           outputs: [message(8, firstB)],
         ),
         throwsArgumentError,
+      );
+    });
+
+    test('a proof locked to a key, from the output to the swap', () async {
+      final receiver = CashuKeypair.generateCashuKeyPair();
+      final output = CashuBdhke.createLockedMsg(
+        keysetId: keysetId,
+        amount: 8,
+        lock: CashuLock.toKey(
+          receiver.publicKey,
+          leaves: [
+            CashuConditionLeaf.after(
+              time: 4102444800,
+              keys: [CashuKeypair.generateCashuKeyPair().publicKey],
+            ),
+          ],
+        ),
+      );
+      final sentToken = CashuToken(
+        proofs: CashuBdhke.unblindSignatures(
+          mintSignatures: [sign(output.blindedMessage, 8)],
+          blindedMessages: [output],
+          mintPublicKeys: keyset,
+        ),
+        memo: '',
+        unit: 'sat',
+        mintUrl: mintUrl,
+      );
+      final received = CashuTokenEncoder.decodedToken(
+        sentToken.toV4TokenString(),
+      )!.proofs.single;
+
+      bool? verify(List<String> privateKeys) => CashuBdhke.verifyProof(
+        proof: received,
+        keyset: keyset,
+        privateKeys: privateKeys,
+      );
+      expect(verify([receiver.privateKey]), isTrue);
+      expect(verify([]), isFalse);
+
+      final outputs = [message(8, firstB)];
+      await mint.swap(
+        mintUrl: mintUrl,
+        proofs: [received],
+        outputs: outputs,
+        privateKeys: [receiver.privateKey],
+      );
+      expect(
+        verifies(
+          sentSignature(),
+          digest(CashuTransaction.swap(proofs: [received], outputs: outputs)),
+          received.secret,
+        ),
+        isTrue,
+      );
+    });
+
+    test('only a v3 keyset takes a lock', () {
+      expect(
+        () => CashuBdhke.createLockedMsg(
+          keysetId: '00456a94ab4e1c46',
+          amount: 1,
+          lock: CashuLock.toKey(bearerProof().secret),
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('melt sends the fee option it signs', () async {
+      await mint.meltTokens(
+        mintUrl: mintUrl,
+        quoteId: 'quote-melt-0003',
+        proofs: [bearerProof()],
+        outputs: [],
+        method: 'onchain',
+        quoteTotal: 8,
+        feeIndex: 1,
+      );
+      expect(sent['fee_index'], 1);
+      expect(
+        verifies(
+          sentSignature(),
+          '645620b705612d2164dec1a1f4d36777acd247288f63e19dc07de30846855575',
+          bearerProof().secret,
+        ),
+        isTrue,
       );
     });
 

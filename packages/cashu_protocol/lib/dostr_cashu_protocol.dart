@@ -15,11 +15,16 @@ library;
 export 'package:dostr_secp256k1/dostr_secp256k1.dart' show Secp256k1Point;
 
 export 'src/cashu_bdhke.dart';
+export 'src/cashu_condition_leaf.dart';
 export 'src/cashu_exceptions.dart';
 export 'src/cashu_key_derivation.dart';
 export 'src/cashu_keypair.dart';
+export 'src/cashu_lock.dart';
+export 'src/cashu_nutroot.dart';
+export 'src/cashu_p2bk.dart' show CashuP2bk;
 export 'src/cashu_repository.dart';
 export 'src/cashu_seed.dart';
+export 'src/cashu_spend_paths.dart';
 export 'src/cashu_token_encoder.dart';
 export 'src/cashu_token_ur_encoder.dart';
 export 'src/cashu_tools.dart';

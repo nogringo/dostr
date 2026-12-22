@@ -1,3 +1,5 @@
+import 'cashu_spend_info.dart';
+
 /// An output sent to the mint to sign, with its blinded secret `B_` (NUT-00).
 class CashuBlindedMessage {
   CashuBlindedMessage({
@@ -41,6 +43,9 @@ class CashuBlindedMessageItem {
 
   /// the private key of [secret] on a v3 keyset
   final String? secretKey;
+
+  /// what its receiver needs to spend it, when [secret] is locked
+  final CashuSpendInfo? spendInfo;
   final int amount;
 
   CashuBlindedMessageItem({
@@ -48,6 +53,7 @@ class CashuBlindedMessageItem {
     required this.secret,
     required this.r,
     this.secretKey,
+    this.spendInfo,
     required this.amount,
   });
 }

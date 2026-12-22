@@ -116,12 +116,14 @@ class HttpCashuRepository implements CashuRepository {
     required String mintUrl,
     required List<CashuProof> proofs,
     required List<CashuBlindedMessage> outputs,
+    List<String> privateKeys = const [],
+    List<String> preimages = const [],
   }) async {
     final inputs = _hasV3(proofs)
         ? CashuTransaction.swap(
             proofs: proofs,
             outputs: outputs,
-          ).signProofs(proofs)
+          ).signProofs(proofs, privateKeys: privateKeys, preimages: preimages)
         : proofs;
 
     return _request(
@@ -282,11 +284,12 @@ class HttpCashuRepository implements CashuRepository {
     required String request,
     required String unit,
     required String method,
+    int? amount,
   }) => _request(
     operation: 'get melt quote',
     mintUrl: mintUrl,
     path: 'melt/quote/$method',
-    body: {'request': request, 'unit': unit},
+    body: {'request': request, 'unit': unit, 'amount': ?amount},
     parse: (json) => CashuQuoteMelt.fromServerMap(
       json: json,
       mintUrl: mintUrl,
@@ -314,6 +317,9 @@ class HttpCashuRepository implements CashuRepository {
     required List<CashuBlindedMessage> outputs,
     String method = 'bolt11',
     int? quoteTotal,
+    int? feeIndex,
+    List<String> privateKeys = const [],
+    List<String> preimages = const [],
   }) async {
     var inputs = proofs;
     if (_hasV3(proofs)) {
@@ -325,7 +331,8 @@ class HttpCashuRepository implements CashuRepository {
         outputs: outputs,
         quoteId: quoteId,
         quoteTotal: quoteTotal,
-      ).signProofs(proofs);
+        feeIndex: feeIndex,
+      ).signProofs(proofs, privateKeys: privateKeys, preimages: preimages);
     }
 
     return _request(
@@ -335,6 +342,7 @@ class HttpCashuRepository implements CashuRepository {
       timeout: meltTimeout,
       body: {
         'quote': quoteId,
+        'fee_index': ?feeIndex,
         'inputs': inputs.map((e) => e.toJson()).toList(),
         'outputs': outputs.map((e) => e.toJson()).toList(),
       },

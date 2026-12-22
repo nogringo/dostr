@@ -8,6 +8,16 @@ class CashuQuoteMelt {
   final String quoteId;
   final int amount;
   final int? feeReserve;
+
+  /// The fees to choose from, for an onchain payment (NUT-30). Such a quote has
+  /// no [feeReserve] of its own.
+  final List<CashuMeltFeeOption> feeOptions;
+
+  /// the one of [feeOptions] the melt selected
+  final int? selectedFeeIndex;
+
+  /// the onchain payment as `txid:vout`, once broadcast
+  final String? outpoint;
   final bool paid;
   final int? expiry;
   final String mintUrl;
@@ -32,7 +42,27 @@ class CashuQuoteMelt {
     required this.request,
     this.paymentPreimage,
     this.change = const [],
+    this.feeOptions = const [],
+    this.selectedFeeIndex,
+    this.outpoint,
   });
+
+  /// What the proofs have to pay on top of their input fee: [amount] plus the
+  /// fee reserve, the one of the option [feeIndex] when there are [feeOptions].
+  ///
+  /// Throws an [ArgumentError] when [feeIndex] is not one of [feeOptions].
+  int total({int? feeIndex}) {
+    if (feeOptions.isEmpty && feeIndex == null) {
+      return amount + (feeReserve ?? 0);
+    }
+    final option = feeOptions
+        .where((option) => option.index == feeIndex)
+        .firstOrNull;
+    if (option == null) {
+      throw ArgumentError.value(feeIndex, 'feeIndex', 'not a fee option');
+    }
+    return amount + option.feeReserve;
+  }
 
   factory CashuQuoteMelt.fromServerMap({
     required Map<String, dynamic> json,
@@ -49,6 +79,9 @@ class CashuQuoteMelt {
       paid: state == CashuQuoteState.paid,
       paymentPreimage: json['payment_preimage'] as String?,
       change: _parseChange(json['change']),
+      feeOptions: _parseFeeOptions(json['fee_options']),
+      selectedFeeIndex: json['selected_fee_index'] as int?,
+      outpoint: json['outpoint'] as String?,
       feeReserve: (json['fee_reserve'] != null
           ? json['fee_reserve'] as int
           : 0),
@@ -71,8 +104,16 @@ class CashuQuoteMelt {
       mintUrl: json['mintUrl'] as String,
       paymentPreimage: json['paymentPreimage'] as String?,
       change: _parseChange(json['change']),
+      feeOptions: _parseFeeOptions(json['feeOptions']),
+      selectedFeeIndex: json['selectedFeeIndex'] as int?,
+      outpoint: json['outpoint'] as String?,
     );
   }
+
+  static List<CashuMeltFeeOption> _parseFeeOptions(Object? options) => [
+    for (final option in options as List? ?? const [])
+      CashuMeltFeeOption.fromJson(option as Map<String, dynamic>),
+  ];
 
   static List<CashuBlindedSignature> _parseChange(Object? change) => [
     for (final signature in change as List? ?? const [])
@@ -91,8 +132,43 @@ class CashuQuoteMelt {
       'unit': unit,
       'request': request,
       'paymentPreimage': ?paymentPreimage,
+      if (feeOptions.isNotEmpty)
+        'feeOptions': feeOptions.map((option) => option.toJson()).toList(),
+      'selectedFeeIndex': ?selectedFeeIndex,
+      'outpoint': ?outpoint,
       if (change.isNotEmpty)
         'change': change.map((signature) => signature.toJson()).toList(),
     };
   }
+}
+
+/// A fee that an onchain melt quote can be paid with (NUT-30).
+class CashuMeltFeeOption {
+  /// what `meltTokens` takes as its `feeIndex`
+  final int index;
+
+  /// the most the mint can charge, whose unused part comes back as change
+  final int feeReserve;
+
+  /// how many blocks the payment should take to confirm
+  final int estimatedBlocks;
+
+  CashuMeltFeeOption({
+    required this.index,
+    required this.feeReserve,
+    required this.estimatedBlocks,
+  });
+
+  factory CashuMeltFeeOption.fromJson(Map<String, dynamic> json) =>
+      CashuMeltFeeOption(
+        index: json['fee_index'] as int,
+        feeReserve: json['fee_reserve'] as int,
+        estimatedBlocks: json['estimated_blocks'] as int,
+      );
+
+  Map<String, Object> toJson() => {
+    'fee_index': index,
+    'fee_reserve': feeReserve,
+    'estimated_blocks': estimatedBlocks,
+  };
 }

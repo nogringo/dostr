@@ -97,6 +97,7 @@ It returns null when a proof of an older keyset has no DLEQ proof.
 ### Paying an invoice
 
 A melt answers once the payment settles, so `meltTokens` has no timeout unless you give `HttpCashuRepository` a `meltTimeout`.
+An onchain quote (NUT-30) has `feeOptions` instead of one fee reserve: give the index of one to `total` and to `meltTokens`. Its melt answers at once as pending, so ask `checkMeltQuoteState` until it is paid.
 When the answer gets lost, `checkMeltQuoteState` has the preimage and the NUT-08 change too: keep the blank outputs until then to unblind it.
 
 ### Errors
@@ -120,12 +121,57 @@ On a v3 keyset (NUT-02, ids that start with `02`), a mint signs on BLS12-381 and
 The same calls handle them:
 
 - The proofs of `unblindSignatures` hold their key in `spendInfo.privateKey`. `swap` and `meltTokens` sign with it, and a token carries it. Store it with the proof: `CashuProof.toJson` is what the mint gets and leaves it out.
-- `meltTokens` needs `quoteTotal`, the amount of the quote plus its fee reserve.
+- `meltTokens` needs `quoteTotal`, the `total()` of the quote: its amount plus its fee reserve.
 - `mintTokens` needs the `amountIssued` of a quote that was already partly issued.
 
-Only bearer proofs are covered. Spending conditions (NUT-10, NUT-28) are kept in tokens, but not built, checked or spent: `verifyProof` refuses them, and spending one takes a `witness` you make yourself, over `CashuTransaction.inputDigest`.
+A mint can give each user other keys to tell them apart, so `CashuKeyset.fromResponses` throws a `FormatException` when a keyset id is not the one of its keys, on every version of NUT-02.
 
 The BLS12-381 arithmetic is in pure Dart, passes the test vectors of the NUTs and does not run in constant time.
+
+### Spending conditions
+
+On a v3 keyset, lock an output to someone's public key (NUT-28), here with a refund to the sender after a time (NUT-10):
+
+```dart
+final output = CashuBdhke.createLockedMsg(
+  keysetId: keyset.id,
+  amount: 8,
+  lock: CashuLock.toKey(
+    receiverPublicKey,
+    leaves: [
+      CashuConditionLeaf.after(time: refundTime, keys: [senderPublicKey]),
+    ],
+  ),
+);
+```
+
+Swap for it and unblind it like any other output, and send the proof in a token.
+Make a lock for each output, and store the output before the swap: the seed phrase cannot restore it.
+Public keys are compressed, so put `02` in front of a Nostr one.
+
+`CashuLock.toConditions` locks to the leaves only, for a hashlock or several signers: `CashuConditionLeaf` has `threshold`, `after`, `hashlock` and `commit`.
+A mint refuses to spend the types it does not list in `mintInfo.nuts[10]?.leaves`, so check their `CashuLeafType.id` there first.
+
+The receiver gives the private keys the proofs may be locked to, and the preimages of their hashlocks:
+
+```dart
+final isValid = CashuBdhke.verifyProof(
+  proof: proof,
+  keyset: keyset,
+  privateKeys: [receiverPrivateKey],
+);
+final signatures = await mint.swap(
+  mintUrl: mintUrl,
+  proofs: [proof],
+  outputs: outputs,
+  privateKeys: [receiverPrivateKey],
+);
+```
+
+`verifyProof` tells whether you can spend the proof now, not whether you are the only one.
+Swap it at once, or read `CashuSpendPaths.of(proof, privateKeys: [...])` before keeping it: its `leaves` are the conditions others can use, and unless `isScriptOnly` someone may hold the key that needs none.
+
+When a leaf needs several signers, each one signs the same `CashuTransaction.inputDigest` with `CashuSpendPaths.signLeaf`, and `scriptWitness` makes the `witness` of the proof from their signatures.
 
 ### Animated QR codes
 
@@ -157,15 +203,17 @@ A token that fits in one QR code goes in as its `cashuB` string.
 ## What it covers
 
 - NUT-00: blind signatures (`CashuBdhke`, `CashuTools.hashToCurve`) and v4 `cashuB` tokens (`CashuTokenEncoder`). V3 `cashuA` tokens are not supported.
-- NUT-01, NUT-02: keys and keysets (`CashuKeyset`), v3 ones included, and input fees (`CashuTools.calculateInputFees`). Keyset ids are not checked against their keys.
+- NUT-01, NUT-02: keys and keysets (`CashuKeyset`), v3 ones included, and input fees (`CashuTools.calculateInputFees`). `CashuTools.deriveKeysetId` gives the id of some keys.
 - NUT-03, NUT-04, NUT-05: swap, mint and melt, through `CashuRepository`, whose `HttpCashuRepository` talks to the mint over an `http.Client`.
 - NUT-06: mint info (`CashuMintInfo`).
 - NUT-07: proof states.
 - NUT-09: restore.
+- NUT-10, NUT-28: spending conditions and blinded keys on v3 keysets (`CashuLock`, `CashuSpendPaths`). On older ones, a locked proof needs a `witness` you make yourself.
 - NUT-12: DLEQ proofs (`CashuDleq`).
 - NUT-13: deterministic secrets from a BIP-39 seed phrase (`CashuSeed`, `DartCashuKeyDerivation`), for the three keyset id versions.
 - NUT-16: animated QR codes (`CashuTokenUrEncoder`), on the Uniform Resources of a copy of [dart-bc-ur](https://github.com/bukata-sa/dart-bc-ur) by Aleksandr Bukata, MIT licensed (see `lib/src/ur/LICENSE`).
 - NUT-20: mint quotes locked to a key that `CashuKeyDerivation.deriveQuoteKey` derives from the seed, and signed when minting.
+- NUT-30: onchain melts. Onchain mint quotes are not covered.
 
 A decoded v4 token holds its keyset ids and signatures in lowercase hex, as mints do.
 A blinding factor that `CashuBdhke.blindMessage` generates is a uniformly random secp256k1 scalar.

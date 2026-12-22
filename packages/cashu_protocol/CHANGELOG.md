@@ -29,3 +29,6 @@
  - `CashuTokenEncoder.decodedToken` returns null on a malformed `cashuB` token instead of throwing.
  - `CashuKeyset.fromJson` keeps `fetchedAt`.
  - `CashuTools.splitAmount` splits amounts past 32 bits on the web. It dropped the rest of the amount there.
+ - Spending conditions of v3 keysets (NUT-10, NUT-28): `CashuLock` and `CashuBdhke.createLockedMsg` lock an output, `CashuSpendPaths` reads how a proof can be spent, and `swap`, `meltTokens` and `verifyProof` take the `privateKeys` and `preimages` that unlock it. `CashuMintNut.leaves` holds the conditions a mint can spend.
+ - `CashuKeyset.fromResponses` throws a `FormatException` when the keyset id is not the one of its keys, which `CashuTools.deriveKeysetId` gives. `CashuKeyset` has the `finalExpiry` of the keyset.
+ - Onchain melts (NUT-30): `getMeltQuote` takes an `amount`, `CashuQuoteMelt` has the `feeOptions`, the `selectedFeeIndex`, the `outpoint` and the `total` to pay, and `meltTokens` takes a `feeIndex`.

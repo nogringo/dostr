@@ -128,6 +128,10 @@ class CashuMintNut {
   final bool? disabled;
   final bool? supported;
 
+  /// The types of condition leaves the mint can spend (NUT-10), each one a
+  /// `CashuLeafType.id`.
+  final List<String>? leaves;
+
   // nut-17
   final List<CashuMintPaymentMethod>? supportedMethods;
 
@@ -139,6 +143,7 @@ class CashuMintNut {
     this.methods,
     this.disabled,
     this.supported,
+    this.leaves,
     this.supportedMethods,
     this.ttl,
     this.cachedEndpoints,
@@ -182,6 +187,10 @@ class CashuMintNut {
       methods: parsedMethods,
       disabled: json['disabled'] is bool ? json['disabled'] as bool : null,
       supported: supportedBool,
+      leaves: switch (json['leaves']) {
+        final List leaves => leaves.map((leaf) => leaf.toString()).toList(),
+        _ => null,
+      },
       supportedMethods: supportedList,
       ttl: (json['ttl'] is num) ? (json['ttl'] as num).toInt() : null,
       cachedEndpoints: endpoints,
@@ -193,6 +202,7 @@ class CashuMintNut {
       if (methods != null) 'methods': methods!.map((m) => m.toJson()).toList(),
       if (disabled != null) 'disabled': disabled,
       if (supported != null) 'supported': supported,
+      if (leaves != null) 'leaves': leaves,
       if (supportedMethods != null)
         'supported': supportedMethods!.map((m) => m.toJson()).toList(),
       if (ttl != null) 'ttl': ttl,

@@ -18,12 +18,15 @@ abstract class CashuRepository {
   /// Sends [outputs] in their order, which the signatures follow: sort them by
   /// amount first (NUT-03) and unblind with the same order.
   ///
-  /// The [proofs] of v3 keysets are signed with the private key of their
-  /// `spendInfo`. Those with spending conditions need their `witness` set.
+  /// The [proofs] of v3 keysets are signed with the private key they carry, or
+  /// for locked ones with the [privateKeys] and [preimages] that unlock them. A
+  /// proof that has a `witness` already keeps it.
   Future<List<CashuBlindedSignature>> swap({
     required String mintUrl,
     required List<CashuProof> proofs,
     required List<CashuBlindedMessage> outputs,
+    List<String> privateKeys = const [],
+    List<String> preimages = const [],
   });
 
   Future<List<CashuKeysetResponse>> getKeysets({required String mintUrl});
@@ -75,12 +78,15 @@ abstract class CashuRepository {
   /// [request] is usually a lightning invoice \
   /// [unit] is usually 'sat' \
   /// [method] is usually 'bolt11' \
+  /// [amount] is what to pay, for a method whose [request] does not tell, such
+  /// as 'onchain' (NUT-30) \
   /// Returns a [CashuQuoteMelt] object containing the melt quote details.
   Future<CashuQuoteMelt> getMeltQuote({
     required String mintUrl,
     required String request,
     required String unit,
     required String method,
+    int? amount,
   });
 
   /// [mintUrl] is the URL of the mint \
@@ -97,8 +103,11 @@ abstract class CashuRepository {
   /// [quoteId] is the ID of the melt quote \
   /// [proofs] is a list of [CashuProof] inputs \
   /// [outputs] is a list of blank! [CashuBlindedMessage] outputs \
-  /// [quoteTotal] is the amount of the quote plus its fee reserve. The proofs of
-  /// v3 keysets sign it, so it is required with them \
+  /// [quoteTotal] is `CashuQuoteMelt.total`, the amount of the quote plus its fee
+  /// reserve. The proofs of v3 keysets sign it, so it is required with them \
+  /// [feeIndex] is the one of the quote's `feeOptions` to pay with, required when
+  /// it has some \
+  /// [privateKeys] and [preimages] unlock the [proofs], as in [swap] \
   /// Returns a [CashuMeltResponse] object containing the melt response details.
   ///
   /// The answer can take as long as the payment. When it gets lost,
@@ -110,6 +119,9 @@ abstract class CashuRepository {
     required List<CashuBlindedMessage> outputs,
     required String method,
     int? quoteTotal,
+    int? feeIndex,
+    List<String> privateKeys = const [],
+    List<String> preimages = const [],
   });
 
   Future<CashuMintInfo> getMintInfo({required String mintUrl});

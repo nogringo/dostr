@@ -8,7 +8,9 @@ import 'bls12_381/hash_to_curve.dart';
 import 'bls12_381/pairing.dart';
 import 'cashu_exceptions.dart';
 import 'cashu_key_derivation.dart';
+import 'cashu_lock.dart';
 import 'cashu_seed.dart';
+import 'cashu_spend_paths.dart';
 import 'cashu_tools.dart';
 import 'entities/cashu_blinded_message.dart';
 import 'entities/cashu_blinded_signature.dart';
@@ -66,6 +68,35 @@ class CashuBdhke {
     }
 
     return items;
+  }
+
+  /// An output of the v3 keyset [keysetId] that [lock] locks. Give each output
+  /// a lock of its own.
+  ///
+  /// The seed phrase cannot restore it: store it before the mint gets it.
+  static CashuBlindedMessageItem createLockedMsg({
+    required String keysetId,
+    required int amount,
+    required CashuLock lock,
+  }) {
+    if (!isV3KeysetId(keysetId)) {
+      throw ArgumentError.value(keysetId, 'keysetId', 'not a v3 keyset');
+    }
+    final (blindedMessageHex, r) = blindMessage(
+      lock.secret,
+      keysetId: keysetId,
+    );
+    return CashuBlindedMessageItem(
+      blindedMessage: CashuBlindedMessage(
+        id: keysetId,
+        amount: amount,
+        blindedMessage: blindedMessageHex,
+      ),
+      secret: lock.secret,
+      r: r,
+      spendInfo: lock.spendInfo,
+      amount: amount,
+    );
   }
 
   /// Blinds [secret] for the curve that the keyset [keysetId] signs with. On a
@@ -178,9 +209,11 @@ class CashuBdhke {
           (blinded * message.r.modInverse(blsOrder)).toBytes(),
         ),
         keysetId: keysetId,
-        spendInfo: message.secretKey == null
-            ? null
-            : CashuSpendInfo(privateKey: message.secretKey),
+        spendInfo:
+            message.spendInfo ??
+            (message.secretKey == null
+                ? null
+                : CashuSpendInfo(privateKey: message.secretKey)),
       );
     }
 
@@ -227,15 +260,18 @@ class CashuBdhke {
   /// Whether a received [proof] is worth its amount, without asking the mint:
   /// it can still be spent already.
   ///
-  /// On a v3 keyset, that is a signature of [keyset] and a [CashuSpendInfo]
-  /// that only holds the private key of the secret. A proof with spending
-  /// conditions gives false, as this package cannot spend it.
+  /// On a v3 keyset, that is a signature of [keyset] and a way to spend the
+  /// proof now: the private key it carries, or the [privateKeys] of the wallet
+  /// and the [preimages] it knows. Others may be able to spend it too: before
+  /// keeping such a proof instead of swapping it, check its [CashuSpendPaths].
   ///
   /// On an older keyset, that is a valid DLEQ proof (NUT-12). Null when the
   /// proof has none, or one without its blinding factor: only the mint can tell.
   static bool? verifyProof({
     required CashuProof proof,
     required CashuKeyset keyset,
+    List<String> privateKeys = const [],
+    List<String> preimages = const [],
   }) {
     if (proof.keysetId != keyset.id) return false;
     final mintPubkey = keyset.mintKeyPairs
@@ -246,10 +282,10 @@ class CashuBdhke {
 
     try {
       if (isV3KeysetId(keyset.id)) {
-        final spendInfo = proof.spendInfo;
-        return spendInfo != null &&
-            spendInfo.isBearer &&
-            _isPrivateKeyOf(spendInfo.privateKey!, proof.secret) &&
+        return CashuSpendPaths.of(
+              proof,
+              privateKeys: privateKeys,
+            ).canSpend(preimages: preimages) &&
             _verifyV3Signatures([proof], {proof.amount: mintPubkey});
       }
 
@@ -268,13 +304,6 @@ class CashuBdhke {
     } on FormatException {
       return false;
     }
-  }
-
-  static bool _isPrivateKeyOf(String privateKey, String secret) {
-    final scalar = BigInt.parse(privateKey, radix: 16);
-    return scalar > BigInt.zero &&
-        scalar < secp256k1Order &&
-        CashuTools.ecPointToHex(Secp256k1Point.generator * scalar) == secret;
   }
 
   // Batch verification of NUT-00

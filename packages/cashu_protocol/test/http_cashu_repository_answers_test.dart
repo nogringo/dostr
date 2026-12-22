@@ -122,6 +122,67 @@ void main() {
     expect(keysets.single.inputFeePPK, 0);
   });
 
+  group('the id of a keyset older than v3', () {
+    const keys = {
+      '1': '03a40f20667ed53513075dc51e715ff2046cad64eb68960632269ba7f0210e38bc',
+      '2': '03fd4ce5a16b65576145949e6f99f445f8249fee17c606b688b504a849cdc452de',
+      '4': '02648eccfa4c026960966276fa5a4cae46ce0fd432211a4f449bf84f13aa5f8303',
+      '8': '02fdfd6796bfeac490cbee12f778f867f0a2c68f6508d17c649759ea0dc3547528',
+    };
+    CashuKeyset build(String id, {Map<String, String> keys = keys}) =>
+        CashuKeyset.fromResponses(
+          keysetResponse: CashuKeysetResponse.fromServerMap(
+            map: {
+              'id': id,
+              'unit': 'sat',
+              'active': true,
+              'input_fee_ppk': 100,
+              'final_expiry': 2059210353,
+            },
+            mintUrl: mintUrl,
+          ),
+          keysResponse: CashuKeysResponse.fromServerMap(
+            map: {'id': id, 'unit': 'sat', 'keys': keys},
+            mintUrl: mintUrl,
+          ),
+        );
+
+    test('is checked against its keys', () {
+      for (final id in [
+        '00456a94ab4e1c46',
+        '015ba18a8adcd02e715a58358eb618da4a4b3791151a4bee5e968bb88406ccf76a',
+      ]) {
+        expect(build(id).finalExpiry, 2059210353);
+        expect(
+          () => build(id, keys: {...keys, '8': keys['4']!}),
+          throwsFormatException,
+        );
+      }
+    });
+
+    test('commits to the amounts too large for an int', () {
+      const large = '9223372036854775808';
+      final withLarge = {...keys, large: keys['1']!};
+      expect(
+        () => build('00456a94ab4e1c46', keys: withLarge),
+        throwsFormatException,
+      );
+      final id = CashuTools.deriveKeysetId(
+        version: '00',
+        keys: {
+          for (final MapEntry(:key, :value) in withLarge.entries)
+            BigInt.parse(key): value,
+        },
+        unit: 'sat',
+      )!;
+      expect(build(id, keys: withLarge).id, id);
+    });
+
+    test('is not checked in base64', () {
+      expect(build('I2yN+iRYfkzT').id, 'I2yN+iRYfkzT');
+    });
+  });
+
   test('an unknown proof state is not taken for unspent', () {
     expect(
       answering({
@@ -175,6 +236,52 @@ void main() {
         }
       },
     );
+
+    test('an onchain quote has fee options, which survive storage', () async {
+      final quote =
+          await answering({
+            'quote': 'q',
+            'amount': 100000,
+            'unit': 'sat',
+            'state': 'PENDING',
+            'expiry': 1701704757,
+            'request': 'bc1q',
+            'fee_options': [
+              {'fee_index': 0, 'fee_reserve': 5000, 'estimated_blocks': 1},
+              {'fee_index': 1, 'fee_reserve': 2000, 'estimated_blocks': 6},
+            ],
+            'selected_fee_index': 1,
+            'outpoint': '4d5e6f:0',
+          }).getMeltQuote(
+            mintUrl: mintUrl,
+            request: 'bc1q',
+            unit: 'sat',
+            method: 'onchain',
+            amount: 100000,
+          );
+      final stored = CashuQuoteMelt.fromJson(
+        jsonDecode(jsonEncode(quote.toJson())) as Map<String, dynamic>,
+      );
+      for (final quote in [quote, stored]) {
+        expect(quote.feeOptions.map((option) => option.estimatedBlocks), [
+          1,
+          6,
+        ]);
+        expect(quote.total(feeIndex: 1), 102000);
+        expect(quote.total, throwsArgumentError);
+        expect(() => quote.total(feeIndex: 2), throwsArgumentError);
+        expect(quote.selectedFeeIndex, 1);
+        expect(quote.outpoint, '4d5e6f:0');
+      }
+    });
+
+    test('the total of another quote has its fee reserve', () async {
+      final quote = await answering(
+        answer,
+      ).checkMeltQuoteState(mintUrl: mintUrl, quoteID: 'q', method: 'bolt11');
+      expect(quote.total(), 9);
+      expect(() => quote.total(feeIndex: 0), throwsArgumentError);
+    });
 
     HttpCashuRepository slow({Duration? meltTimeout}) => HttpCashuRepository(
       client: MockClient(
