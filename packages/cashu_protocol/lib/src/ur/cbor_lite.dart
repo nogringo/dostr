@@ -90,7 +90,7 @@ class CBOREncoder {
     } else if (length == 0) {
       encodeTagAndAdditional(tag, value);
     } else {
-      throw Exception(
+      throw FormatException(
         "Unsupported byte length of $length for value in encodeTagAndValue()",
       );
     }
@@ -162,7 +162,7 @@ class CBORDecoder {
 
   (int, int, int) decodeTagAndAdditional([Flag flag = Flag.none]) {
     if (_position == _buffer.length) {
-      throw Exception("Not enough input");
+      throw FormatException("Not enough input");
     }
     int octet = _buffer[_position++];
     int tag = octet & CBORTag.majorMask;
@@ -172,7 +172,7 @@ class CBORDecoder {
 
   (int, int, int) decodeTagAndValue([Flag flag = Flag.none]) {
     if (_position == _buffer.length) {
-      throw Exception("Not enough input");
+      throw FormatException("Not enough input");
     }
 
     var (tag, additional, length) = decodeTagAndAdditional(flag);
@@ -197,11 +197,11 @@ class CBORDecoder {
         bytesToRead = 1;
         break;
       default:
-        throw Exception("Bad additional value");
+        throw FormatException("Bad additional value");
     }
 
     if (_buffer.length - _position < bytesToRead) {
-      throw Exception("Not enough input");
+      throw FormatException("Not enough input");
     }
 
     ByteData byteData = ByteData.sublistView(
@@ -227,7 +227,7 @@ class CBORDecoder {
     }
 
     if (flag == Flag.requireMinimalEncoding && value < 24) {
-      throw Exception("Encoding not minimal");
+      throw FormatException("Encoding not minimal");
     }
 
     return (tag, value, _position);
@@ -236,7 +236,7 @@ class CBORDecoder {
   (int, int) decodeUnsigned([Flag flag = Flag.none]) {
     var (tag, value, length) = decodeTagAndValue(flag);
     if (tag != CBORTag.majorUnsignedInteger) {
-      throw Exception("Expected majorUnsignedInteger, but found $tag");
+      throw FormatException("Expected majorUnsignedInteger, but found $tag");
     }
     return (value, length);
   }
@@ -244,7 +244,7 @@ class CBORDecoder {
   (int, int) decodeNegative([Flag flag = Flag.none]) {
     var (tag, value, length) = decodeTagAndValue(flag);
     if (tag != CBORTag.majorNegativeInteger) {
-      throw Exception("Expected majorNegativeInteger, but found $tag");
+      throw FormatException("Expected majorNegativeInteger, but found $tag");
     }
     return (value, length);
   }
@@ -256,7 +256,7 @@ class CBORDecoder {
     } else if (tag == CBORTag.majorNegativeInteger) {
       return (-1 - value, length);
     }
-    throw Exception("Expected integer, but found $tag");
+    throw FormatException("Expected integer, but found $tag");
   }
 
   (bool, int) decodeBool([Flag flag = Flag.none]) {
@@ -268,17 +268,17 @@ class CBORDecoder {
         return (false, length);
       }
     }
-    throw Exception("Not a Boolean");
+    throw FormatException("Not a Boolean");
   }
 
   (Uint8List, int) decodeBytes([Flag flag = Flag.none]) {
     var (tag, byteLength, sizeLength) = decodeTagAndValue(flag);
     if (tag != CBORTag.majorByteString) {
-      throw Exception("Not a byteString");
+      throw FormatException("Not a byteString");
     }
 
     if (_buffer.length - _position < byteLength) {
-      throw Exception("Not enough input");
+      throw FormatException("Not enough input");
     }
 
     Uint8List value = Uint8List.sublistView(
@@ -293,12 +293,12 @@ class CBORDecoder {
   (int, int, int) decodeEncodedBytesPrefix([Flag flag = Flag.none]) {
     var (tag, value, length1) = decodeTagAndValue(flag);
     if (tag != CBORTag.majorSemantic || value != CBORTag.minorCborEncodedData) {
-      throw Exception("Not CBOR Encoded Data");
+      throw FormatException("Not CBOR Encoded Data");
     }
 
     var (tag2, value2, length2) = decodeTagAndValue(flag);
     if (tag2 != CBORTag.majorByteString) {
-      throw Exception("Not byteString");
+      throw FormatException("Not byteString");
     }
 
     return (tag2, value2, length1 + length2);
@@ -308,7 +308,7 @@ class CBORDecoder {
     var (tag, minorTag, tagLength) = decodeTagAndValue(flag);
     if (tag != CBORTag.majorSemantic ||
         minorTag != CBORTag.minorCborEncodedData) {
-      throw Exception("Not CBOR Encoded Data");
+      throw FormatException("Not CBOR Encoded Data");
     }
 
     var (value, length) = decodeBytes(flag);
@@ -318,11 +318,11 @@ class CBORDecoder {
   (String, int) decodeText([Flag flag = Flag.none]) {
     var (tag, byteLength, sizeLength) = decodeTagAndValue(flag);
     if (tag != CBORTag.majorTextString) {
-      throw Exception("Not a textString");
+      throw FormatException("Not a textString");
     }
 
     if (_buffer.length - _position < byteLength) {
-      throw Exception("Not enough input");
+      throw FormatException("Not enough input");
     }
 
     Uint8List utf8Bytes = Uint8List.sublistView(
@@ -338,7 +338,7 @@ class CBORDecoder {
   (int, int) decodeArraySize([Flag flag = Flag.none]) {
     var (tag, value, length) = decodeTagAndValue(flag);
     if (tag != CBORTag.majorArray) {
-      throw Exception("Expected majorArray, but found $tag");
+      throw FormatException("Expected majorArray, but found $tag");
     }
     return (value, length);
   }
@@ -346,7 +346,7 @@ class CBORDecoder {
   (int, int) decodeMapSize([Flag flag = Flag.none]) {
     var (tag, value, length) = decodeTagAndValue(flag);
     if (tag != CBORTag.majorMap) {
-      throw Exception("Expected majorMap, but found $tag");
+      throw FormatException("Expected majorMap, but found $tag");
     }
     return (value, length);
   }

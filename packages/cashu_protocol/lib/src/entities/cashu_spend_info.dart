@@ -1,4 +1,4 @@
-import '../cashu_tools.dart';
+import '../encoding.dart';
 
 /// What the receiver of a v3 proof needs to spend it (NUT-00), as hex.
 ///
@@ -58,10 +58,10 @@ class CashuSpendInfo {
   }
 
   Map<String, Object> toV4Json() => {
-    if (privateKey case final key?) 'k': CashuTools.hexToBytes(key),
-    if (ephemeralKey case final key?) 'e': CashuTools.hexToBytes(key),
-    if (internalKey case final key?) 'i': CashuTools.hexToBytes(key),
-    if (numsOffset case final offset?) 'u': CashuTools.hexToBytes(offset),
-    if (tree case final tree?) 't': tree.map(CashuTools.hexToBytes).toList(),
+    if (privateKey case final key?) 'k': hexToBytes(key),
+    if (ephemeralKey case final key?) 'e': hexToBytes(key),
+    if (internalKey case final key?) 'i': hexToBytes(key),
+    if (numsOffset case final offset?) 'u': hexToBytes(offset),
+    if (tree case final tree?) 't': tree.map(hexToBytes).toList(),
   };
 }

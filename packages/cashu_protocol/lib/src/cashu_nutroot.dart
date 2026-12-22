@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 
 import 'cashu_condition_leaf.dart';
-import 'cashu_tools.dart';
+import 'encoding.dart';
 import 'scalars.dart';
 
 /// How the secret of a v3 proof commits to its spending conditions (NUT-10):
@@ -15,9 +15,8 @@ abstract final class CashuNutroot {
 
   static const int maxLeaves = 8;
 
-  static String leafHash(CashuConditionLeaf leaf) => _hex(
-    taggedHash('Cashu_NutrootLeaf', [CashuTools.hexToBytes(leaf.serialized)]),
-  );
+  static String leafHash(CashuConditionLeaf leaf) =>
+      _hex(taggedHash('Cashu_NutrootLeaf', [hexToBytes(leaf.serialized)]));
 
   /// The root of the tree of [leaves], whose order does not matter.
   ///
@@ -58,10 +57,7 @@ abstract final class CashuNutroot {
   static String _branch(String a, String b) {
     final sorted = [a, b]..sort();
     return _hex(
-      taggedHash(
-        'Cashu_NutrootBranch',
-        sorted.map(CashuTools.hexToBytes).toList(),
-      ),
+      taggedHash('Cashu_NutrootBranch', sorted.map(hexToBytes).toList()),
     );
   }
 
@@ -70,8 +66,8 @@ abstract final class CashuNutroot {
   static BigInt tweak(String internalKey, [String? merkleRoot]) =>
       bytesToScalar(
         taggedHash('Cashu_NutrootTweak', [
-          CashuTools.hexToBytes(internalKey),
-          if (merkleRoot != null) CashuTools.hexToBytes(merkleRoot),
+          hexToBytes(internalKey),
+          if (merkleRoot != null) hexToBytes(merkleRoot),
         ]),
       ) %
       secp256k1Order;
@@ -84,14 +80,13 @@ abstract final class CashuNutroot {
     if (point.isInfinity) {
       throw FormatException('Not a usable internal key', internalKey);
     }
-    return CashuTools.ecPointToHex(point);
+    return pointToHex(point);
   }
 
   /// `K`, an internal key that nobody can sign with, from a secret random
   /// [offset] `u`.
-  static String numsKey(String offset) => CashuTools.ecPointToHex(
-    CashuTools.pointFromHexString(numsPoint) +
-        Secp256k1Point.generator * parseScalar(offset),
+  static String numsKey(String offset) => pointToHex(
+    pointFromHex(numsPoint) + Secp256k1Point.generator * parseScalar(offset),
   );
 
   /// What the signatures of [leaf] sign, for an input whose digest is
@@ -102,10 +97,9 @@ abstract final class CashuNutroot {
   ) => Uint8List.fromList(
     taggedHash('Cashu_NutrootScript', [
       inputDigest,
-      CashuTools.hexToBytes(leafHash(leaf)),
+      hexToBytes(leafHash(leaf)),
     ]),
   );
 
-  static String _hex(List<int> bytes) =>
-      CashuTools.bytesToHex(Uint8List.fromList(bytes));
+  static String _hex(List<int> bytes) => bytesToHex(Uint8List.fromList(bytes));
 }

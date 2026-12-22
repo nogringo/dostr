@@ -106,7 +106,7 @@ void main() {
 
       final fetched = await mint.getMintQuoteByQuoteId(
         mintUrl: mintUrl,
-        quoteID: 'quote-mint-0004',
+        quoteId: 'quote-mint-0004',
         method: 'onchain',
       );
       final stored = CashuQuote.fromJson(
@@ -119,15 +119,33 @@ void main() {
         expect(quote.state, CashuQuoteState.paid);
         expect(quote.amountPaid, 8);
         expect(quote.amountIssued, 3);
-        expect(quote.quoteKey.publicKey, quoteKey.publicKey);
+        expect(quote.pubkey, quoteKey.publicKey);
       }
+      expect(stored.quoteKey?.privateKey, quoteKey.privateKey);
+      expect(stored.quoteKeyCounter, 0);
+      expect(fetched.quoteKey, isNull);
+      expect(fetched.quoteKeyCounter, isNull);
+
+      final refetched = CashuQuote.fromJson(
+        jsonDecode(jsonEncode(fetched.toJson())) as Map<String, dynamic>,
+      );
+      expect(refetched.quoteKey, isNull);
+      expect(refetched.pubkey, quoteKey.publicKey);
+    });
+
+    test('read the counter -1 that ndk_cashu stored as none', () async {
+      final json = (await quote({'state': 'PAID'})).toJson();
+      expect(
+        CashuQuote.fromJson({...json, 'quoteKeyCounter': -1}).quoteKeyCounter,
+        isNull,
+      );
     });
 
     test('are checked the same way', () async {
       expect(
         await answering(
           {'amount_paid': 8, 'amount_issued': 8},
-        ).checkMintQuoteState(mintUrl: mintUrl, quoteID: 'q', method: 'bolt11'),
+        ).checkMintQuoteState(mintUrl: mintUrl, quoteId: 'q', method: 'bolt11'),
         CashuQuoteState.issued,
       );
     });
@@ -277,7 +295,7 @@ void main() {
       () async {
         final quote = await answering(
           answer,
-        ).checkMeltQuoteState(mintUrl: mintUrl, quoteID: 'q', method: 'bolt11');
+        ).checkMeltQuoteState(mintUrl: mintUrl, quoteId: 'q', method: 'bolt11');
         final stored = CashuQuoteMelt.fromJson(
           jsonDecode(jsonEncode(quote.toJson())) as Map<String, dynamic>,
         );
@@ -330,7 +348,7 @@ void main() {
     test('the total of another quote has its fee reserve', () async {
       final quote = await answering(
         answer,
-      ).checkMeltQuoteState(mintUrl: mintUrl, quoteID: 'q', method: 'bolt11');
+      ).checkMeltQuoteState(mintUrl: mintUrl, quoteId: 'q', method: 'bolt11');
       expect(quote.total(), 9);
       expect(() => quote.total(feeIndex: 0), throwsArgumentError);
     });

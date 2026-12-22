@@ -1,13 +1,12 @@
 import 'dart:convert';
 
-import 'package:dostr_cashu_protocol/dostr_cashu_protocol.dart';
 import 'package:dostr_cashu_protocol/src/bls12_381/curve.dart';
 import 'package:dostr_cashu_protocol/src/bls12_381/hash_to_curve.dart';
 import 'package:dostr_cashu_protocol/src/bls12_381/pairing.dart';
+import 'package:dostr_cashu_protocol/src/encoding.dart';
 import 'package:test/test.dart';
 
-String hex(BlsPoint<Object, dynamic> point) =>
-    CashuTools.bytesToHex(point.toBytes());
+String hex(BlsPoint<Object, dynamic> point) => bytesToHex(point.toBytes());
 
 void main() {
   // https://github.com/cashubtc/nuts/blob/main/tests/00-tests.md

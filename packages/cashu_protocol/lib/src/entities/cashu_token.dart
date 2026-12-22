@@ -1,5 +1,5 @@
 import '../cashu_token_encoder.dart';
-import '../cashu_tools.dart';
+import '../encoding.dart';
 import 'cashu_proof.dart';
 
 /// A Cashu token: proofs from one mint, in one unit, with a memo.
@@ -65,9 +65,7 @@ class CashuToken {
     }
 
     final proofMap = allProofs.entries
-        .map(
-          (entry) => {"i": CashuTools.hexToBytes(entry.key), "p": entry.value},
-        )
+        .map((entry) => {"i": hexToBytes(entry.key), "p": entry.value})
         .toList();
 
     return {
@@ -89,7 +87,7 @@ class CashuToken {
     final tokensJson = json['t'] ?? [];
 
     if (tokensJson is! List) {
-      throw Exception('Invalid token format: "t" should be a list');
+      throw const FormatException('Invalid token format: "t" should be a list');
     }
 
     final myProofs = List<CashuProof>.empty(growable: true);

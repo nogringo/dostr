@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dostr_cashu_protocol/dostr_cashu_protocol.dart';
 import 'package:dostr_cashu_protocol/src/bls12_381/batch_weights.dart';
 import 'package:dostr_cashu_protocol/src/bls12_381/curve.dart';
+import 'package:dostr_cashu_protocol/src/encoding.dart';
 import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -12,7 +13,7 @@ import 'package:test/test.dart';
 const keysetId =
     '022546ab0a2dee9f79510f4e20a4e3d9e894a97361047c594902573a7e64f9d701';
 const mintUrl = 'https://mint.test';
-final seed = CashuTools.hexToBytes(
+final seed = hexToBytes(
   '6e757431332076332074657374207365656400000000000000000000000000000000'
   '000000000000000000000000000000000000000000000000000000000000',
 );
@@ -27,9 +28,7 @@ final keyset = CashuKeyset(
     for (final MapEntry(key: amount, value: scalar) in mintScalars.entries)
       CashuMintKeyPair(
         amount: amount,
-        pubkey: CashuTools.bytesToHex(
-          (BlsG2.generator * BigInt.from(scalar)).toBytes(),
-        ),
+        pubkey: bytesToHex((BlsG2.generator * BigInt.from(scalar)).toBytes()),
       ),
   },
 );
@@ -54,14 +53,14 @@ const secondB =
     'a14669f181e074cc466e2a165c47ab7db5b3939e42b349f1201874033943ef279f36476e627ab1c937e8ea6a76448fc2';
 
 String digest(CashuTransaction transaction, [int index = 0]) =>
-    CashuTools.bytesToHex(transaction.inputDigest(index));
+    bytesToHex(transaction.inputDigest(index));
 
 CashuBlindedSignature sign(CashuBlindedMessage output, int amount) =>
     CashuBlindedSignature(
       id: output.id,
       amount: amount,
-      blindedSignature: CashuTools.bytesToHex(
-        (BlsG1.fromBytes(CashuTools.hexToBytes(output.blindedMessage))! *
+      blindedSignature: bytesToHex(
+        (BlsG1.fromBytes(hexToBytes(output.blindedMessage))! *
                 BigInt.from(mintScalars[amount]!))
             .toBytes(),
       ),
@@ -144,7 +143,7 @@ void main() {
         ),
       ])
         (
-          CashuTools.hexToBytes(signature),
+          hexToBytes(signature),
           (BlsG2.generator * BigInt.two).toBytes(),
           utf8.encode(secret),
         ),
@@ -425,9 +424,9 @@ void main() {
     );
     bool verifies(String signature, String digest, String publicKey) =>
         Schnorr.verify(
-          CashuTools.hexToBytes(digest),
-          CashuTools.hexToBytes(signature),
-          CashuTools.hexToBytes(publicKey).sublist(1),
+          hexToBytes(digest),
+          hexToBytes(signature),
+          hexToBytes(publicKey).sublist(1),
         );
     String sentSignature() =>
         (jsonDecode(((sent['inputs'] as List).single as Map)['witness'])

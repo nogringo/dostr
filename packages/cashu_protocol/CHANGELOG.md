@@ -4,11 +4,11 @@
  - `CashuBdhke.createBlindedMsgForAmounts` takes its derivation counters from a `nextCounter` callback, and throws instead of leaving out an output it cannot derive.
  - A decoded v4 token holds lowercase hex keyset ids and signatures, as mints do. They came out in uppercase, so the keyset ids matched no keyset.
  - `CashuBdhke.blindMessage` generates a uniformly random blinding factor. It was a number below one million, which a mint can guess to link a proof to the blinded message it signed.
- - `CashuBdhke.unblindSignatures` pairs each signature with the output at its position and takes the amount from the signature. It sorted both lists by amount, which mixed up outputs of the same amount past 32 of them, and it could not unblind NUT-08 change: fewer signatures than blank outputs, with amounts the mint imprinted.
+ - `CashuBdhke.unblindSignatures` pairs each signature with the output at its position. It sorted both lists by amount, which mixed up outputs of the same amount past 32 of them. It throws a `FormatException` when a signature is missing, has another amount than its output or comes from another keyset.
+ - `CashuBdhke.unblindBlankOutputs` unblinds NUT-08 change and restored outputs (NUT-09), whose amounts come from the mint.
  - `CashuRepo` is now `CashuRepository`, and `CashuRepoImpl` is now `HttpCashuRepository`.
- - secp256k1 points are `Secp256k1Point` from `dostr_secp256k1`, which this package exports, instead of the `ECPoint` of pointycastle: in `CashuTools.hashToCurve`, `pointFromHexString` and `ecPointToHex`, `CashuKeypair.derivePublicKey` and `CashuBdhke.unblindingSignature`, which no longer returns null. The package no longer depends on `bip340` and `pointycastle`.
+ - secp256k1 points are `Secp256k1Point` from `dostr_secp256k1`, which this package exports, instead of the `ECPoint` of pointycastle: in `CashuTools.hashToCurve`, `CashuKeypair.derivePublicKey` and `CashuBdhke.unblindingSignature`, which no longer returns null. The package no longer depends on `bip340` and `pointycastle`.
  - `CashuTools.getG` and `CashuTools.fastGMultiply` are gone: multiply `Secp256k1Point.generator`, which goes through a table of its multiples. `DartCashuKeyDerivation.secp256k1N` is gone too: use `secp256k1Order`.
- - `CashuTools.pointFromHexString` throws a `FormatException` for hex that encodes no secp256k1 point.
  - `CashuTools.createMintSignature` signs the NUT-20 message of the current spec: the `Cashu_MintQuoteSig_v1` tag, then the quote and the amount and `B_` bytes of each output, each with its length. It signed the quote and the `B_` hex strings run together, the format NUT-20 dropped in June 2026, which a mint that follows the current spec rejects.
  - `CahsuKeyset`, `CahsuMintKeyPair`, `CahsuKeysetResponse` and `CahsuKeysResponse` are now spelled `CashuKeyset`, `CashuMintKeyPair`, `CashuKeysetResponse` and `CashuKeysResponse`.
  - `HttpCashuRepository.swap` sends the outputs in the order it gets them instead of sorting the caller's list in place.
@@ -34,3 +34,10 @@
  - Onchain melts (NUT-30): `getMeltQuote` takes an `amount`, `CashuQuoteMelt` has the `feeOptions`, the `selectedFeeIndex`, the `outpoint` and the `total` to pay, and `meltTokens` takes a `feeIndex`.
  - Onchain mint quotes (NUT-30) and BOLT12 ones without an amount (NUT-25): `CashuQuote.amount` can be null, and `getMintQuote` can go without an `amount`. Reading such a quote threw. `getMintQuote` no longer sends an empty `description`.
  - `CashuQuote.updatedAt` tells a stale answer of the mint from a newer one (NUT-04).
+ - `CashuTools` only keeps the calculations of the NUTs: its hex, random, point and URL helpers are internal, and `filterKeysetsByUnit`, `filterKeysetsByUnitActive` and `filterProofsByUnit` are gone. So are `CashuSeed.keysetIdToInt` and the derivation constants of `CashuSeed`, which `DartCashuKeyDerivation` has.
+ - `CashuQuote.quoteKey` and `quoteKeyCounter` are null when unknown, as in the answer of `getMintQuoteByQuoteId`. They were an empty private key and `-1`. `CashuQuote.pubkey` is the key the mint locked the quote to.
+ - The `quoteID` parameters of `CashuRepository` are now `quoteId`.
+ - A wrong argument throws an `ArgumentError`, a seed phrase that is not set a `StateError`, and malformed data a `FormatException`. They were all an `Exception`.
+ - A mint URL can end with a slash. The requests went to `//v1/`.
+ - `DartCashuKeyDerivation` derives the secrets of a `00` keyset faster: it keeps the part of the path that all counters share.
+ - `CashuTools.calculateNumberOfBlankOutputs` no longer counts one output too many for some powers of two, such as 2^29.

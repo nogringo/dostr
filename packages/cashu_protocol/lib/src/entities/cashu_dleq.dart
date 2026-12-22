@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 
-import '../cashu_tools.dart';
+import '../encoding.dart';
 
 /// The proof that a mint signed with the key it publishes (NUT-12), on a
 /// keyset older than v3.
@@ -31,9 +31,9 @@ class CashuDleq {
   Map<String, Object> toJson() => {'e': e, 's': s, 'r': ?r};
 
   Map<String, Object> toV4Json() => {
-    'e': CashuTools.hexToBytes(e),
-    's': CashuTools.hexToBytes(s),
-    if (r case final r?) 'r': CashuTools.hexToBytes(r),
+    'e': hexToBytes(e),
+    's': hexToBytes(s),
+    if (r case final r?) 'r': hexToBytes(r),
   };
 
   /// Whether [mintKey] signed [blindedMessage] into [blindedSignature].
@@ -51,9 +51,12 @@ class CashuDleq {
     if (r1.isInfinity || r2.isInfinity) return false;
     final hash = sha256.convert(
       utf8.encode(
-        [r1, r2, mintKey, blindedSignature]
-            .map((point) => CashuTools.ecPointToHex(point, compressed: false))
-            .join(),
+        [
+          r1,
+          r2,
+          mintKey,
+          blindedSignature,
+        ].map((point) => bytesToHex(point.toSec1(compressed: false))).join(),
       ),
     );
     return hash.toString() == e.padLeft(64, '0');

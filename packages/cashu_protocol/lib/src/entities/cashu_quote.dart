@@ -16,14 +16,18 @@ class CashuQuote {
   final String unit;
   final CashuQuoteState state;
 
-  final CashuKeypair quoteKey;
+  /// The key that signs the mint request (NUT-20), or null when the quote was
+  /// fetched by its id: the mint only knows its [pubkey].
+  final CashuKeypair? quoteKey;
 
-  /// The derivation counter the [quoteKey] was derived from.
-  ///
-  /// `-1` means the key was not derived from the seed (quotes written before
-  /// seed-derived quote keys landed). Such keys are not recoverable from the
-  /// seed alone.
-  final int quoteKeyCounter;
+  /// The derivation counter of [quoteKey]. Null when the quote was fetched by
+  /// its id, or when the key was not derived from the seed, which then cannot
+  /// recover it.
+  final int? quoteKeyCounter;
+
+  /// The public key that the mint says it locked the quote to, or null when it
+  /// says none.
+  final String? pubkey;
 
   /// Unix timestamp in seconds until which [request] can be paid, or null when
   /// it does not expire.
@@ -50,8 +54,9 @@ class CashuQuote {
     required this.state,
     this.expiry,
     required this.mintUrl,
-    required this.quoteKey,
-    this.quoteKeyCounter = -1,
+    this.quoteKey,
+    this.quoteKeyCounter,
+    this.pubkey,
     this.amountPaid,
     this.amountIssued,
     this.updatedAt,
@@ -60,8 +65,8 @@ class CashuQuote {
   factory CashuQuote.fromServerMap({
     required Map<String, dynamic> map,
     required String mintUrl,
-    required CashuKeypair quoteKey,
-    required int quoteKeyCounter,
+    CashuKeypair? quoteKey,
+    int? quoteKeyCounter,
   }) {
     return CashuQuote(
       quoteId: map['quote'] as String,
@@ -76,10 +81,13 @@ class CashuQuote {
       mintUrl: mintUrl,
       quoteKey: quoteKey,
       quoteKeyCounter: quoteKeyCounter,
+      pubkey: map['pubkey'] as String?,
     );
   }
 
   factory CashuQuote.fromJson(Map<String, dynamic> json) {
+    final quoteKey = json['quoteKey'] as Map<String, dynamic>?;
+    final quoteKeyCounter = json['quoteKeyCounter'] as int?;
     return CashuQuote(
       quoteId: json['quoteId'] as String,
       request: json['request'] as String,
@@ -91,8 +99,10 @@ class CashuQuote {
       amountIssued: json['amountIssued'] as int?,
       updatedAt: json['updatedAt'] as int?,
       mintUrl: json['mintUrl'] as String,
-      quoteKey: CashuKeypair.fromJson(json['quoteKey'] as Map<String, dynamic>),
-      quoteKeyCounter: json['quoteKeyCounter'] as int? ?? -1,
+      quoteKey: quoteKey == null ? null : CashuKeypair.fromJson(quoteKey),
+      // ndk_cashu stored -1 for a key that is not from the seed
+      quoteKeyCounter: quoteKeyCounter == -1 ? null : quoteKeyCounter,
+      pubkey: json['pubkey'] as String?,
     );
   }
 
@@ -108,8 +118,9 @@ class CashuQuote {
       'amountIssued': ?amountIssued,
       'updatedAt': ?updatedAt,
       'mintUrl': mintUrl,
-      'quoteKey': quoteKey.toJson(),
-      'quoteKeyCounter': quoteKeyCounter,
+      'quoteKey': ?quoteKey?.toJson(),
+      'quoteKeyCounter': ?quoteKeyCounter,
+      'pubkey': ?pubkey,
     };
   }
 
@@ -134,6 +145,7 @@ class CashuQuote {
       mintUrl: mintUrl,
       quoteKey: quoteKey ?? this.quoteKey,
       quoteKeyCounter: quoteKeyCounter ?? this.quoteKeyCounter,
+      pubkey: pubkey,
     );
   }
 }

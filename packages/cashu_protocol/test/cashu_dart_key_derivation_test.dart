@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:dostr_cashu_protocol/dostr_cashu_protocol.dart';
+import 'package:dostr_cashu_protocol/src/encoding.dart';
 import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 import 'package:test/test.dart';
 
@@ -279,7 +280,7 @@ void main() {
             counter: 0,
             keysetId: "invalid_hex",
           ),
-          throwsException,
+          throwsArgumentError,
         );
       });
 
@@ -292,9 +293,30 @@ void main() {
             counter: 0,
             keysetId: "99a1f293253e41e",
           ),
-          throwsException,
+          throwsArgumentError,
         );
       });
+    });
+
+    test('one instance keeps seeds and keysets apart', () async {
+      final shared = DartCashuKeyDerivation();
+      final otherSeed = Uint8List.fromList(seedBytes)..[0] ^= 1;
+      for (final seed in [seedBytes, otherSeed, seedBytes]) {
+        for (final keysetId in ['009a1f293253e41e', '00ad268c4d1f5826']) {
+          for (final counter in [0, 1]) {
+            Future<String> secret(DartCashuKeyDerivation derivation) async =>
+                (await derivation.deriveSecret(
+                  seedBytes: seed,
+                  counter: counter,
+                  keysetId: keysetId,
+                )).secretHex;
+            expect(
+              await secret(shared),
+              await secret(DartCashuKeyDerivation()),
+            );
+          }
+        }
+      }
     });
 
     group('NUT-20 quote key derivation', () {
@@ -492,7 +514,7 @@ void main() {
 
         for (var counter = 0; counter < 100; counter++) {
           var sw = Stopwatch()..start();
-          final keysetBytes = CashuTools.hexToBytes(keysetId);
+          final keysetBytes = hexToBytes(keysetId);
           timings['hex_decode'] =
               (timings['hex_decode'] ?? 0) + sw.elapsedMicroseconds;
 
@@ -516,7 +538,7 @@ void main() {
           timings['hmac'] = (timings['hmac'] ?? 0) + sw.elapsedMicroseconds;
 
           sw = Stopwatch()..start();
-          final x = BigInt.parse(CashuTools.bytesToHex(result), radix: 16);
+          final x = BigInt.parse(bytesToHex(result), radix: 16);
           timings['bigint_parse'] =
               (timings['bigint_parse'] ?? 0) + sw.elapsedMicroseconds;
 

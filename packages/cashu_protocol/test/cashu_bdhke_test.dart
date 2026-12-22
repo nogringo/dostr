@@ -1,4 +1,6 @@
 import 'package:dostr_cashu_protocol/dostr_cashu_protocol.dart';
+import 'package:dostr_cashu_protocol/src/encoding.dart';
+import 'package:dostr_cashu_protocol/src/scalars.dart';
 import 'package:test/test.dart';
 
 import 'tools/fake_mint.dart';
@@ -182,7 +184,7 @@ void main() {
           cashuSeedSecretGenerator: DartCashuKeyDerivation(),
           nextCounter: () async => 0,
         ),
-        throwsException,
+        throwsArgumentError,
       );
     });
   });
@@ -200,8 +202,8 @@ void main() {
 
     for (final MapEntry(key: message, value: point) in vectors.entries) {
       test(message, () {
-        final secret = String.fromCharCodes(CashuTools.hexToBytes(message));
-        expect(CashuTools.ecPointToHex(CashuTools.hashToCurve(secret)), point);
+        final secret = String.fromCharCodes(hexToBytes(message));
+        expect(pointToHex(CashuTools.hashToCurve(secret)), point);
       });
     }
   });
@@ -245,7 +247,7 @@ void main() {
         mint.sign(blankOutputs[1].blindedMessage, 128),
       ];
 
-      final proofs = CashuBdhke.unblindSignatures(
+      final proofs = CashuBdhke.unblindBlankOutputs(
         mintSignatures: change,
         blindedMessages: blankOutputs,
         mintPublicKeys: mint.keyset,
@@ -258,17 +260,50 @@ void main() {
       ]);
     });
 
+    group('refuses', () {
+      final outputs = [mint.output('a', 8), mint.output('b', 8)];
+      final signed = [
+        for (final output in outputs) mint.sign(output.blindedMessage, 8),
+      ];
+
+      void refuses(List<CashuBlindedSignature> signatures) => expect(
+        () => CashuBdhke.unblindSignatures(
+          mintSignatures: signatures,
+          blindedMessages: outputs,
+          mintPublicKeys: mint.keyset,
+        ),
+        throwsFormatException,
+      );
+
+      test('a missing signature', () => refuses([signed[0]]));
+
+      test('another amount than the one of the output', () {
+        refuses([signed[0], mint.sign(outputs[1].blindedMessage, 1)]);
+      });
+
+      test('the signature of another keyset', () {
+        refuses([
+          signed[0],
+          CashuBlindedSignature(
+            id: '00ad268c4d1f5826',
+            amount: 8,
+            blindedSignature: signed[1].blindedSignature,
+          ),
+        ]);
+      });
+    });
+
     test('throws when there are more signatures than outputs', () {
       final outputs = [mint.output('only', 1)];
       final signature = mint.sign(outputs[0].blindedMessage, 1);
 
       expect(
-        () => CashuBdhke.unblindSignatures(
+        () => CashuBdhke.unblindBlankOutputs(
           mintSignatures: [signature, signature],
           blindedMessages: outputs,
           mintPublicKeys: mint.keyset,
         ),
-        throwsException,
+        throwsFormatException,
       );
     });
   });

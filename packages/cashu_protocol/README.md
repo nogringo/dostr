@@ -89,7 +89,7 @@ Persist it before the swap: a counter used twice derives an output the mint alre
 
 ### Checking signatures
 
-`CashuBdhke.unblindSignatures` throws a `CashuInvalidSignatureException` when the mint did not sign with its published key.
+`CashuBdhke.unblindSignatures` throws a `FormatException` when the mint did not sign every output for the amount it asks, and a `CashuInvalidSignatureException` when it did not sign with its published key.
 It always checks on a v3 keyset, and on an older one when the mint sends a DLEQ proof (NUT-12).
 `CashuBdhke.verifyProof` does the same for a proof received in a token, without asking the mint, so it cannot tell whether the proof is already spent.
 It returns null when a proof of an older keyset has no DLEQ proof.
@@ -99,14 +99,15 @@ It returns null when a proof of an older keyset has no DLEQ proof.
 Leave out the `amount` of `getMintQuote` with the `onchain` method (NUT-30): the quote has none, and whatever reaches its `request`, a Bitcoin address, can be minted once confirmed.
 The address can be paid several times, so ask `getMintQuoteByQuoteId` again, mint up to `amountPaid` minus `amountIssued`, and give that `amountIssued` to `mintTokens`.
 Ignore an answer whose `updatedAt` is lower than the one you stored: it is stale.
-Mint with the `quoteKey` of the first quote: the mint only knows its public key.
+Mint with the `quoteKey` of the first quote: the mint only knows its public key, so that of a quote fetched by its id is null.
 A payment below the `min_amount` of the mint, or that it first sees after the `expiry`, is lost.
 
 ### Paying an invoice
 
 A melt answers once the payment settles, so `meltTokens` has no timeout unless you give `HttpCashuRepository` a `meltTimeout`.
 An onchain quote (NUT-30) has `feeOptions` instead of one fee reserve: give the index of one to `total` and to `meltTokens`. Its melt answers at once as pending, so ask `checkMeltQuoteState` until it is paid.
-When the answer gets lost, `checkMeltQuoteState` has the preimage and the NUT-08 change too: keep the blank outputs until then to unblind it.
+When the answer gets lost, `checkMeltQuoteState` has the preimage and the NUT-08 change too: keep the blank outputs until then.
+Unblind the change with `CashuBdhke.unblindBlankOutputs`: the mint sets the amounts, and signs only the outputs it needs. The outputs of a `restore` go through it too.
 
 ### Errors
 
@@ -233,12 +234,16 @@ Besides the import:
 
 - `CashuRepo` is `CashuRepository`, and `CashuRepoImpl` is `HttpCashuRepository`.
 - `CashuBdhke.createBlindedMsgForAmounts` takes a `nextCounter` callback instead of `cacheManager` and `mintUrl`, and throws when it cannot derive an output instead of leaving it out.
-- `CashuBdhke.unblindSignatures` pairs signatures and outputs by position, as the mint returns them, and takes each amount from the signature. It accepts fewer signatures than outputs, for NUT-08 change.
+- `CashuBdhke.unblindSignatures` pairs signatures and outputs by position, as the mint returns them, and throws when an output is missing or has another amount. NUT-08 change and restored outputs go through `CashuBdhke.unblindBlankOutputs`, which takes the amounts from the signatures.
 - `HttpCashuRepository.swap` no longer sorts the outputs: sort them before.
 - `kQuoteKeyDerivationCounterSlot` is not here, as it names a storage slot.
-- `CashuConfig` is not here. Its protocol constants are `CashuTools.apiVersion`, `CashuTools.hashToCurveDomainSeparator` and `HttpCashuRepository.networkTimeout`.
+- `CashuConfig` is not here. Its network timeout is `HttpCashuRepository.networkTimeout`, and its protocol constants are internal.
 - `CashuBdhke.blindMessage` takes the `keysetId`, which tells the curve.
 - `CashuProofState.unspend` and `spend` are `unspent` and `spent`, and `CashuMeltResponse.qoteId` is `quoteId`.
+- `CashuTools` only keeps the calculations of the NUTs. Its hex, random, point and URL helpers are internal, and its keyset and proof filters are gone, as is `CashuSeed.keysetIdToInt`.
+- `CashuQuote.quoteKey` and `quoteKeyCounter` are null when unknown, instead of an empty private key and `-1`, and `pubkey` is the key the mint locked the quote to.
+- The `quoteID` parameters are `quoteId`.
+- A wrong argument throws an `ArgumentError`, and an unset seed phrase a `StateError`, which `on Exception` does not catch.
 - `CashuSeed.setSeedPhrase` is synchronous: drop the `await`.
 - A refusal of the mint is a `CashuMintException` instead of an `Exception`.
 - `CashuQuoteState` has an `issued` state, and an unknown quote or proof state throws a `FormatException` instead of reading as unpaid or unspent.

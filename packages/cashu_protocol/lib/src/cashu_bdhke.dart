@@ -12,6 +12,7 @@ import 'cashu_lock.dart';
 import 'cashu_seed.dart';
 import 'cashu_spend_paths.dart';
 import 'cashu_tools.dart';
+import 'encoding.dart';
 import 'entities/cashu_blinded_message.dart';
 import 'entities/cashu_blinded_signature.dart';
 import 'entities/cashu_dleq.dart';
@@ -19,6 +20,7 @@ import 'entities/cashu_keyset.dart';
 import 'entities/cashu_proof.dart';
 import 'entities/cashu_spend_info.dart';
 import 'keyset_version.dart';
+import 'scalars.dart';
 
 /// A blinded message `B_` as hex, with the blinding factor `r` that unblinds
 /// its signature.
@@ -108,26 +110,26 @@ class CashuBdhke {
   }) {
     if (isV3KeysetId(keysetId)) {
       final factor = r ?? _randomBlsScalar();
-      final y = hashToCurveG1(CashuTools.hexToBytes(secret));
-      return (CashuTools.bytesToHex((y * factor).toBytes()), factor);
+      final y = hashToCurveG1(hexToBytes(secret));
+      return (bytesToHex((y * factor).toBytes()), factor);
     }
 
     final Y = CashuTools.hashToCurve(secret);
 
-    r ??= CashuTools.randomScalar();
+    r ??= randomScalar();
 
     final blindedMessage = Y + Secp256k1Point.generator * r;
     if (blindedMessage.isInfinity) {
-      throw Exception('Failed to compute blinded message');
+      throw StateError('Failed to compute blinded message');
     }
 
-    final String blindedMessageHex = CashuTools.ecPointToHex(blindedMessage);
+    final String blindedMessageHex = pointToHex(blindedMessage);
     return (blindedMessageHex, r);
   }
 
   static BigInt _randomBlsScalar() {
     while (true) {
-      final scalar = CashuTools.randomScalar();
+      final scalar = randomScalar();
       if (scalar < blsOrder) return scalar;
     }
   }
@@ -138,14 +140,17 @@ class CashuBdhke {
     required String kHex,
     required BigInt r,
   }) {
-    final cPoint = CashuTools.pointFromHexString(cHex);
-    final K = CashuTools.pointFromHexString(kHex);
+    final cPoint = pointFromHex(cHex);
+    final K = pointFromHex(kHex);
     return cPoint - K * r;
   }
 
-  /// The mint returns [mintSignatures] in the order it got the outputs, so the
-  /// i-th one signs the i-th of [blindedMessages]. NUT-08 change can hold
-  /// fewer, with amounts the mint imprinted on the blank outputs.
+  /// The proofs of a swap or a mint. The mint returns [mintSignatures] in the
+  /// order it got the outputs, so the i-th one signs the i-th of
+  /// [blindedMessages].
+  ///
+  /// Throws a [FormatException] when the mint did not sign every output for the
+  /// amount it asks: [unblindBlankOutputs] still unblinds what it signed.
   ///
   /// Throws a [CashuInvalidSignatureException] when a signature is not one of
   /// [mintPublicKeys]. That is always checked on a v3 keyset, and on an older
@@ -155,9 +160,44 @@ class CashuBdhke {
     required List<CashuBlindedMessageItem> blindedMessages,
     required CashuKeyset mintPublicKeys,
   }) {
+    if (mintSignatures.length != blindedMessages.length) {
+      throw FormatException(
+        'The mint returned ${mintSignatures.length} signatures for '
+        '${blindedMessages.length} outputs',
+      );
+    }
+    for (final (i, signature) in mintSignatures.indexed) {
+      final asked = blindedMessages[i].blindedMessage.amount;
+      if (signature.amount != asked) {
+        throw FormatException(
+          'The mint signed ${signature.amount} instead of $asked for the '
+          'output at index $i',
+        );
+      }
+    }
+    return unblindBlankOutputs(
+      mintSignatures: mintSignatures,
+      blindedMessages: blindedMessages,
+      mintPublicKeys: mintPublicKeys,
+    );
+  }
+
+  /// The proofs of outputs whose amounts the mint tells: NUT-08 change, which
+  /// can have fewer signatures than [blindedMessages], and restored outputs
+  /// (NUT-09).
+  ///
+  /// The i-th of [mintSignatures] signs the i-th of [blindedMessages]. Throws as
+  /// [unblindSignatures] does, but does not compare the amounts: check their sum
+  /// against what you expect.
+  static List<CashuProof> unblindBlankOutputs({
+    required List<CashuBlindedSignature> mintSignatures,
+    required List<CashuBlindedMessageItem> blindedMessages,
+    required CashuKeyset mintPublicKeys,
+  }) {
     if (mintSignatures.length > blindedMessages.length) {
-      throw Exception(
-        'Mismatched lengths: ${mintSignatures.length} signatures, ${blindedMessages.length} messages',
+      throw FormatException(
+        'The mint returned ${mintSignatures.length} signatures for '
+        '${blindedMessages.length} outputs',
       );
     }
 
@@ -190,22 +230,27 @@ class CashuBdhke {
     String keysetId,
     Map<int, String> keysByAmount,
   ) {
+    if (signature.id != keysetId) {
+      throw FormatException(
+        'The mint signed with keyset ${signature.id} instead of $keysetId',
+      );
+    }
     final mintPubkey = keysByAmount[signature.amount];
     if (mintPubkey == null) {
-      throw Exception('No mint public key for amount ${signature.amount}');
+      throw FormatException(
+        'No key for amount ${signature.amount} in keyset $keysetId',
+      );
     }
 
     if (isV3KeysetId(keysetId)) {
-      final blinded = BlsG1.fromBytes(
-        CashuTools.hexToBytes(signature.blindedSignature),
-      );
+      final blinded = BlsG1.fromBytes(hexToBytes(signature.blindedSignature));
       if (blinded == null) {
         throw CashuInvalidSignatureException('not a point of G1');
       }
       return CashuProof(
         secret: message.secret,
         amount: signature.amount,
-        unblindedSig: CashuTools.bytesToHex(
+        unblindedSig: bytesToHex(
           (blinded * message.r.modInverse(blsOrder)).toBytes(),
         ),
         keysetId: keysetId,
@@ -220,13 +265,9 @@ class CashuBdhke {
     final dleq = signature.dleq;
     if (dleq != null &&
         !dleq.verify(
-          mintKey: CashuTools.pointFromHexString(mintPubkey),
-          blindedMessage: CashuTools.pointFromHexString(
-            message.blindedMessage.blindedMessage,
-          ),
-          blindedSignature: CashuTools.pointFromHexString(
-            signature.blindedSignature,
-          ),
+          mintKey: pointFromHex(mintPubkey),
+          blindedMessage: pointFromHex(message.blindedMessage.blindedMessage),
+          blindedSignature: pointFromHex(signature.blindedSignature),
         )) {
       throw CashuInvalidSignatureException(
         'the DLEQ proof does not match keyset $keysetId',
@@ -239,13 +280,13 @@ class CashuBdhke {
       r: message.r,
     );
     if (unblindedSig.isInfinity) {
-      throw Exception('Failed to unblind signature');
+      throw CashuInvalidSignatureException('unblinds to no point');
     }
 
     return CashuProof(
       secret: message.secret,
       amount: signature.amount,
-      unblindedSig: CashuTools.ecPointToHex(unblindedSig),
+      unblindedSig: pointToHex(unblindedSig),
       keysetId: keysetId,
       dleq: dleq == null
           ? null
@@ -293,13 +334,12 @@ class CashuBdhke {
       final factor = dleq?.r;
       if (dleq == null || factor == null) return null;
       final r = BigInt.parse(factor, radix: 16);
-      final mintKey = CashuTools.pointFromHexString(mintPubkey);
+      final mintKey = pointFromHex(mintPubkey);
       return dleq.verify(
         mintKey: mintKey,
         blindedMessage:
             CashuTools.hashToCurve(proof.secret) + Secp256k1Point.generator * r,
-        blindedSignature:
-            CashuTools.pointFromHexString(proof.unblindedSig) + mintKey * r,
+        blindedSignature: pointFromHex(proof.unblindedSig) + mintKey * r,
       );
     } on FormatException {
       return false;
@@ -314,13 +354,11 @@ class CashuBdhke {
     if (proofs.isEmpty) return true;
     final keys = {
       for (final amount in {for (final proof in proofs) proof.amount})
-        amount: CashuTools.hexToBytes(keysByAmount[amount]!),
+        amount: hexToBytes(keysByAmount[amount]!),
     };
-    final secrets = [
-      for (final proof in proofs) CashuTools.hexToBytes(proof.secret),
-    ];
+    final secrets = [for (final proof in proofs) hexToBytes(proof.secret)];
     final signatures = [
-      for (final proof in proofs) CashuTools.hexToBytes(proof.unblindedSig),
+      for (final proof in proofs) hexToBytes(proof.unblindedSig),
     ];
     final weights = blsBatchWeights([
       for (final (i, proof) in proofs.indexed)

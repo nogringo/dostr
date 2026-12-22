@@ -27,6 +27,13 @@ void main() {
     expect(CashuTools.splitAmount(amount), [1, 2, 4294967296, 4 * 4294967296]);
   });
 
+  test('CashuTools.calculateNumberOfBlankOutputs follows NUT-08', () {
+    int count(int reserve) => CashuTools.calculateNumberOfBlankOutputs(reserve);
+    expect([0, 1, 2, 3, 4, 5, 1000].map(count), [0, 1, 1, 2, 2, 3, 10]);
+    expect(count(1 << 29), 29);
+    expect(() => count(-1), throwsArgumentError);
+  });
+
   group('CashuTools.calculateInputFees', () {
     int fees(Map<String, int> counts) => CashuTools.calculateInputFees(
       proofs: [

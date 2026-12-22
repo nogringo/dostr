@@ -20,9 +20,6 @@ class CashuSeedDeriveSecretResult {
 
 /// The BIP-39 seed that NUT-13 secrets are derived from.
 class CashuSeed {
-  static const int derivationPurpose = 129372;
-  static const int derivationCoinType = 0;
-
   Mnemonic? _userSeedPhrase;
   List<int> _cachedSeed = [];
 
@@ -85,22 +82,7 @@ class CashuSeed {
 
   void _seedCheck() {
     if (!isSeedPhraseSet) {
-      throw Exception('Seed phrase is not set');
+      throw StateError('Seed phrase is not set');
     }
-    if (_cachedSeed.isEmpty) {
-      throw Exception('Seed bytes are not computed');
-    }
-  }
-
-  static int keysetIdToInt(String keysetId) {
-    BigInt number = BigInt.parse(keysetId, radix: 16);
-
-    //BigInt modulus = BigInt.from(2).pow(31) - BigInt.one;
-    /// precalculated for 2^31 - 1
-    BigInt modulus = BigInt.from(2147483647);
-
-    BigInt keysetIdInt = number % modulus;
-
-    return keysetIdInt.toInt();
   }
 }

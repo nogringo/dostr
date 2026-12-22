@@ -8,6 +8,20 @@ import 'package:test/test.dart';
 import 'tools/fake_mint.dart';
 
 void main() {
+  test('a mint URL can end with a slash', () async {
+    final urls = <String>[];
+    final mint = HttpCashuRepository(
+      client: MockClient((request) async {
+        urls.add('${request.url}');
+        return http.Response('{"keysets": []}', 200);
+      }),
+    );
+    for (final end in ['', '/', '//']) {
+      await mint.getKeysets(mintUrl: 'https://mint.example/Bitcoin$end');
+    }
+    expect(urls.toSet(), {'https://mint.example/Bitcoin/v1/keysets'});
+  });
+
   test('swap sends the outputs in the order it gets them', () async {
     late List<dynamic> sentOutputs;
     final mint = HttpCashuRepository(

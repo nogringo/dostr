@@ -1,9 +1,12 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 
-import 'cashu_tools.dart';
+import 'encoding.dart';
+
+final Random _random = Random.secure();
 
 /// The tagged hash of BIP-340 (NUT-00).
 List<int> taggedHash(String tag, List<List<int>> parts) {
@@ -17,14 +20,30 @@ List<int> taggedHash(String tag, List<List<int>> parts) {
 
 String scalarToHex(BigInt scalar) => scalar.toRadixString(16).padLeft(64, '0');
 
-BigInt bytesToScalar(List<int> bytes) => BigInt.parse(
-  bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join(),
-  radix: 16,
-);
+BigInt bytesToScalar(List<int> bytes) =>
+    BigInt.parse(bytesToHex(bytes), radix: 16);
+
+/// A uniformly random secp256k1 scalar in `[1, n - 1]`.
+BigInt randomScalar() {
+  while (true) {
+    final scalar = bytesToScalar(
+      List.generate(32, (_) => _random.nextInt(256)),
+    );
+    if (scalar > BigInt.zero && scalar < secp256k1Order) return scalar;
+  }
+}
+
+/// The point that [hex] encodes in SEC1. Throws a [FormatException] when it
+/// encodes no point of secp256k1.
+Secp256k1Point pointFromHex(String hex) =>
+    Secp256k1Point.fromSec1(hexToBytes(hex)) ??
+    (throw FormatException('Not a secp256k1 point', hex));
+
+String pointToHex(Secp256k1Point point) => bytesToHex(point.toSec1());
 
 /// Throws a [FormatException] when [hex] is not 32 bytes between 1 and n - 1.
 BigInt parseScalar(String hex) {
-  final bytes = CashuTools.hexToBytes(hex);
+  final bytes = hexToBytes(hex);
   final scalar = bytes.length == 32 ? bytesToScalar(bytes) : BigInt.zero;
   if (scalar == BigInt.zero || scalar >= secp256k1Order) {
     throw const FormatException('Not a secp256k1 private key');
@@ -37,8 +56,8 @@ Secp256k1Point parseCompressedPoint(String hex) {
   if (hex.length != 66) {
     throw FormatException('Not a compressed public key', hex);
   }
-  return CashuTools.pointFromHexString(hex);
+  return pointFromHex(hex);
 }
 
 String publicKeyOf(BigInt scalar) =>
-    CashuTools.ecPointToHex(Secp256k1Point.generator * scalar);
+    pointToHex(Secp256k1Point.generator * scalar);

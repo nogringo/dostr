@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:bip32_keys/bip32_keys.dart';
+import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 
@@ -9,7 +10,7 @@ import 'bls12_381/curve.dart';
 import 'cashu_key_derivation.dart';
 import 'cashu_keypair.dart';
 import 'cashu_seed.dart';
-import 'cashu_tools.dart';
+import 'encoding.dart';
 import 'keyset_version.dart';
 
 /// What a NUT-13 derivation produces: a secret, a blinding factor or a quote
@@ -32,12 +33,18 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
 
   DartCashuKeyDerivation();
 
-  // Caches the constant `m/129373'/20'/0'/0'` prefix of the quote-key path
-  // per seed so scanning many counters (e.g. quote-key recovery) doesn't
-  // re-derive the master key and shared parent - each of which needs several
-  // EC point computations - from scratch on every single counter.
-  Uint8List? _cachedQuoteKeySeed;
-  Bip32Keys? _cachedQuoteKeyParent;
+  // Deriving a path from the seed takes several EC multiplications, and only
+  // its last steps change from one counter to the next.
+  Uint8List? _parentsSeed;
+  final Map<String, Bip32Keys> _parents = {};
+
+  Bip32Keys _parent(Uint8List seed, String path) {
+    if (!const ListEquality<int>().equals(seed, _parentsSeed)) {
+      _parents.clear();
+      _parentsSeed = Uint8List.fromList(seed);
+    }
+    return _parents[path] ??= Bip32Keys.fromSeed(seed).derivePath(path);
+  }
 
   @override
   Future<CashuSeedDeriveSecretResult> deriveSecret({
@@ -48,7 +55,7 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
     // Validate keysetId format
     final isValidHex = RegExp(r'^[a-fA-F0-9]+$').hasMatch(keysetId);
     if (!isValidHex) {
-      throw Exception('Keyset ID must be valid hex');
+      throw ArgumentError.value(keysetId, 'keysetId', 'must be hex');
     }
 
     // Choose derivation method based on keyset version
@@ -68,9 +75,7 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
       return _deriveV3(seed: seedBytes, keysetId: keysetId, counter: counter);
     }
 
-    throw Exception(
-      'Unrecognized keyset ID version ${keysetId.substring(0, 2)}',
-    );
+    throw ArgumentError.value(keysetId, 'keysetId', 'unknown version');
   }
 
   @override
@@ -88,21 +93,10 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
     required Uint8List seed,
     required int counter,
   }) {
-    // The `m/129373'/20'/0'/0'` prefix is the same for every counter derived
-    // from a given seed, so it is cached and only the final (unhardened)
-    // counter step is derived on each call.
-    Bip32Keys parent;
-    if (_cachedQuoteKeyParent != null && identical(seed, _cachedQuoteKeySeed)) {
-      parent = _cachedQuoteKeyParent!;
-    } else {
-      parent = Bip32Keys.fromSeed(seed).derivePath("m/129373'/20'/0'/0'");
-      _cachedQuoteKeySeed = seed;
-      _cachedQuoteKeyParent = parent;
-    }
-
+    final parent = _parent(seed, "m/129373'/20'/0'/0'");
     final child = parent.derivePath("$counter");
 
-    return CashuTools.bytesToHex(child.private!);
+    return bytesToHex(child.private!);
   }
 
   /// Modern derivation method with explicit seed parameter
@@ -126,8 +120,8 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
     );
 
     return CashuSeedDeriveSecretResult(
-      secretHex: CashuTools.bytesToHex(secret),
-      blindingHex: CashuTools.bytesToHex(blinding),
+      secretHex: bytesToHex(secret),
+      blindingHex: bytesToHex(blinding),
     );
   }
 
@@ -145,7 +139,7 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
     messageBuilder.add(utf8.encode('Cashu_KDF_HMAC_SHA256'));
 
     // Add keyset ID (hex to bytes)
-    messageBuilder.add(CashuTools.hexToBytes(keysetId));
+    messageBuilder.add(hexToBytes(keysetId));
 
     // Add counter as big-endian 64-bit integer
     messageBuilder.add(_bigUint64BE(counter));
@@ -182,7 +176,7 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
       }
 
       if (x == BigInt.zero) {
-        throw Exception('Derived invalid blinding scalar r == 0');
+        throw StateError('Derived invalid blinding scalar r == 0');
       }
     }
 
@@ -194,7 +188,7 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
     required String keysetId,
     required int counter,
   }) {
-    final scope = CashuTools.hexToBytes(keysetId);
+    final scope = hexToBytes(keysetId);
     if (scope.length != 33) {
       throw ArgumentError.value(keysetId, 'keysetId', 'must be a full id');
     }
@@ -218,14 +212,10 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
       throw StateError('No valid scalar');
     }
 
-    final secretKey = CashuTools.bytesToHex(
-      derive(DerivationType.secret, secp256k1Order),
-    );
+    final secretKey = bytesToHex(derive(DerivationType.secret, secp256k1Order));
     return CashuSeedDeriveSecretResult(
       secretHex: CashuKeypair.fromPrivateKeyHex(secretKey).publicKey,
-      blindingHex: CashuTools.bytesToHex(
-        derive(DerivationType.blindingFactor, blsOrder),
-      ),
+      blindingHex: bytesToHex(derive(DerivationType.blindingFactor, blsOrder)),
       secretKeyHex: secretKey,
     );
   }
@@ -234,26 +224,24 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
       Uint8List(4)..buffer.asByteData().setUint32(0, value);
 
   /// Deprecated BIP32-based derivation with explicit seed parameter
-  static CashuSeedDeriveSecretResult _deriveDeprecatedWithSeed({
+  CashuSeedDeriveSecretResult _deriveDeprecatedWithSeed({
     required Uint8List seed,
     required String keysetId,
     required int counter,
   }) {
-    final masterKey = Bip32Keys.fromSeed(seed);
+    final keysetIdInt = _keysetIdToInt(keysetId);
 
-    final keysetIdInt = _keysetIdToIntStatic(keysetId);
-
-    // Derive shared parent path once
-    final sharedParent = masterKey.derivePath(
-      "m/$derivationPurpose'/$derivationCoinType'/$keysetIdInt'/$counter'",
-    );
+    final sharedParent = _parent(
+      seed,
+      "m/$derivationPurpose'/$derivationCoinType'/$keysetIdInt'",
+    ).derivePath("$counter'");
 
     // Then derive final step separately
     final pathKeySecret = sharedParent.derivePath("0");
     final pathKeyBlinding = sharedParent.derivePath("1");
 
-    final pathKeySecretHex = CashuTools.bytesToHex(pathKeySecret.private!);
-    final pathKeyBlindingHex = CashuTools.bytesToHex(pathKeyBlinding.private!);
+    final pathKeySecretHex = bytesToHex(pathKeySecret.private!);
+    final pathKeyBlindingHex = bytesToHex(pathKeyBlinding.private!);
 
     return CashuSeedDeriveSecretResult(
       secretHex: pathKeySecretHex,
@@ -261,7 +249,7 @@ class DartCashuKeyDerivation implements CashuKeyDerivation {
     );
   }
 
-  static int _keysetIdToIntStatic(String keysetId) {
+  static int _keysetIdToInt(String keysetId) {
     BigInt number = BigInt.parse(keysetId, radix: 16);
 
     //BigInt modulus = BigInt.from(2).pow(31) - BigInt.one;

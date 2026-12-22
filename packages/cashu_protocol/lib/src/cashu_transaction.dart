@@ -5,7 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 
 import 'cashu_spend_paths.dart';
-import 'cashu_tools.dart';
+import 'encoding.dart';
 import 'entities/cashu_blinded_message.dart';
 import 'entities/cashu_proof.dart';
 import 'keyset_version.dart';
@@ -53,7 +53,7 @@ class CashuTransaction {
         _minimalBytes(outputs.fold(0, (sum, output) => sum + output.amount)),
       ]),
       _record(2, [utf8.encode(quoteId)]),
-      _record(3, [CashuTools.hexToBytes(quotePubkey)]),
+      _record(3, [hexToBytes(quotePubkey)]),
       _record(4, [_minimalBytes(amountIssued)]),
     ]),
   ], _messageOutputs(outputs));
@@ -70,9 +70,8 @@ class CashuTransaction {
   );
 
   /// The signature, as hex, of the input at [index] with its key.
-  String signInput(int index, String privateKeyHex) => CashuTools.bytesToHex(
-    Schnorr.sign(inputDigest(index), CashuTools.hexToBytes(privateKeyHex)),
-  );
+  String signInput(int index, String privateKeyHex) =>
+      bytesToHex(Schnorr.sign(inputDigest(index), hexToBytes(privateKeyHex)));
 
   /// [proofs], the inputs of this transaction, where each one of a v3 keyset
   /// carries a witness. One that has a witness already keeps it.
@@ -107,9 +106,9 @@ class CashuTransaction {
     for (final proof in proofs)
       _record(0x11, [
         _record(1, [_minimalBytes(proof.amount)]),
-        _record(2, [CashuTools.hexToBytes(proof.keysetId)]),
-        _record(3, [CashuTools.hexToBytes(proof.Y)]),
-        _record(4, [CashuTools.hexToBytes(proof.unblindedSig)]),
+        _record(2, [hexToBytes(proof.keysetId)]),
+        _record(3, [hexToBytes(proof.Y)]),
+        _record(4, [hexToBytes(proof.unblindedSig)]),
       ]),
   ];
 
@@ -117,15 +116,12 @@ class CashuTransaction {
     for (final output in outputs)
       _record(0x21, [
         _record(1, [_minimalBytes(output.amount)]),
-        _record(2, [CashuTools.hexToBytes(output.id)]),
-        _record(3, [
-          sha256.convert(CashuTools.hexToBytes(output.blindedMessage)).bytes,
-        ]),
+        _record(2, [hexToBytes(output.id)]),
+        _record(3, [sha256.convert(hexToBytes(output.blindedMessage)).bytes]),
       ]),
   ];
 
-  static List<int> _minimalBytes(int value) =>
-      CashuTools.minimalBigEndian(value);
+  static List<int> _minimalBytes(int value) => minimalBigEndian(value);
 
   static Uint8List _record(int type, List<List<int>> parts) {
     final value = parts.expand((part) => part).toList();

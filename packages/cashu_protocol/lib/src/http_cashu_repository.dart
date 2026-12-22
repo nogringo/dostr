@@ -35,6 +35,10 @@ class HttpCashuRepository implements CashuRepository {
 
   HttpCashuRepository({required this.client, this.meltTimeout});
 
+  // The URL of a received token can end with a slash.
+  static Uri _url(String mintUrl, String path) =>
+      Uri.parse('${mintUrl.replaceFirst(RegExp(r'/+$'), '')}/v1/$path');
+
   /// GETs [path], or POSTs [body] to it, and gives the answer to [parse].
   Future<T> _request<T>({
     required String operation,
@@ -44,7 +48,7 @@ class HttpCashuRepository implements CashuRepository {
     Map<String, Object?>? body,
     Duration? timeout = networkTimeout,
   }) async {
-    final url = Uri.parse(CashuTools.composeUrl(mintUrl: mintUrl, path: path));
+    final url = _url(mintUrl, path);
     var request = body == null
         ? client.get(url, headers: _headers)
         : client.post(url, body: jsonEncode(body), headers: _headers);
@@ -200,33 +204,25 @@ class HttpCashuRepository implements CashuRepository {
   @override
   Future<CashuQuoteState> checkMintQuoteState({
     required String mintUrl,
-    required String quoteID,
+    required String quoteId,
     required String method,
   }) => _request(
     operation: 'check mint quote',
     mintUrl: mintUrl,
-    path: 'mint/quote/$method/$quoteID',
+    path: 'mint/quote/$method/$quoteId',
     parse: CashuQuoteState.fromMintQuote,
   );
 
   @override
   Future<CashuQuote> getMintQuoteByQuoteId({
     required String mintUrl,
-    required String quoteID,
+    required String quoteId,
     required String method,
   }) => _request(
     operation: 'check mint quote',
     mintUrl: mintUrl,
-    path: 'mint/quote/$method/$quoteID',
-    parse: (json) => CashuQuote.fromServerMap(
-      map: json,
-      mintUrl: mintUrl,
-      quoteKey: CashuKeypair(
-        privateKey: '',
-        publicKey: (json['pubkey'] as String?) ?? '',
-      ),
-      quoteKeyCounter: -1,
-    ),
+    path: 'mint/quote/$method/$quoteId',
+    parse: (json) => CashuQuote.fromServerMap(map: json, mintUrl: mintUrl),
   );
 
   @override
@@ -239,7 +235,11 @@ class HttpCashuRepository implements CashuRepository {
     int amountIssued = 0,
   }) async {
     if (blindedMessagesOutputs.isEmpty) {
-      throw Exception('No outputs provided for minting');
+      throw ArgumentError.value(
+        blindedMessagesOutputs,
+        'blindedMessagesOutputs',
+        'must not be empty',
+      );
     }
     final v3Outputs = blindedMessagesOutputs.where(
       (output) => isV3KeysetId(output.id),
@@ -300,12 +300,12 @@ class HttpCashuRepository implements CashuRepository {
   @override
   Future<CashuQuoteMelt> checkMeltQuoteState({
     required String mintUrl,
-    required String quoteID,
+    required String quoteId,
     required String method,
   }) => _request(
     operation: 'check melt quote',
     mintUrl: mintUrl,
-    path: 'melt/quote/$method/$quoteID',
+    path: 'melt/quote/$method/$quoteId',
     parse: (json) => CashuQuoteMelt.fromServerMap(json: json, mintUrl: mintUrl),
   );
 

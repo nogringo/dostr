@@ -50,18 +50,18 @@ abstract class CashuRepository {
 
   Future<CashuQuoteState> checkMintQuoteState({
     required String mintUrl,
-    required String quoteID,
+    required String quoteId,
     required String method,
   });
 
   /// Fetches a single mint quote by id (NUT-20 GET quote).
   ///
-  /// The returned quote's `quoteKey.publicKey` is the pubkey the mint locked
-  /// the quote to (empty when the mint does not lock quotes). The private key
-  /// and counter are unknown and are left blank (`-1`).
+  /// The mint only knows the public key, the `pubkey` of the returned quote. Its
+  /// `quoteKey` and `quoteKeyCounter` are null: take them from the quote you
+  /// stored, or derive the key of each counter until one matches.
   Future<CashuQuote> getMintQuoteByQuoteId({
     required String mintUrl,
-    required String quoteID,
+    required String quoteId,
     required String method,
   });
 
@@ -92,12 +92,12 @@ abstract class CashuRepository {
   });
 
   /// [mintUrl] is the URL of the mint \
-  /// [quoteID] is the ID of the melt quote \
+  /// [quoteId] is the ID of the melt quote \
   /// [method] is usually 'bolt11' \
   /// Returns a [CashuQuoteMelt] object containing the melt quote details.
   Future<CashuQuoteMelt> checkMeltQuoteState({
     required String mintUrl,
-    required String quoteID,
+    required String quoteId,
     required String method,
   });
 

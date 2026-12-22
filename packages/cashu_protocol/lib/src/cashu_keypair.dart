@@ -1,6 +1,6 @@
 import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 
-import 'cashu_tools.dart';
+import 'scalars.dart';
 
 /// A secp256k1 keypair as hex, with the public key compressed.
 class CashuKeypair {
@@ -11,16 +11,14 @@ class CashuKeypair {
 
   /// Builds a keypair from a private key hex string by deriving the public key.
   static CashuKeypair fromPrivateKeyHex(String privateKeyHex) {
-    final pubkeyHex = CashuTools.ecPointToHex(derivePublicKey(privateKeyHex));
+    final pubkeyHex = pointToHex(derivePublicKey(privateKeyHex));
     return CashuKeypair(privateKey: privateKeyHex, publicKey: pubkeyHex);
   }
 
   static CashuKeypair generateCashuKeyPair() {
-    final privKey = CashuTools.randomScalar()
-        .toRadixString(16)
-        .padLeft(64, '0');
+    final privKey = randomScalar().toRadixString(16).padLeft(64, '0');
 
-    final pubkeyHex = CashuTools.ecPointToHex(derivePublicKey(privKey));
+    final pubkeyHex = pointToHex(derivePublicKey(privKey));
 
     return CashuKeypair(privateKey: privKey, publicKey: pubkeyHex);
   }

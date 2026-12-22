@@ -1,7 +1,6 @@
 import 'cashu_condition_leaf.dart';
 import 'cashu_nutroot.dart';
 import 'cashu_p2bk.dart';
-import 'cashu_tools.dart';
 import 'entities/cashu_spend_info.dart';
 import 'scalars.dart';
 
@@ -89,7 +88,7 @@ class CashuLock {
     );
   }
 
-  static String _randomKey() => scalarToHex(CashuTools.randomScalar());
+  static String _randomKey() => scalarToHex(randomScalar());
 
   static List<String>? _serialize(List<CashuConditionLeaf> tree) =>
       tree.isEmpty ? null : [for (final leaf in tree) leaf.serialized];

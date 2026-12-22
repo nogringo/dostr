@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'cashu_tools.dart';
+import 'encoding.dart';
 import 'scalars.dart';
 
 /// What a [CashuConditionLeaf] asks for (NUT-10).
@@ -114,7 +114,7 @@ class CashuConditionLeaf {
 
   /// Throws a [FormatException] on anything but a valid leaf of a known type.
   factory CashuConditionLeaf.parse(String serialized) {
-    final bytes = CashuTools.hexToBytes(serialized);
+    final bytes = hexToBytes(serialized);
     FormatException invalid(String reason) =>
         FormatException('Invalid condition leaf: $reason', serialized);
 
@@ -157,12 +157,12 @@ class CashuConditionLeaf {
         requiredSignatures: n?.single ?? 0,
         keys: [
           for (var i = 0; i < keys.length; i += 33)
-            CashuTools.bytesToHex(keys.sublist(i, i + 33)),
+            bytesToHex(keys.sublist(i, i + 33)),
         ],
         // Multiplication, not shifts: shifts are 32-bit on the web.
         time: time?.fold<int>(0, (value, byte) => value * 256 + byte),
         hash: switch (fields[_hashField]) {
-          final hash? => CashuTools.bytesToHex(hash),
+          final hash? => bytesToHex(hash),
           null => null,
         },
       );
@@ -198,7 +198,7 @@ class CashuConditionLeaf {
     if (time case final time? when time < 0 || time > _maxTime) {
       throw const FormatException('the time is out of range');
     }
-    if (hash case final hash? when CashuTools.hexToBytes(hash).length != 32) {
+    if (hash case final hash? when hexToBytes(hash).length != 32) {
       throw const FormatException('the hash must be 32 bytes');
     }
     // The body is the serialized leaf without its version byte.
@@ -215,13 +215,13 @@ class CashuConditionLeaf {
 
     if (type != CashuLeafType.commit) {
       add(_nField, [requiredSignatures]);
-      add(_keysField, keys.expand(CashuTools.hexToBytes).toList());
+      add(_keysField, keys.expand(hexToBytes).toList());
     }
     if (time case final time?) {
-      add(_timeField, CashuTools.minimalBigEndian(time));
+      add(_timeField, minimalBigEndian(time));
     }
-    if (hash case final hash?) add(_hashField, CashuTools.hexToBytes(hash));
-    return CashuTools.bytesToHex(bytes.takeBytes());
+    if (hash case final hash?) add(_hashField, hexToBytes(hash));
+    return bytesToHex(bytes.takeBytes());
   }
 
   @override

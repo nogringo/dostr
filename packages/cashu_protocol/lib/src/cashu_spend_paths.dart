@@ -6,7 +6,7 @@ import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 import 'cashu_condition_leaf.dart';
 import 'cashu_nutroot.dart';
 import 'cashu_p2bk.dart';
-import 'cashu_tools.dart';
+import 'encoding.dart';
 import 'entities/cashu_proof.dart';
 import 'entities/cashu_spend_info.dart';
 import 'scalars.dart';
@@ -197,9 +197,7 @@ class CashuSpendPaths {
   ) => _sign(CashuNutroot.scriptDigest(inputDigest, leaf), privateKey);
 
   static String _sign(List<int> digest, String privateKey) =>
-      CashuTools.bytesToHex(
-        Schnorr.sign(digest, CashuTools.hexToBytes(privateKey)),
-      );
+      bytesToHex(Schnorr.sign(digest, hexToBytes(privateKey)));
 
   /// The witness that spends through [leaf] the input whose digest is
   /// [inputDigest], with [signatures] in any order.
@@ -230,8 +228,8 @@ class CashuSpendPaths {
             .where(
               (signature) => Schnorr.verify(
                 digest,
-                CashuTools.hexToBytes(signature),
-                CashuTools.hexToBytes(key).sublist(1),
+                hexToBytes(signature),
+                hexToBytes(key).sublist(1),
               ),
             )
             .firstOrNull,
@@ -275,7 +273,7 @@ class CashuSpendPaths {
   }
 
   static bool _opens(String preimage, CashuConditionLeaf leaf) {
-    final bytes = CashuTools.hexToBytes(preimage);
+    final bytes = hexToBytes(preimage);
     return bytes.length == 32 && sha256.convert(bytes).toString() == leaf.hash;
   }
 }

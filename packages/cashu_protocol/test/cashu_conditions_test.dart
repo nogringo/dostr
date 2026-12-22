@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:dostr_cashu_protocol/dostr_cashu_protocol.dart';
+import 'package:dostr_cashu_protocol/src/encoding.dart';
 import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 import 'package:test/test.dart';
 
@@ -55,8 +56,8 @@ CashuSpendPaths paths(CashuLock lock, [List<int> keys = const []]) =>
 bool verifies(String signature, List<int> digest, String publicKey) =>
     Schnorr.verify(
       digest,
-      CashuTools.hexToBytes(signature),
-      CashuTools.hexToBytes(publicKey).sublist(1),
+      hexToBytes(signature),
+      hexToBytes(publicKey).sublist(1),
     );
 
 /// What a mint checks of a script path witness (NUT-10).
@@ -71,7 +72,7 @@ bool mintAccepts(String secret, String witness) {
     hash = sha256.convert([
       ...tag,
       ...tag,
-      ...pair.expand(CashuTools.hexToBytes),
+      ...pair.expand(hexToBytes),
     ]).toString();
   }
   if (CashuNutroot.tweakedKey(control['K'] as String, hash) != secret) {
@@ -375,7 +376,7 @@ void main() {
     test('has the script digest that the vector signs', () {
       final digest = CashuNutroot.scriptDigest(inputDigest, parse(after));
       expect(
-        CashuTools.bytesToHex(digest),
+        bytesToHex(digest),
         'e3b48916cf9e794ad1242edf3120d354cdd252057e2f685f4afef082fe9b5545',
       );
     });
@@ -474,7 +475,7 @@ void main() {
       final preimage = scalar(42);
       final lock = CashuLock.toConditions([
         CashuConditionLeaf.hashlock(
-          hash: sha256.convert(CashuTools.hexToBytes(preimage)).toString(),
+          hash: sha256.convert(hexToBytes(preimage)).toString(),
           keys: [key(3)],
         ),
       ]);

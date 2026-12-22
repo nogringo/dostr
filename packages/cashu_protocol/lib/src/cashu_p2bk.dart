@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 
-import 'cashu_tools.dart';
 import 'scalars.dart';
 
 /// Pay-to-Blinded-Key (NUT-28): public keys that only their owner recognizes,
@@ -38,7 +37,7 @@ abstract final class CashuP2bk {
     if (blinded.isInfinity) {
       throw StateError('The ephemeral key blinds to no key: use another one');
     }
-    return CashuTools.ecPointToHex(blinded);
+    return pointToHex(blinded);
   }
 
   /// The private key of [blindedKey], which blinds the public key of

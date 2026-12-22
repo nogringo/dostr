@@ -1,6 +1,8 @@
 import '../bls12_381/hash_to_curve.dart';
 import '../cashu_tools.dart';
+import '../encoding.dart';
 import '../keyset_version.dart';
+import '../scalars.dart';
 import 'cashu_dleq.dart';
 import 'cashu_spend_info.dart';
 
@@ -40,10 +42,8 @@ class CashuProof {
 
   /// Y derived public key
   late final String Y = isV3KeysetId(keysetId)
-      ? CashuTools.bytesToHex(
-          hashToCurveG1(CashuTools.hexToBytes(secret)).toBytes(),
-        )
-      : CashuTools.ecPointToHex(CashuTools.hashToCurve(secret));
+      ? bytesToHex(hashToCurveG1(hexToBytes(secret)).toBytes())
+      : pointToHex(CashuTools.hashToCurve(secret));
 
   CashuProof copyWith({
     String? keysetId,
@@ -78,7 +78,7 @@ class CashuProof {
     return {
       'a': amount,
       's': secret,
-      'c': CashuTools.hexToBytes(unblindedSig),
+      'c': hexToBytes(unblindedSig),
       if (isV3)
         'si': ?spendInfo?.toV4Json()
       else ...{
@@ -97,12 +97,12 @@ class CashuProof {
     final dleq = json['d'] as Map?;
     final spendInfo = json['si'] as Map?;
     final secret = json['s']?.toString() ?? '';
-    if (isV3 && CashuTools.hexToBytes(secret).length != 33) {
+    if (isV3 && hexToBytes(secret).length != 33) {
       throw FormatException('Not the public key a v3 secret is', secret);
     }
     final unblindedSig = json['c'] as String?;
     if (unblindedSig == null || unblindedSig.isEmpty) {
-      throw Exception('Unblinded signature is missing or empty');
+      throw const FormatException('Unblinded signature is missing or empty');
     }
 
     return CashuProof(

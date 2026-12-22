@@ -1,32 +1,20 @@
 import 'dart:convert';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:dostr_secp256k1/dostr_secp256k1.dart';
 
+import 'encoding.dart';
 import 'entities/cashu_blinded_message.dart';
-import 'entities/cashu_keyset.dart';
 import 'entities/cashu_proof.dart';
 
-/// Cashu helpers: secp256k1 points, hash_to_curve, amounts, keysets and mint
-/// URLs.
+/// The calculations of the NUTs that belong to no single type: hash_to_curve,
+/// keyset ids, mint quote signatures, amounts and fees.
 class CashuTools {
-  static const String apiVersion = 'v1';
-  static const String hashToCurveDomainSeparator =
+  static const String _hashToCurveDomainSeparator =
       'Secp256k1_HashToCurve_Cashu_';
   static const String _mintQuoteSignatureDomainSeparator =
       'Cashu_MintQuoteSig_v1';
-
-  static final Random _random = Random.secure();
-
-  static String composeUrl({
-    required String mintUrl,
-    required String path,
-    String version = '$apiVersion/',
-  }) {
-    return '$mintUrl/$version$path';
-  }
 
   /// Splits an amount into a list of powers of two.
   /// eg, 5 will be split into [1, 4]
@@ -42,7 +30,7 @@ class CashuTools {
     const maxAttempt = 65536;
 
     final msgHash = sha256.convert([
-      ...utf8.encode(hashToCurveDomainSeparator),
+      ...utf8.encode(_hashToCurveDomainSeparator),
       ...utf8.encode(hash),
     ]).bytes;
 
@@ -57,18 +45,7 @@ class CashuTools {
       }
     }
 
-    throw Exception('Failed to find a valid point after $maxAttempt attempts');
-  }
-
-  /// The point that [hexString] encodes in SEC1. Throws a [FormatException]
-  /// when it encodes no point of secp256k1.
-  static Secp256k1Point pointFromHexString(String hexString) {
-    return Secp256k1Point.fromSec1(hexToBytes(hexString)) ??
-        (throw FormatException('Not a secp256k1 point', hexString));
-  }
-
-  static String ecPointToHex(Secp256k1Point point, {bool compressed = true}) {
-    return bytesToHex(point.toSec1(compressed: compressed));
+    throw StateError('Failed to find a valid point after $maxAttempt attempts');
   }
 
   /// The NUT-20 signature of a mint request for [quote] and its
@@ -95,16 +72,6 @@ class CashuTools {
 
     final messageHash = sha256.convert(message.takeBytes()).bytes;
     return bytesToHex(Schnorr.sign(messageHash, hexToBytes(privateKeyHex)));
-  }
-
-  /// [value] in as few bytes as it takes, none for 0.
-  // Division, not shifts: shifts are 32-bit on the web.
-  static List<int> minimalBigEndian(int value) {
-    final bytes = <int>[];
-    for (var rest = value; rest > 0; rest ~/= 256) {
-      bytes.insert(0, rest % 256);
-    }
-    return bytes;
   }
 
   /// The id that [keys], public keys by amount, derive (NUT-02), in the version
@@ -190,68 +157,6 @@ class CashuTools {
     return (sum + 999) ~/ 1000;
   }
 
-  static Uint8List randomBytes(int length) =>
-      Uint8List.fromList(List.generate(length, (_) => _random.nextInt(256)));
-
-  /// A uniformly random secp256k1 scalar in `[1, n - 1]`.
-  static BigInt randomScalar() {
-    while (true) {
-      final scalar = BigInt.parse(bytesToHex(randomBytes(32)), radix: 16);
-      if (scalar > BigInt.zero && scalar < secp256k1Order) return scalar;
-    }
-  }
-
-  static Uint8List hexToBytes(String hex) {
-    if (hex.length.isOdd) {
-      throw FormatException('Hex string has an odd length', hex);
-    }
-    final bytes = Uint8List(hex.length ~/ 2);
-    for (var i = 0; i < bytes.length; i++) {
-      bytes[i] = _hexDigit(hex, 2 * i) << 4 | _hexDigit(hex, 2 * i + 1);
-    }
-    return bytes;
-  }
-
-  static int _hexDigit(String hex, int index) {
-    final digit = int.tryParse(hex[index], radix: 16);
-    if (digit == null) throw FormatException('Invalid hex digit', hex, index);
-    return digit;
-  }
-
-  static String bytesToHex(Uint8List bytes) {
-    return bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join('');
-  }
-
-  /// Filters keysets by unit and returns the active keyset.
-  /// Throws an exception if no keysets are found with the specified unit
-  /// or if no active keyset is found.
-  static CashuKeyset filterKeysetsByUnitActive({
-    required List<CashuKeyset> keysets,
-    required String unit,
-  }) {
-    final keysetsFiltered = keysets
-        .where((keyset) => keyset.unit == unit)
-        .toList();
-
-    if (keysetsFiltered.isEmpty) {
-      throw Exception('No keysets found with unit: $unit');
-    }
-
-    try {
-      return keysetsFiltered.firstWhere((keyset) => keyset.active);
-    } catch (_) {
-      throw Exception('No active keyset found for unit: $unit');
-    }
-  }
-
-  /// filters keysets by unit
-  static List<CashuKeyset> filterKeysetsByUnit({
-    required List<CashuKeyset> keysets,
-    required String unit,
-  }) {
-    return keysets.where((keyset) => keyset.unit == unit).toList();
-  }
-
   /// Sums the amounts of all proofs in the list. \
   /// Returns the total amount.
   static int sumOfProofs({required List<CashuProof> proofs}) {
@@ -261,27 +166,18 @@ class CashuTools {
   /// Calculates the number of blank outputs needed for a given fee reserve.
   static int calculateNumberOfBlankOutputs(int feeReserveSat) {
     if (feeReserveSat < 0) {
-      throw Exception("Fee reserve can't be negative.");
+      throw ArgumentError.value(feeReserveSat, 'feeReserveSat', 'negative');
     }
 
     if (feeReserveSat == 0) {
       return 0;
     }
 
-    return max((log(feeReserveSat) / ln2).ceil(), 1);
-  }
-
-  static List<CashuProof> filterProofsByUnit({
-    required List<CashuProof> proofs,
-    required String unit,
-    required List<CashuKeyset> keysets,
-  }) {
-    return proofs.where((proof) {
-      final keyset = keysets.firstWhere(
-        (keyset) => keyset.id == proof.keysetId,
-        orElse: () => throw Exception('Keyset not found for proof: $proof'),
-      );
-      return keyset.unit == unit;
-    }).toList();
+    // Not log(): it rounds up some powers of two, such as 2^29.
+    var count = 1;
+    for (var power = 2; power < feeReserveSat; power *= 2) {
+      count++;
+    }
+    return count;
   }
 }
