@@ -6,8 +6,9 @@ final class InvoiceResponse {
   /// the amount asked for, in sats
   final int amountSats;
 
-  /// The pubkey that signs the zap receipt once [invoice] is paid. Null when
-  /// the invoice carries no zap request: paying it publishes no receipt.
+  /// The pubkey that the server says signs the zap receipt once [invoice] is
+  /// paid. Null when the server got no zap request: paying the invoice
+  /// publishes no receipt.
   final String? nostrPubkey;
 
   const InvoiceResponse({
@@ -16,6 +17,9 @@ final class InvoiceResponse {
     this.nostrPubkey,
   });
 
-  /// Whether [invoice] carries a zap request.
+  /// Whether the server says it supports zaps and got the zap request.
+  ///
+  /// The description hash of [invoice] is not compared to the zap request, so
+  /// the receipt may never come.
   bool get isZap => nostrPubkey != null;
 }

@@ -58,9 +58,9 @@ class Lnurl {
 
   /// The invoice of [amountSats] that the callback of [lnurlResponse] issues.
   ///
-  /// It carries [zapRequest] when the server supports zaps, see
-  /// [InvoiceResponse.isZap], and [comment], cut to the length the server
-  /// takes, when the server takes comments.
+  /// The server gets [zapRequest] when it says it supports zaps, see
+  /// [InvoiceResponse.isZap], and [comment], cut to the length it takes, when
+  /// it takes comments.
   ///
   /// Throws an [ArgumentError] when [zapRequest] is not signed or asks for
   /// another amount, and a [LnurlException] when there is no invoice to pay:

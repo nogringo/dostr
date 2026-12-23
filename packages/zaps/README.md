@@ -62,13 +62,15 @@ More in [example/](example/), which runs `query` and `subscribe` on the `RelayRe
 `Lnurl.linkFromLud16` gives the link of a lightning address, the url of its LNURL server, or null for what is not one.
 It is an https url, or an http one for an onion domain, which needs a `LnurlTransport` that goes through Tor.
 
-`Zaps.fetchInvoice` asks the LNURL server what it takes, has `signer` sign the zap request, then fetches the invoice that carries it.
+`Zaps.fetchInvoice` asks the LNURL server what it takes, has `signer` sign the zap request, then sends it to the server for an invoice.
 Pass `eventId` or `addressableId` to zap an event, with its kind as `eventKind`, and `comment` for a message.
 `relays` are where the server publishes the receipt: without any, `fetchInvoice` throws an `ArgumentError`.
 
 When the server does not support zaps, `signer` is not asked and the invoice is a plain lightning one: `invoice.isZap` is false, and paying it publishes no receipt.
 `supportsZaps` of the `LnurlResponse` that `getLnurlResponse(link)` returns tells it beforehand.
 Pass that answer as `lnurlResponse`, and `fetchInvoice` does not ask the server for it again.
+
+When `isZap` is true, the server says it supports zaps and got the zap request. The description hash of the invoice is not checked against it, so the receipt may still never come.
 
 `fetchInvoice` and `getLnurlResponse` throw a `LnurlException` when they have nothing to give:
 

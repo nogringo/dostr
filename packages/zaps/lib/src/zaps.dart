@@ -19,7 +19,7 @@ class Zaps {
   /// The invoice to pay to zap [amountSats] to [pubkey], whose LNURL-pay server
   /// is at [lud16Link].
   ///
-  /// When the server supports zaps, the invoice carries a zap request that
+  /// When the server says it supports zaps, it gets a zap request that
   /// [signer] signs, see [createZapRequest] for its parameters. Otherwise
   /// [signer] is not asked and the invoice is a plain one:
   /// [InvoiceResponse.isZap] tells which. [comment] also goes to a server that

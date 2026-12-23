@@ -13,7 +13,7 @@
  - `fetchInvoice` and `getLnurlResponse` throw a `LnurlException` instead of returning null: `LnurlRefusedException` with the reason of the server, `LnurlAmountOutOfRangeException` for an amount outside `minSendable` and `maxSendable`, `LnurlInvoiceAmountException` or `LnurlRequestException`.
  - `LnurlTransport` has one method, `get`, which gives the status and the body that a url answers, instead of `requestLnurlResponse` and `fetchInvoice`. `Lnurl` reads the answers and their errors, so another transport does not have to.
  - `fetchInvoice` refuses an invoice of another amount than the one asked for.
- - `Lnurl.fetchInvoice` throws an `ArgumentError` for a zap request that is not signed, or whose `amount` is not the one asked for. `InvoiceResponse.isZap` tells whether the invoice carries the zap request, and `nostrPubkey` is null when it does not.
+ - `Lnurl.fetchInvoice` throws an `ArgumentError` for a zap request that is not signed, or whose `amount` is not the one asked for. `InvoiceResponse.isZap` tells whether the server says it supports zaps and got the zap request, and `nostrPubkey` is null otherwise.
  - `createZapRequest` is static, and takes a `lud16Link` for the `lnurl` tag, which `Lnurl.fetchInvoice` sends to the callback too, and an `eventKind` for the `k` tag. `Lnurl.encodeLink` gives the bech32 form of a link.
  - `fetchZappedReceipts` takes `since`, `until` and `limit`, and `ZapReceipt` has an `id` and an `addressableId`.
  - `ZapSplit` reads the `zap` tags of an event and shares an amount between their recipients.
