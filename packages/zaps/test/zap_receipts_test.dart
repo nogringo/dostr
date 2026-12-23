@@ -228,5 +228,49 @@ void main() {
         expect(relays.closed, 1);
       },
     );
+
+    test('subscribeToZapReceipts bounds the stored receipts', () {
+      zapReceipts.subscribeToZapReceipts(
+        pubkey: 'recipient',
+        nostrPubkey: server,
+        since: 1,
+        limit: 2,
+      );
+      zapReceipts.subscribeToZapReceipts(
+        pubkey: 'recipient',
+        nostrPubkey: server,
+      );
+
+      expect(relays.subscriptions.map((f) => (f.since, f.until, f.limit)), [
+        (1, null, 2),
+        (null, null, null),
+      ]);
+    });
+
+    test('reads with the only callback it is given', () async {
+      relays.events.add(receipt());
+      final reader = ZapReceipts(
+        query: relays.query,
+        eventVerifier: const Bip340EventVerifier(),
+      );
+      final listener = ZapReceipts(
+        subscribe: relays.subscribe,
+        eventVerifier: const Bip340EventVerifier(),
+      );
+      Stream<ZapReceipt> fetch(ZapReceipts receipts) => receipts
+          .fetchZappedReceipts(pubkey: 'recipient', nostrPubkey: server);
+      ZapReceiptsSubscription subscribe(ZapReceipts receipts) => receipts
+          .subscribeToZapReceipts(pubkey: 'recipient', nostrPubkey: server);
+
+      expect(await fetch(reader).toList(), hasLength(1));
+      expect(() => subscribe(reader), throwsUnsupportedError);
+
+      final live = subscribe(listener);
+      final received = live.receipts.toList();
+      relays.push(receipt());
+      await live.close();
+      expect(await received, hasLength(1));
+      expect(() => fetch(listener), throwsUnsupportedError);
+    });
   });
 }

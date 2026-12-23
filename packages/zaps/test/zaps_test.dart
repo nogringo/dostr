@@ -19,10 +19,12 @@ void main() {
   group('Zaps.fetchInvoice', () {
     const link = 'https://domain.com/.well-known/lnurlp/name';
     final nostrPubkey = 'b' * 64;
+    late int linkRequests;
     late List<Uri> callbacks;
     late _CountingSigner signer;
 
     setUp(() {
+      linkRequests = 0;
       callbacks = [];
       signer = _CountingSigner(Bip340Signer(key.privateKey));
     });
@@ -33,12 +35,14 @@ void main() {
       Map<String, dynamic> server = const {},
       int amountSats = 21,
       String? comment,
+      List<RelayUrl>? relays,
     }) =>
         Zaps(
           lnurl: Lnurl(
             transport: HttpLnurlTransport(
               MockClient((request) async {
                 if (request.url == Uri.parse(link)) {
+                  linkRequests++;
                   return http.Response(
                     jsonEncode({
                       'callback': 'https://domain.com/callback',
@@ -59,7 +63,7 @@ void main() {
           amountSats: amountSats,
           signer: signer,
           pubkey: 'pubkey',
-          relays: [relay1, relay2],
+          relays: relays ?? [relay1, relay2],
           eventId: 'eventId',
           addressableId: '30023:pubkey:d',
           eventKind: 30023,
@@ -122,6 +126,23 @@ void main() {
       await expectLater(fetch(server: {'minSendable': 21001}), outOfRange);
       await expectLater(fetch(server: {'maxSendable': 20999}), outOfRange);
       await expectLater(fetch(amountSats: -21), throwsArgumentError);
+
+      expect(signer.signed, 0);
+      expect(callbacks, isEmpty);
+    });
+
+    test('asks the server nothing without relays for the receipt', () async {
+      await expectLater(fetch(relays: []), throwsArgumentError);
+
+      expect(linkRequests, 0);
+      expect(signer.signed, 0);
+    });
+
+    test('asks no invoice to a server that is not LNURL-pay', () async {
+      await expectLater(
+        fetch(server: {'tag': 'withdrawRequest'}),
+        throwsA(isA<LnurlRequestException>()),
+      );
 
       expect(signer.signed, 0);
       expect(callbacks, isEmpty);
@@ -242,17 +263,16 @@ void main() {
       );
     });
 
-    test('createZapRequest takes an empty relays list', () async {
-      ZapRequest zapRequest = await Zaps.createZapRequest(
-        amountSats: 1000,
-        eventId: 'eventId',
-        comment: 'comment',
-        signer: Bip340Signer(key.privateKey),
-        pubkey: 'pubkey',
-        relays: [],
+    test('createZapRequest throws without relays', () async {
+      await expectLater(
+        Zaps.createZapRequest(
+          amountSats: 1000,
+          signer: Bip340Signer(key.privateKey),
+          pubkey: 'pubkey',
+          relays: [],
+        ),
+        throwsArgumentError,
       );
-
-      expect(zapRequest, isNotNull);
     });
 
     test('ZapRequest.nip01Event keeps a zap request as it is', () {

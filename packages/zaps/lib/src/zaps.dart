@@ -25,8 +25,8 @@ class Zaps {
   /// takes comments (LUD-12), cut to the length it takes.
   ///
   /// The server is asked for its limits before [signer] is asked to sign.
-  /// Throws an [ArgumentError] when [amountSats] is negative, and a
-  /// [LnurlException] when there is no invoice to pay, as
+  /// Throws an [ArgumentError] when [amountSats] is negative or [relays] is
+  /// empty, and a [LnurlException] when there is no invoice to pay, as
   /// [Lnurl.getLnurlResponse] and [Lnurl.fetchInvoice] do. What [signer] throws
   /// goes through.
   Future<InvoiceResponse> fetchInvoice({
@@ -41,6 +41,7 @@ class Zaps {
     String? comment,
   }) async {
     RangeError.checkNotNegative(amountSats, 'amountSats');
+    _requireRelays(relays);
     final server = await _lnurl.getLnurlResponse(lud16Link);
     requireSendable(amountSats * 1000, server);
     return _lnurl.fetchInvoice(
@@ -72,7 +73,8 @@ class Zaps {
   /// that NIP-57 recommends. [eventId] or [addressableId] zaps an event rather
   /// than a profile, and [eventKind] is the kind of that event. [comment] is
   /// the sender's message.
-  /// Throws an [ArgumentError] when [amountSats] is negative.
+  /// Throws an [ArgumentError] when [amountSats] is negative or [relays] is
+  /// empty: the server would have nowhere to publish the receipt.
   static Future<ZapRequest> createZapRequest({
     required int amountSats,
     required NostrSigner signer,
@@ -85,6 +87,7 @@ class Zaps {
     String? comment,
   }) async {
     RangeError.checkNotNegative(amountSats, 'amountSats');
+    _requireRelays(relays);
     final zapRequest = ZapRequest(
       pubkey: signer.publicKey,
       tags: [
@@ -99,5 +102,11 @@ class Zaps {
       content: comment ?? '',
     );
     return ZapRequest.nip01Event(event: await signer.sign(zapRequest));
+  }
+
+  static void _requireRelays(Iterable<RelayUrl> relays) {
+    if (relays.isEmpty) {
+      throw ArgumentError.value(relays, 'relays', 'must not be empty');
+    }
   }
 }

@@ -18,7 +18,7 @@ final class LnurlResponse {
   /// the longest comment it takes (LUD-12)
   final int? commentAllowed;
 
-  /// `payRequest` for a LNURL-pay server
+  /// `payRequest`, or null when the server left it out
   final String? tag;
 
   /// whether it takes zap requests (NIP-57)
@@ -46,12 +46,16 @@ final class LnurlResponse {
   /// `nostrPubkey` that is not a hex pubkey.
   ///
   /// Throws a [FormatException] when [json] has no `callback`, as the error
-  /// answer of LUD-06 does.
+  /// answer of LUD-06 does, or has the `tag` of another kind of LNURL.
   factory LnurlResponse.fromJson(Map<String, dynamic> json) {
     T? field<T>(String key) => switch (json[key]) {
       final T value => value,
       _ => null,
     };
+    final tag = field<String>('tag');
+    if (tag != null && tag != 'payRequest') {
+      throw FormatException('not a LNURL-pay response, but a $tag', json);
+    }
     final nostrPubkey = field<String>('nostrPubkey')?.toLowerCase();
     return LnurlResponse(
       callback:
@@ -64,7 +68,7 @@ final class LnurlResponse {
       minSendable: field('minSendable'),
       metadata: field('metadata'),
       commentAllowed: field('commentAllowed'),
-      tag: field('tag'),
+      tag: tag,
       allowsNostr: json['allowsNostr'] == true,
       nostrPubkey:
           nostrPubkey != null && isLowercaseHex(nostrPubkey, length: 64)

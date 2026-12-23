@@ -398,6 +398,16 @@ void main() {
       expect(response.allowsNostr, isFalse);
     });
 
+    test('throws a FormatException for another kind of LNURL', () {
+      expect(
+        () => LnurlResponse.fromJson({
+          'callback': 'https://domain.com/callback',
+          'tag': 'withdrawRequest',
+        }),
+        throwsFormatException,
+      );
+    });
+
     test('throws a FormatException without a callback', () {
       expect(
         () => LnurlResponse.fromJson({'status': 'ERROR'}),

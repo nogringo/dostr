@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_core/dostr_core.dart';
 import 'package:dostr_zaps/dostr_zaps.dart';
@@ -6,7 +8,8 @@ import 'package:http/http.dart' as http;
 /// `dart run example/dostr_zaps_example.dart wss://relay.example.com <hex pubkey> name@domain.com`
 ///
 /// Lists the valid zap receipts of the pubkey, whose lightning address is
-/// `name@domain.com`, then fetches a 21 sat zap invoice for it.
+/// `name@domain.com`, then fetches a 21 sat zap invoice for it and waits two
+/// minutes for its receipt.
 Future<void> main(List<String> args) async {
   final relay = RelayUrl.parse(args[0]);
   final recipient = args[1];
@@ -78,6 +81,8 @@ Future<void> run(
     }
   }
 
+  // the clock of the server may be late
+  final since = DateTime.now().subtract(const Duration(minutes: 10));
   final key = Bip340.generateKeyPair();
   final invoice = await Zaps(lnurl: lnurl).fetchInvoice(
     lud16Link: lud16Link,
@@ -87,4 +92,21 @@ Future<void> run(
     relays: [relay],
   );
   print('${invoice.isZap ? 'zap' : 'plain'} invoice: ${invoice.invoice}');
+  if (!invoice.isZap) return;
+
+  final live = zapReceipts.subscribeToZapReceipts(
+    pubkey: recipient,
+    nostrPubkey: invoice.nostrPubkey!,
+    since: since.millisecondsSinceEpoch ~/ 1000,
+  );
+  try {
+    final receipt = await live.receipts
+        .firstWhere((receipt) => receipt.bolt11 == invoice.invoice)
+        .timeout(const Duration(minutes: 2));
+    print('zapped ${receipt.amountSats} sats');
+  } on TimeoutException {
+    print('no receipt yet');
+  } finally {
+    await live.close();
+  }
 }

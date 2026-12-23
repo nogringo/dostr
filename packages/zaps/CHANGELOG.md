@@ -29,3 +29,7 @@
  - `ZapReceipt.isValid` refuses a receipt whose event or addressable event is not the one of its zap request. A server could show a zap on another event than the one its sender chose.
  - `ZapReceipt.verify` checks `isValid` and the signature of the zap request, for apps that ask for the receipts of many events in one request.
  - `createZapRequest` no longer takes a `pollOption`, whose tag is not in NIP-57.
+ - `subscribeToZapReceipts` takes `since` and `limit`. Without them, it starts with every past receipt that the relays hold.
+ - `query` and `subscribe` of `ZapReceipts` are optional: `fetchZappedReceipts` throws an `UnsupportedError` without `query`, and `subscribeToZapReceipts` without `subscribe`.
+ - `fetchInvoice` and `createZapRequest` throw an `ArgumentError` for empty `relays`, instead of making a zap whose receipt has nowhere to go.
+ - `LnurlResponse.fromJson` throws a `FormatException` for the `tag` of another kind of LNURL, such as `withdrawRequest`, so `getLnurlResponse` throws a `LnurlRequestException`.

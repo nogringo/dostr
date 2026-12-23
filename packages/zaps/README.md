@@ -51,6 +51,7 @@ It gives up on a server after its `timeout`, 10 seconds by default.
 `query` streams the events relays hold for a filter, with their signatures verified, and ends once they are done or the timeout runs out.
 `subscribe` opens a live subscription to a filter and returns its events, with their signatures verified, and a `close` to end it.
 Both may give an event several times, as `RelayReqs` of `dostr_core` does when several relays hold it.
+Leave out the one your app does not need: without `query`, `fetchZappedReceipts` throws an `UnsupportedError`, and so does `subscribeToZapReceipts` without `subscribe`.
 `eventVerifier` checks that the sender of a zap signed the zap request its receipt carries.
 
 More in [example/](example/), which runs `query` and `subscribe` on the `RelayReqs` of [`dostr_core`](https://pub.dev/packages/dostr_core).
@@ -61,6 +62,7 @@ More in [example/](example/), which runs `query` and `subscribe` on the `RelayRe
 
 `Zaps.fetchInvoice` asks the LNURL server what it takes, has `signer` sign the zap request, then fetches the invoice that carries it.
 Pass `eventId` or `addressableId` to zap an event, with its kind as `eventKind`, and `comment` for a message.
+`relays` are where the server publishes the receipt: without any, `fetchInvoice` throws an `ArgumentError`.
 
 When the server does not support zaps, `signer` is not asked and the invoice is a plain lightning one: `invoice.isZap` is false, and paying it publishes no receipt.
 `supportsZaps` of the `LnurlResponse` that `getLnurlResponse(link)` returns tells it beforehand.
@@ -105,10 +107,15 @@ final receipts = await zapReceipts
 final live = zapReceipts.subscribeToZapReceipts(
   pubkey: author,
   nostrPubkey: nostrPubkey,
+  limit: 20,
 );
 live.receipts.listen((receipt) => print(receipt.amountSats));
 await live.close();
 ```
+
+A subscription first gives the receipts the relays hold, then each new one.
+`limit` and `since` bound the ones they hold: without either, it starts with all the past zaps of the recipient.
+`since` is compared to the clock of the LNURL server, so leave it a margin.
 
 `nostrPubkey` is the `nostrPubkey` of the recipient's LNURL server, which `getLnurlResponse(link)` of your `Lnurl` returns.
 It is null when that server names no key for its receipts.
@@ -129,6 +136,39 @@ Relays cap how many events they return, so a total over a much zapped recipient 
 Page through one relay at a time, since each one stops at a different date.
 
 `ZapReceipt.fromEvent(event)` reads a receipt without checking it, and `bolt11AmountMsats(invoice)` reads the amount of an invoice.
+
+### The receipt of your own zap
+
+The receipt of an invoice has it as its `bolt11`:
+
+```dart
+// the clock of the server may be late
+final since = DateTime.now().subtract(const Duration(minutes: 10));
+final invoice = await zaps.fetchInvoice(...);
+await wallet.pay(invoice.invoice);
+
+if (invoice.isZap) {
+  final live = zapReceipts.subscribeToZapReceipts(
+    pubkey: recipient,
+    nostrPubkey: invoice.nostrPubkey!,
+    since: since.millisecondsSinceEpoch ~/ 1000,
+  );
+  try {
+    final receipt = await live.receipts
+        .firstWhere((receipt) => receipt.bolt11 == invoice.invoice)
+        .timeout(const Duration(seconds: 30));
+    print('zapped ${receipt.amountSats} sats');
+  } on TimeoutException {
+    print('paid, but the server published no receipt yet');
+  } finally {
+    await live.close();
+  }
+}
+```
+
+`subscribe` must reach the `relays` given to `fetchInvoice`, since the server publishes the receipt there.
+A receipt published before the subscription opens is not missed: `since` covers it.
+A missing receipt does not mean that the payment failed, only your wallet knows that.
 
 ### Many events at once
 
@@ -164,9 +204,9 @@ For a note with [splits](#splits), that is the `pubkey` of each split instead of
 
 `ZapRequest`, `ZapReceipt`, `InvoiceResponse`, `Lnurl` and `LnurlResponse` keep their names, and `LnurlTransportHttpImpl` is now `HttpLnurlTransport`.
 The deep imports under `package:ndk/domain_layer/usecases/zaps/`, `package:ndk/domain_layer/usecases/lnurl/`, `package:ndk/domain_layer/repositories/lnurl_transport.dart` and `package:ndk/data_layer/repositories/lnurl_http_impl.dart` are now `package:dostr_zaps/dostr_zaps.dart`.
-`Zaps` is now two classes: `Zaps`, which takes a `lnurl` only, for `fetchInvoice` and `createZapRequest`, and `ZapReceipts`, which takes `query` and `subscribe` instead of `requests`, and an `eventVerifier`, for `fetchZappedReceipts` and `subscribeToZapReceipts`.
+`Zaps` is now two classes: `Zaps`, which takes a `lnurl` only, for `fetchInvoice` and `createZapRequest`, and `ZapReceipts`, which takes `query`, `subscribe` or both instead of `requests`, and an `eventVerifier`, for `fetchZappedReceipts` and `subscribeToZapReceipts`.
 `Zaps.fetchInvoice` makes and signs the zap request itself: give it what `createZapRequest` took instead of a `zapRequest`. `Lnurl.fetchInvoice` still takes one.
-`createZapRequest` is static, and no longer takes a `pollOption`.
+`createZapRequest` is static, no longer takes a `pollOption`, and throws an `ArgumentError` for empty `relays`.
 `fetchZappedReceipts` and `subscribeToZapReceipts` take the `nostrPubkey` of the recipient's LNURL server, and give only the receipts that pass `ZapReceipt.verify`, each once.
 `fetchInvoice` and `getLnurlResponse` throw a `LnurlException` instead of returning null, and `Lnurl.fetchInvoice` an `ArgumentError` for a zap request that is not signed or is for another amount.
 `subscribeToZapReceipts` returns a `ZapReceiptsSubscription` instead of an `NdkResponse`: read the `ZapReceipt`s of `receipts` instead of the events of `stream`, and call `close()` instead of `ndk.requests.closeSubscription(response.requestId)`.

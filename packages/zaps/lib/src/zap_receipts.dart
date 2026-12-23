@@ -31,17 +31,18 @@ typedef ZapReceiptsSubscription = ({
 
 /// Reads the NIP-57 zap receipts of a recipient.
 class ZapReceipts {
-  final ZapsQuery _query;
-  final ZapsSubscribe _subscribe;
+  final ZapsQuery? _query;
+  final ZapsSubscribe? _subscribe;
   final EventVerifier _eventVerifier;
 
   /// [query] answers [fetchZappedReceipts] and [subscribe]
-  /// [subscribeToZapReceipts]. Both may give an event several times.
+  /// [subscribeToZapReceipts]. Leave out the one the app does not need: its
+  /// method throws an [UnsupportedError]. Both may give an event several times.
   /// [eventVerifier] checks that the sender of a zap signed the zap request its
   /// receipt carries.
   ZapReceipts({
-    required ZapsQuery query,
-    required ZapsSubscribe subscribe,
+    ZapsQuery? query,
+    ZapsSubscribe? subscribe,
     required EventVerifier eventVerifier,
   }) : _query = query,
        _subscribe = subscribe,
@@ -71,6 +72,8 @@ class ZapReceipts {
     int? limit,
     Duration timeout = const Duration(seconds: 10),
   }) {
+    final query =
+        _query ?? (throw UnsupportedError('fetchZappedReceipts needs a query'));
     final filter = _receiptsFilter(
       pubkey: pubkey,
       nostrPubkey: nostrPubkey,
@@ -81,7 +84,7 @@ class ZapReceipts {
       limit: limit,
     );
     return _validReceipts(
-      _query(filter, timeout: timeout),
+      query(filter, timeout: timeout),
       filter: filter,
       pubkey: pubkey,
       nostrPubkey: nostrPubkey,
@@ -91,22 +94,35 @@ class ZapReceipts {
     );
   }
 
-  /// The valid receipts of the zaps to [pubkey] that arrive until the
-  /// subscription is closed, as [fetchZappedReceipts] picks them.
+  /// The valid receipts of the zaps to [pubkey], as [fetchZappedReceipts] picks
+  /// them, until the subscription is closed: the ones the relays hold, then each
+  /// new one as it arrives.
+  ///
+  /// [since] leaves out the zaps paid before it, in Unix seconds, by the clock of
+  /// the LNURL server: leave it a margin. [limit] is the most receipts each relay
+  /// returns of the ones it holds, the newest ones.
+  /// Without either, each relay returns all it holds, up to its own cap.
   ZapReceiptsSubscription subscribeToZapReceipts({
     required String pubkey,
     required String nostrPubkey,
     String? recipientLnurl,
     String? eventId,
     String? addressableId,
+    int? since,
+    int? limit,
   }) {
+    final subscribe =
+        _subscribe ??
+        (throw UnsupportedError('subscribeToZapReceipts needs a subscribe'));
     final filter = _receiptsFilter(
       pubkey: pubkey,
       nostrPubkey: nostrPubkey,
       eventId: eventId,
       addressableId: addressableId,
+      since: since,
+      limit: limit,
     );
-    final subscription = _subscribe(filter);
+    final subscription = subscribe(filter);
     return (
       receipts: _validReceipts(
         subscription.events,
