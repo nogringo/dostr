@@ -48,8 +48,9 @@ class ZapReceipts {
        _subscribe = subscribe,
        _eventVerifier = eventVerifier;
 
-  /// The valid receipts of the zaps to [pubkey], each once, as they arrive. The
-  /// stream ends once the relays are done or [timeout] runs out.
+  /// The valid receipts of the zaps to [pubkey], as they arrive, one per
+  /// invoice: some servers publish several. The stream ends once the relays are
+  /// done or [timeout] runs out.
   ///
   /// [nostrPubkey] is the `nostrPubkey` of the recipient's LNURL server, from
   /// its [LnurlResponse]. Only receipts it signed are asked for, and only
@@ -182,5 +183,10 @@ class ZapReceipts {
           recipientLnurl: recipientLnurl,
         );
         if (verified) yield receipt;
-      });
+      })
+      // after the checks, so that an invalid receipt does not hide a valid one
+      .distinctUnique(
+        equals: (a, b) => a.bolt11 == b.bolt11,
+        hashCode: (receipt) => receipt.bolt11.hashCode,
+      );
 }

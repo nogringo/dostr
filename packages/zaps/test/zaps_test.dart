@@ -288,19 +288,15 @@ void main() {
       expect(zapRequest.sig, event.sig);
     });
 
-    test('ZapRequest.nip01Event gives another kind a new id and no sig', () {
+    test('ZapRequest.nip01Event throws for another kind', () {
       final note = Nip01Event(
         pubkey: key.publicKey,
         kind: 1,
         tags: [],
         content: '',
-      ).copyWith(sig: 'f' * 128);
+      );
 
-      final zapRequest = ZapRequest.nip01Event(event: note);
-
-      expect(zapRequest.kind, ZapRequest.kZapRequestKind);
-      expect(zapRequest.hasValidId, isTrue);
-      expect(zapRequest.sig, isNull);
+      expect(() => ZapRequest.nip01Event(event: note), throwsArgumentError);
     });
   });
 }

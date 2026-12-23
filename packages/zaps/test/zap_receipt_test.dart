@@ -159,6 +159,56 @@ void main() {
       expect(isValid(receipt(), recipientLnurl: lnurl.toUpperCase()), isTrue);
     });
 
+    test('compares the links, however the lnurl is written', () {
+      const link = 'https://domain.com/.well-known/lnurlp/name';
+      final forms = [
+        Lnurl.encodeLink(link),
+        Lnurl.encodeLink('https://Domain.com/.well-known/lnurlp/Name'),
+        'name@domain.com',
+        ' Name@Domain.com',
+        link,
+      ];
+      bool isValidWith(String requested, String expected) => isValid(
+        receipt(
+          description: zapRequest(
+            tags: [
+              ['lnurl', requested],
+            ],
+          ),
+        ),
+        recipientLnurl: expected,
+      );
+
+      for (final form in forms) {
+        expect(isValidWith(form, forms.first), isTrue, reason: form);
+        expect(isValidWith(forms.first, form), isTrue, reason: form);
+        expect(isValidWith(form, lnurl), isFalse, reason: form);
+        expect(isValidWith(form, 'other@domain.com'), isFalse, reason: form);
+      }
+    });
+
+    test('refuses a lnurl that cannot be read', () {
+      final encoded = Lnurl.encodeLink('https://domain.com');
+      for (final broken in [
+        '',
+        'lnurl1',
+        'lnurl1qqqqqq',
+        'lnurl1bio',
+        '${encoded.substring(0, encoded.length - 1)}b',
+      ]) {
+        final description = zapRequest(
+          tags: [
+            ['lnurl', broken],
+          ],
+        );
+        expect(
+          isValid(receipt(description: description), recipientLnurl: encoded),
+          isFalse,
+          reason: broken,
+        );
+      }
+    });
+
     test('accepts a zap request without amount or lnurl', () {
       expect(isValid(receipt(description: zapRequest(tags: []))), isTrue);
       expect(isValid(receipt(), recipientLnurl: null), isTrue);

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dostr_nip01/dostr_nip01.dart';
 
 import 'bolt11.dart';
+import 'same_lnurl.dart';
 import 'zap_request.dart';
 
 /// A NIP-57 zap receipt: the event of kind [kKind] that the recipient's LNURL
@@ -111,8 +112,9 @@ final class ZapReceipt {
   /// - Its [eventId] and [addressableId], when it has them, are the ones of
   ///   [zapRequest].
   /// - [bolt11] has an amount, the `amount` of [zapRequest] when it has one.
-  /// - The `lnurl` of [zapRequest] is [recipientLnurl], ignoring case, when
-  ///   both are there.
+  /// - The `lnurl` of [zapRequest] holds the link of [recipientLnurl], when
+  ///   both are there. Either may be a lightning address, which some clients
+  ///   write instead of the bech32 of NIP-57.
   ///
   /// It checks no signature: [verify] checks the one of [zapRequest], and the
   /// one of the receipt is left to the caller. A valid receipt proves that the
@@ -136,7 +138,7 @@ final class ZapReceipt {
     if ((lnurl, recipientLnurl) case (
       final String requested,
       final String expected,
-    ) when requested.toLowerCase() != expected.toLowerCase()) {
+    ) when !isSameLnurl(requested, expected)) {
       return false;
     }
     return true;

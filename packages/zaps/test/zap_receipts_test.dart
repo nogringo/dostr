@@ -113,6 +113,29 @@ void main() {
       expect(receipts, hasLength(1));
     });
 
+    test('gives one receipt per invoice', () async {
+      final invalid = receipt(sig: '0' * 128);
+      final first = receipt();
+      final republished = first.copyWith(createdAt: first.createdAt + 1);
+      final otherInvoice = receipt(bolt11: 'lnbc21u1q');
+      final events = [invalid, first, republished, otherInvoice];
+      relays.events.addAll(events);
+
+      final receipts = await zapReceipts
+          .fetchZappedReceipts(pubkey: 'recipient', nostrPubkey: server)
+          .toList();
+      expect(receipts.map((r) => r.id), [first.id, otherInvoice.id]);
+
+      final live = zapReceipts.subscribeToZapReceipts(
+        pubkey: 'recipient',
+        nostrPubkey: server,
+      );
+      final received = live.receipts.toList();
+      events.forEach(relays.push);
+      await live.close();
+      expect((await received).map((r) => r.id), [first.id, otherInvoice.id]);
+    });
+
     test('drops a receipt whose zap request is for another event', () async {
       relays.events.add(
         receipt(

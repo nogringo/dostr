@@ -23,6 +23,23 @@ String encodeBech32(String prefix, List<int> bytes) {
   return '${prefix}1${characters.join()}';
 }
 
+/// The bytes of the bech32 string [input], ignoring case, or null when it is
+/// not one that starts with [prefix].
+List<int>? decodeBech32(String prefix, String input) {
+  final lowercase = input.toLowerCase();
+  if (!lowercase.startsWith('${prefix}1')) return null;
+  final data = [
+    for (final character in lowercase.substring(prefix.length + 1).split(''))
+      _charset.indexOf(character),
+  ];
+  if (data.length < _checksumLength ||
+      data.contains(-1) ||
+      _polymod([..._expandPrefix(prefix), ...data]) != 1) {
+    return null;
+  }
+  return _toBytes(data.sublist(0, data.length - _checksumLength));
+}
+
 int _polymod(List<int> values) {
   var checksum = 1;
   for (final value in values) {
@@ -54,5 +71,20 @@ List<int> _toFiveBits(List<int> bytes) {
     }
   }
   if (bits > 0) result.add((accumulator << (5 - bits)) & 31);
+  return result;
+}
+
+List<int> _toBytes(List<int> fiveBits) {
+  var accumulator = 0;
+  var bits = 0;
+  final result = <int>[];
+  for (final value in fiveBits) {
+    accumulator = ((accumulator << 5) | value) & 0xfff;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      result.add((accumulator >> bits) & 0xff);
+    }
+  }
   return result;
 }

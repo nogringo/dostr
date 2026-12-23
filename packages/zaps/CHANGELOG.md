@@ -6,7 +6,7 @@
  - Logs with [`logging`](https://pub.dev/packages/logging), under the name `dostr_zaps`, instead of the logger of `ndk`: nothing is printed until the app listens to `Logger.root.onRecord`.
  - `fetchZappedReceipts` and `subscribeToZapReceipts` take the `nostrPubkey` of the recipient's LNURL server, ask for the receipts it signed only, and give only those that pass `ZapReceipt.isValid`. Anyone could publish a receipt that the old ones passed on.
  - `subscribeToZapReceipts` returns a `ZapReceiptsSubscription`, whose `receipts` are `ZapReceipt`s, instead of a `ZapsSubscription` of events. `fetchZappedReceipts` takes a `Duration` timeout, 10 seconds by default, instead of a nullable one.
- - `ZapReceipt.isValid` compares the amounts to the millisat, refuses a receipt without zap request, without invoice amount or whose zap request names another recipient, and compares the `lnurl` ignoring case. `recipientLnurl` is optional.
+ - `ZapReceipt.isValid` compares the amounts to the millisat, refuses a receipt without zap request, without invoice amount or whose zap request names another recipient, and compares the links of the `lnurl`s, whether in bech32 or as a lightning address, which some clients write. `recipientLnurl` is optional.
  - `ZapReceipt` is immutable and has a `zapRequest` and an `amountMsats`. `amountSats` is the amount of the invoice instead of the one the zap request asked for, and `sender`, `comment` and `lnurl` come from `zapRequest`. `fromEvent` throws an `ArgumentError` instead of an `Exception` for an event of another kind, and reads a `description` that is not a zap request as no `zapRequest` instead of throwing.
  - `Lnurl.getAmountFromBolt11` is now `bolt11AmountMsats`, in millisats. It reads whole bitcoin amounts and every network, and returns null instead of 0 for an invoice it cannot read.
  - `LnurlResponse` and `InvoiceResponse` are immutable. `LnurlResponse.callback` is never null: `fromJson` throws a `FormatException` without it. `allowsNostr` is a `bool`, and `doesAllowsNostr` is gone.
@@ -25,7 +25,7 @@
  - `ZapReceipt.anon` comes from the zap request, where clients put it, instead of the receipt. It is empty for a tag without a value.
  - `Zaps` only sends zaps, and takes a `lnurl` only. `fetchZappedReceipts` and `subscribeToZapReceipts` are now on `ZapReceipts`, which takes `query`, `subscribe` and `eventVerifier`.
  - `Zaps.fetchInvoice` makes the zap request instead of taking one: it asks the server for its limits, has the `signer` sign, then fetches the invoice. The `signer` is not asked for an amount the server does not take, nor for a server that does not support zaps, which `LnurlResponse.supportsZaps` tells.
- - `fetchZappedReceipts` and `subscribeToZapReceipts` give each receipt once. One that two relays held, or that a relay sent again after a reconnection, came out twice.
+ - `fetchZappedReceipts` and `subscribeToZapReceipts` give one receipt per invoice. One that two relays held, or that a relay sent again after a reconnection, came out twice, and so did an invoice for which the server published two receipts.
  - `ZapReceipt.isValid` refuses a receipt whose event or addressable event is not the one of its zap request. A server could show a zap on another event than the one its sender chose.
  - `ZapReceipt.verify` checks `isValid` and the signature of the zap request, for apps that ask for the receipts of many events in one request.
  - `createZapRequest` no longer takes a `pollOption`, whose tag is not in NIP-57.
@@ -33,3 +33,4 @@
  - `query` and `subscribe` of `ZapReceipts` are optional: `fetchZappedReceipts` throws an `UnsupportedError` without `query`, and `subscribeToZapReceipts` without `subscribe`.
  - `fetchInvoice` and `createZapRequest` throw an `ArgumentError` for empty `relays`, instead of making a zap whose receipt has nowhere to go.
  - `LnurlResponse.fromJson` throws a `FormatException` for the `tag` of another kind of LNURL, such as `withdrawRequest`, so `getLnurlResponse` throws a `LnurlRequestException`.
+ - `ZapRequest.nip01Event` throws an `ArgumentError` for an event of another kind, as `ZapReceipt.fromEvent` does, instead of giving it the kind of a zap request, a new id and no `sig`.

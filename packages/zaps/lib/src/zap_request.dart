@@ -4,12 +4,17 @@ import 'package:dostr_nip01/dostr_nip01.dart';
 extension type ZapRequest._(Nip01Event _event) implements Nip01Event {
   static const kZapRequestKind = 9734;
 
-  /// [event] as a zap request. An event of another kind is given
-  /// [kZapRequestKind], and with it a new id and no sig.
+  /// [event] as a zap request.
+  ///
+  /// Throws an [ArgumentError] when [event] is not of kind [kZapRequestKind].
   ZapRequest.nip01Event({required Nip01Event event})
     : _event = event.kind == kZapRequestKind
           ? event
-          : event.copyWith(kind: kZapRequestKind);
+          : throw ArgumentError.value(
+              event.kind,
+              'event.kind',
+              'is not a zap request ($kZapRequestKind)',
+            );
 
   ZapRequest({
     required String pubkey,
