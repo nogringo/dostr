@@ -3,103 +3,158 @@ import 'dart:convert';
 import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_nip01/dostr_nip01.dart';
 import 'package:dostr_relay_url/dostr_relay_url.dart';
+import 'package:dostr_signer/dostr_signer.dart';
 import 'package:dostr_zaps/dostr_zaps.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
-import 'mocks/fake_network.dart';
 import 'mocks/mock_slow_signer.dart';
 
 void main() {
   final relay1 = RelayUrl.parse('wss://relay1.example.com');
   final relay2 = RelayUrl.parse('wss://relay2.example.com');
+  final key = Bip340.generateKeyPair();
 
-  Zaps zapsFor(FakeRelays relays, {http.Client? client}) => Zaps(
-    query: relays.query,
-    subscribe: relays.subscribe,
-    lnurl: Lnurl(
-      transport: HttpLnurlTransport(
-        client ?? MockClient((_) async => http.Response('not found', 404)),
-      ),
-    ),
-    eventVerifier: const Bip340EventVerifier(),
-  );
-
-  group('Zaps', () {
-    KeyPair key = Bip340.generateKeyPair();
-    late FakeRelays relays;
-    late Zaps zaps;
+  group('Zaps.fetchInvoice', () {
+    const link = 'https://domain.com/.well-known/lnurlp/name';
+    final nostrPubkey = 'b' * 64;
+    late List<Uri> callbacks;
+    late _CountingSigner signer;
 
     setUp(() {
-      relays = FakeRelays();
-      zaps = zapsFor(relays);
+      callbacks = [];
+      signer = _CountingSigner(Bip340Signer(key.privateKey));
     });
 
-    test('fetchInvoice returns invoice code for valid input', () async {
-      final response = {
-        'callback': 'https://domain.com/callback',
-        'commentAllowed': 100,
-        'allowsNostr': true,
-      };
-      final link = 'https://domain.com/.well-known/lnurlp/name';
-      final client = MockClient((request) async {
-        if (request.headers['Accept'] != 'application/json') {
-          return http.Response('unexpected request', 500);
-        }
-        if (request.url == Uri.parse(link)) {
-          return http.Response(jsonEncode(response), 200);
-        }
-        if (request.url.toString().startsWith('https://domain.com/callback')) {
-          return http.Response(
-            jsonEncode({
-              "status": "OK",
-              "successAction": {
-                "tag": "message",
-                "message": "Payment Received!",
-              },
-              "routes": [],
-              "pr": "lnbc10u1p",
-            }),
-            200,
-          );
-        }
-        return http.Response('unexpected request', 500);
-      });
-      final amount = 1000;
+    /// Zaps 21 sats, whose invoice starts with `lnbc210n1`, through a server
+    /// that answers [server] at [link].
+    Future<InvoiceResponse> fetch({
+      Map<String, dynamic> server = const {},
+      int amountSats = 21,
+      String? comment,
+    }) =>
+        Zaps(
+          lnurl: Lnurl(
+            transport: HttpLnurlTransport(
+              MockClient((request) async {
+                if (request.url == Uri.parse(link)) {
+                  return http.Response(
+                    jsonEncode({
+                      'callback': 'https://domain.com/callback',
+                      'allowsNostr': true,
+                      'nostrPubkey': nostrPubkey,
+                      ...server,
+                    }),
+                    200,
+                  );
+                }
+                callbacks.add(request.url);
+                return http.Response(jsonEncode({'pr': 'lnbc210n1p'}), 200);
+              }),
+            ),
+          ),
+        ).fetchInvoice(
+          lud16Link: link,
+          amountSats: amountSats,
+          signer: signer,
+          pubkey: 'pubkey',
+          relays: [relay1, relay2],
+          eventId: 'eventId',
+          addressableId: '30023:pubkey:d',
+          eventKind: 30023,
+          comment: comment,
+        );
 
-      final zaps = zapsFor(relays, client: client);
+    test('gives an invoice that carries a signed zap request', () async {
+      final invoice = await fetch(comment: 'thanks!');
 
-      ZapRequest zapRequest = await zaps.createZapRequest(
-        amountSats: amount,
-        eventId: 'eventId',
-        comment: 'comment',
-        signer: Bip340Signer(key.privateKey),
-        pubkey: 'pubkey',
-        relays: [relay1, relay2],
-      );
+      expect(invoice.invoice, 'lnbc210n1p');
+      expect(invoice.amountSats, 21);
+      expect(invoice.isZap, isTrue);
+      expect(invoice.nostrPubkey, nostrPubkey);
 
-      var invoiceResponse = await zaps.fetchInvoice(
-        lud16Link: link,
-        amountSats: amount,
-        zapRequest: zapRequest,
-      );
-      expect(invoiceResponse.amountSats, amount);
-      expect(invoiceResponse.invoice, 'lnbc10u1p');
+      final query = callbacks.single.queryParameters;
+      expect(query['amount'], '21000');
+      expect(query['lnurl'], Lnurl.encodeLink(link));
+      final zapRequest = Nip01Event.tryFromJson(jsonDecode(query['nostr']!))!;
+      expect(await const Bip340EventVerifier().verify(zapRequest), isTrue);
+      expect(zapRequest.kind, ZapRequest.kZapRequestKind);
+      expect(zapRequest.pubkey, key.publicKey);
+      expect(zapRequest.content, 'thanks!');
+      expect(zapRequest.tags, [
+        ['relays', relay1, relay2],
+        ['amount', '21000'],
+        ['lnurl', Lnurl.encodeLink(link)],
+        ['p', 'pubkey'],
+        ['e', 'eventId'],
+        ['a', '30023:pubkey:d'],
+        ['k', '30023'],
+      ]);
     });
 
-    test('fetchInvoice throws when the server cannot be reached', () {
-      expect(
-        zaps.fetchInvoice(lud16Link: 'invalid', amountSats: 1000),
+    test('gives a plain invoice, unsigned, without zap support', () async {
+      for (final server in [
+        {'allowsNostr': false},
+        {'nostrPubkey': null},
+      ]) {
+        final invoice = await fetch(server: server);
+        expect(invoice.isZap, isFalse, reason: '$server');
+      }
+      expect(signer.signed, 0);
+      for (final callback in callbacks) {
+        expect(callback.queryParameters.keys, ['amount']);
+      }
+    });
+
+    test('sends the comment to a server that takes comments', () async {
+      await fetch(comment: 'thanks!', server: {'commentAllowed': 6});
+      await fetch(comment: 'thanks!');
+
+      expect(callbacks.map((uri) => uri.queryParameters['comment']), [
+        'thanks',
+        null,
+      ]);
+    });
+
+    test('asks for no signature for an amount out of bounds', () async {
+      final outOfRange = throwsA(isA<LnurlAmountOutOfRangeException>());
+      await expectLater(fetch(server: {'minSendable': 21001}), outOfRange);
+      await expectLater(fetch(server: {'maxSendable': 20999}), outOfRange);
+      await expectLater(fetch(amountSats: -21), throwsArgumentError);
+
+      expect(signer.signed, 0);
+      expect(callbacks, isEmpty);
+    });
+
+    test('throws when the server cannot be reached', () async {
+      final zaps = Zaps(
+        lnurl: Lnurl(
+          transport: HttpLnurlTransport(
+            MockClient((_) async => http.Response('not found', 404)),
+          ),
+        ),
+      );
+      await expectLater(
+        zaps.fetchInvoice(
+          lud16Link: link,
+          amountSats: 21,
+          signer: signer,
+          pubkey: 'pubkey',
+          relays: [relay1],
+        ),
         throwsA(isA<LnurlRequestException>()),
       );
+      expect(signer.signed, 0);
     });
+  });
 
+  group('Zaps', () {
     test(
       'createZapRequest names the lnurl and the kind of the event',
       () async {
         const link = 'https://domain.com/.well-known/lnurlp/name';
-        final zapRequest = await zaps.createZapRequest(
+        final zapRequest = await Zaps.createZapRequest(
           amountSats: 21,
           signer: Bip340Signer(key.privateKey),
           pubkey: 'pubkey',
@@ -114,66 +169,42 @@ void main() {
       },
     );
 
-    test('fetchInvoice sends the comment to the callback', () async {
-      final link = 'https://domain.com/.well-known/lnurlp/name';
-      Uri? callback;
-      final client = MockClient((request) async {
-        if (request.url == Uri.parse(link)) {
-          return http.Response(
-            jsonEncode({
-              'callback': 'https://domain.com/callback',
-              'commentAllowed': 100,
-            }),
-            200,
-          );
-        }
-        callback = request.url;
-        return http.Response(jsonEncode({'pr': 'lnbc210n1p'}), 200);
-      });
+    test(
+      'createZapRequest returns a valid ZapRequest for correct inputs',
+      () async {
+        final amount = 1000;
+        final eventId = 'eventId';
+        final comment = 'comment';
+        final pubkey = 'pubkey';
+        final relays = [relay1, relay2];
+        ZapRequest zapRequest = await Zaps.createZapRequest(
+          amountSats: amount,
+          eventId: eventId,
+          comment: comment,
+          signer: Bip340Signer(key.privateKey),
+          pubkey: pubkey,
+          relays: relays,
+        );
 
-      final invoice = await zapsFor(
-        relays,
-        client: client,
-      ).fetchInvoice(lud16Link: link, amountSats: 21, comment: 'thanks!');
-
-      expect(invoice, isNotNull);
-      expect(callback!.queryParameters['comment'], 'thanks!');
-      expect(callback!.queryParameters['amount'], '21000');
-    });
-
-    test('zapRequest returns valid ZapRequest for correct inputs', () async {
-      final amount = 1000;
-      final eventId = 'eventId';
-      final comment = 'comment';
-      final pubkey = 'pubkey';
-      final relays = [relay1, relay2];
-      ZapRequest zapRequest = await zaps.createZapRequest(
-        amountSats: amount,
-        eventId: eventId,
-        comment: comment,
-        signer: Bip340Signer(key.privateKey),
-        pubkey: pubkey,
-        relays: relays,
-      );
-
-      expect(zapRequest, isNotNull);
-      expect(
-        zapRequest.tags,
-        containsAll([
-          ['amount', (amount * 1000).toString()],
-          ['e', eventId],
-          ['p', pubkey],
-          ['relays', ...relays],
-        ]),
-      );
-      expect(zapRequest.content, comment);
-      expect(zapRequest.sig, isNotNull);
-    });
+        expect(zapRequest, isNotNull);
+        expect(
+          zapRequest.tags,
+          containsAll([
+            ['amount', (amount * 1000).toString()],
+            ['e', eventId],
+            ['p', pubkey],
+            ['relays', ...relays],
+          ]),
+        );
+        expect(zapRequest.content, comment);
+        expect(zapRequest.sig, isNotNull);
+      },
+    );
 
     test(
-      'zapRequest from a slow signer has a valid id and signature',
+      'createZapRequest with a slow signer gives a valid id and signature',
       () async {
-        ZapRequest zapRequest = await zaps.createZapRequest(
+        ZapRequest zapRequest = await Zaps.createZapRequest(
           amountSats: 1000,
           eventId: 'eventId',
           comment: 'comment',
@@ -197,9 +228,9 @@ void main() {
       },
     );
 
-    test('zapRequest throws error for negative amount', () async {
+    test('createZapRequest throws for a negative amount', () async {
       expect(
-        () async => await zaps.createZapRequest(
+        () async => await Zaps.createZapRequest(
           amountSats: -1000,
           eventId: 'eventId',
           comment: 'comment',
@@ -211,8 +242,8 @@ void main() {
       );
     });
 
-    test('zapRequest handles empty relays list', () async {
-      ZapRequest zapRequest = await zaps.createZapRequest(
+    test('createZapRequest takes an empty relays list', () async {
+      ZapRequest zapRequest = await Zaps.createZapRequest(
         amountSats: 1000,
         eventId: 'eventId',
         comment: 'comment',
@@ -251,137 +282,18 @@ void main() {
       expect(zapRequest.hasValidId, isTrue);
       expect(zapRequest.sig, isNull);
     });
-
-    const server = 'serverPubkey';
-
-    /// A receipt of [server] for a zap of 2100 sats to [recipient], whose
-    /// invoice is [bolt11]. The zap request is signed unless [sig] is given.
-    Nip01Event receipt({
-      String pubkey = server,
-      String recipient = 'recipient',
-      String bolt11 = 'lnbc21u1p',
-      String? sig,
-      List<List<String>> tags = const [],
-    }) => Nip01Event(
-      pubkey: pubkey,
-      kind: ZapReceipt.kKind,
-      tags: [
-        ['p', recipient],
-        ['bolt11', bolt11],
-        [
-          'description',
-          Bip340.signEvent(
-            event: ZapRequest(
-              pubkey: key.publicKey,
-              tags: [
-                ['p', recipient],
-                ['amount', '2100000'],
-              ],
-              content: '',
-            ),
-            privateKey: key.privateKey,
-          ).copyWith(sig: sig).toJsonString(),
-        ],
-        ...tags,
-      ],
-      content: '',
-    );
-
-    test('fetchZappedReceipts asks the receipts the server signed', () async {
-      relays.events.add(
-        receipt(
-          tags: [
-            ['e', 'eventId'],
-          ],
-        ),
-      );
-
-      final receipts = await zaps
-          .fetchZappedReceipts(
-            pubkey: 'recipient',
-            nostrPubkey: server,
-            eventId: 'eventId',
-          )
-          .toList();
-
-      expect(receipts.single.recipient, 'recipient');
-      expect(receipts.single.amountSats, 2100);
-      final query = relays.queries.single;
-      expect(query.filter.kinds, [ZapReceipt.kKind]);
-      expect(query.filter.authors, [server]);
-      expect(query.filter.pTags, ['recipient']);
-      expect(query.filter.eTags, ['eventId']);
-      expect(query.filter.aTags, isNull);
-      expect(query.timeout, const Duration(seconds: 10));
-    });
-
-    test('fetchZappedReceipts drops the receipts that are not valid', () async {
-      relays.events.addAll([
-        receipt(),
-        receipt(pubkey: 'otherServer'),
-        receipt(recipient: 'someoneElse'),
-        receipt(bolt11: 'lnbc1u1p'),
-        receipt(sig: '0' * 128),
-      ]);
-
-      final receipts = await zaps
-          .fetchZappedReceipts(pubkey: 'recipient', nostrPubkey: server)
-          .toList();
-
-      expect(receipts.single.amountMsats, 2100000);
-    });
-
-    test('fetchZappedReceipts bounds the receipts', () async {
-      await zaps
-          .fetchZappedReceipts(
-            pubkey: 'recipient',
-            nostrPubkey: server,
-            since: 1,
-            until: 2,
-            limit: 3,
-          )
-          .toList();
-
-      final filter = relays.queries.single.filter;
-      expect((filter.since, filter.until, filter.limit), (1, 2, 3));
-    });
-
-    test('fetchZappedReceipts passes its timeout and addressable id', () async {
-      await zaps
-          .fetchZappedReceipts(
-            pubkey: 'recipient',
-            nostrPubkey: server,
-            addressableId: '30023:pubkey:d',
-            timeout: const Duration(seconds: 3),
-          )
-          .toList();
-
-      final query = relays.queries.single;
-      expect(query.filter.aTags, ['30023:pubkey:d']);
-      expect(query.filter.eTags, isNull);
-      expect(query.timeout, const Duration(seconds: 3));
-    });
-
-    test(
-      'subscribeToZapReceipts streams valid receipts until closed',
-      () async {
-        final subscription = zaps.subscribeToZapReceipts(
-          pubkey: 'recipient',
-          nostrPubkey: server,
-        );
-        final receipts = subscription.receipts.toList();
-
-        relays.push(receipt(pubkey: 'otherServer'));
-        relays.push(receipt(sig: '0' * 128));
-        relays.push(receipt());
-        await subscription.close();
-
-        expect((await receipts).single.pubkey, server);
-        expect(relays.subscriptions.single.kinds, [ZapReceipt.kKind]);
-        expect(relays.subscriptions.single.authors, [server]);
-        expect(relays.subscriptions.single.pTags, ['recipient']);
-        expect(relays.closed, 1);
-      },
-    );
   });
+}
+
+class _CountingSigner extends MockSlowSigner {
+  int signed = 0;
+
+  _CountingSigner(NostrSigner innerSigner)
+    : super(innerSigner: innerSigner, delay: Duration.zero);
+
+  @override
+  Future<Nip01Event> sign(Nip01Event event) {
+    signed++;
+    return super.sign(event);
+  }
 }

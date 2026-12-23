@@ -88,7 +88,7 @@ final class ZapReceipt {
   };
 
   /// The pubkey of the sender, from [zapRequest]. Only the signature of
-  /// [zapRequest] proves it, which `Zaps` checks and [isValid] does not.
+  /// [zapRequest] proves it, which [verify] checks and [isValid] does not.
   String? get sender => zapRequest?.pubkey;
 
   /// the sender's message, the content of [zapRequest]
@@ -108,19 +108,25 @@ final class ZapReceipt {
   /// Whether the receipt passes the checks of NIP-57 (appendix F) for a
   /// recipient whose LNURL server signs with [nostrPubkey]:
   /// - [nostrPubkey] signed it, and it names the recipient of [zapRequest].
+  /// - Its [eventId] and [addressableId], when it has them, are the ones of
+  ///   [zapRequest].
   /// - [bolt11] has an amount, the `amount` of [zapRequest] when it has one.
   /// - The `lnurl` of [zapRequest] is [recipientLnurl], ignoring case, when
   ///   both are there.
   ///
-  /// Checking the signatures of the receipt and of [zapRequest] is left to the
-  /// caller. A valid receipt proves that the server says the invoice was paid,
-  /// not that it was.
+  /// It checks no signature: [verify] checks the one of [zapRequest], and the
+  /// one of the receipt is left to the caller. A valid receipt proves that the
+  /// server says the invoice was paid, not that it was.
   bool isValid({required String nostrPubkey, String? recipientLnurl}) {
     final zapRequest = this.zapRequest;
     if (pubkey != nostrPubkey || zapRequest == null || amountMsats == null) {
       return false;
     }
     if (recipient == null || zapRequest.getFirstTag('p') != recipient) {
+      return false;
+    }
+    if (eventId != null && zapRequest.getFirstTag('e') != eventId) return false;
+    if (addressableId != null && zapRequest.getFirstTag('a') != addressableId) {
       return false;
     }
     if (zapRequest.getFirstTag('amount') case final String amount
@@ -135,6 +141,17 @@ final class ZapReceipt {
     }
     return true;
   }
+
+  /// Whether the receipt passes [isValid] and [sender] signed [zapRequest],
+  /// which [eventVerifier] checks. The signature of the receipt itself is left
+  /// to the caller.
+  Future<bool> verify({
+    required EventVerifier eventVerifier,
+    required String nostrPubkey,
+    String? recipientLnurl,
+  }) async =>
+      isValid(nostrPubkey: nostrPubkey, recipientLnurl: recipientLnurl) &&
+      await eventVerifier.verify(zapRequest!);
 
   static ZapRequest? _zapRequestOf(String? description) {
     if (description == null) return null;

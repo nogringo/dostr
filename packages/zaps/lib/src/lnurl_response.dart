@@ -38,6 +38,10 @@ final class LnurlResponse {
     this.nostrPubkey,
   });
 
+  /// Whether an invoice of this server can carry a zap request: it takes them,
+  /// and names the key that signs the receipts.
+  bool get supportsZaps => allowsNostr && nostrPubkey != null;
+
   /// A field of [json] of the wrong type reads as null, and so does a
   /// `nostrPubkey` that is not a hex pubkey.
   ///

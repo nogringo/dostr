@@ -2,14 +2,24 @@
 /// zap splits.
 ///
 /// ```dart
-/// final zaps = Zaps(
-///   query: query,
-///   subscribe: subscribe,
-///   lnurl: Lnurl(transport: HttpLnurlTransport(http.Client())),
+/// final lnurl = Lnurl(transport: HttpLnurlTransport(http.Client()));
+///
+/// final invoice = await Zaps(lnurl: lnurl).fetchInvoice(
+///   lud16Link: Lnurl.getLud16LinkFromLud16('name@domain.com')!,
+///   amountSats: 21,
+///   signer: signer,
+///   pubkey: pubkey,
+///   relays: relays,
 /// );
-/// final receipts = await zaps
-///     .fetchZappedReceipts(pubkey: pubkey, nostrPubkey: nostrPubkey)
-///     .toList();
+///
+/// final receipts =
+///     await ZapReceipts(
+///           query: query,
+///           subscribe: subscribe,
+///           eventVerifier: const Bip340EventVerifier(),
+///         )
+///         .fetchZappedReceipts(pubkey: pubkey, nostrPubkey: nostrPubkey)
+///         .toList();
 /// ```
 library;
 
@@ -21,6 +31,7 @@ export 'src/lnurl_exception.dart';
 export 'src/lnurl_response.dart';
 export 'src/lnurl_transport.dart';
 export 'src/zap_receipt.dart';
+export 'src/zap_receipts.dart';
 export 'src/zap_request.dart';
 export 'src/zap_split.dart';
 export 'src/zaps.dart';

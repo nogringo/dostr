@@ -372,6 +372,7 @@ void main() {
       expect(response.tag, 'payRequest');
       expect(response.allowsNostr, isTrue);
       expect(response.nostrPubkey, 'a' * 64);
+      expect(response.supportsZaps, isTrue);
     });
 
     test('reads a nostrPubkey that is not a hex pubkey as null', () {

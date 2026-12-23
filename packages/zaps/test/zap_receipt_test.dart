@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_nip01/dostr_nip01.dart';
 import 'package:dostr_zaps/dostr_zaps.dart';
 import 'package:test/test.dart';
@@ -193,11 +194,85 @@ void main() {
       expect(isValid(receipt(description: 'not json')), isFalse);
     });
 
+    test('refuses an event that is not the one of the zap request', () {
+      for (final (name, id) in [('e', 'eventId'), ('a', '30023:pubkey:d')]) {
+        bool isValidFor(List<List<String>> requestTags) => isValid(
+          receipt(
+            description: zapRequest(tags: requestTags),
+            tags: [
+              [name, id],
+            ],
+          ),
+        );
+
+        expect(
+          isValidFor([
+            [name, id],
+          ]),
+          isTrue,
+          reason: name,
+        );
+        expect(
+          isValidFor([
+            [name, 'other'],
+          ]),
+          isFalse,
+          reason: name,
+        );
+        expect(isValidFor([]), isFalse, reason: name);
+      }
+    });
+
+    test('accepts a receipt that leaves out the event', () {
+      final description = zapRequest(
+        tags: [
+          ['e', 'eventId'],
+          ['a', '30023:pubkey:d'],
+        ],
+      );
+      expect(isValid(receipt(description: description)), isTrue);
+    });
+
     test('refuses a zap request to someone else', () {
       expect(
         isValid(receipt(description: zapRequest(to: 'otherPubkey'))),
         isFalse,
       );
+    });
+  });
+
+  group('ZapReceipt.verify', () {
+    final key = Bip340.generateKeyPair();
+
+    Future<bool> verify({String? sig, String nostrPubkey = server}) {
+      final request = Bip340.signEvent(
+        event: ZapRequest(
+          pubkey: key.publicKey,
+          tags: [
+            ['p', recipient],
+          ],
+          content: '',
+        ),
+        privateKey: key.privateKey,
+      ).copyWith(sig: sig);
+      return ZapReceipt.fromEvent(
+        receipt(description: request.toJsonString()),
+      ).verify(
+        eventVerifier: const Bip340EventVerifier(),
+        nostrPubkey: nostrPubkey,
+      );
+    }
+
+    test('accepts a valid receipt whose sender signed', () async {
+      expect(await verify(), isTrue);
+    });
+
+    test('refuses a zap request its sender did not sign', () async {
+      expect(await verify(sig: '0' * 128), isFalse);
+    });
+
+    test('refuses a receipt that is not valid', () async {
+      expect(await verify(nostrPubkey: 'otherPubkey'), isFalse);
     });
   });
 }

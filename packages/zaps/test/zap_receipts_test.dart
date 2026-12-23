@@ -1,0 +1,232 @@
+import 'package:dostr_bip340/dostr_bip340.dart';
+import 'package:dostr_nip01/dostr_nip01.dart';
+import 'package:dostr_zaps/dostr_zaps.dart';
+import 'package:test/test.dart';
+
+import 'mocks/fake_network.dart';
+
+void main() {
+  group('ZapReceipts', () {
+    final key = Bip340.generateKeyPair();
+    late FakeRelays relays;
+    late ZapReceipts zapReceipts;
+
+    setUp(() {
+      relays = FakeRelays();
+      zapReceipts = ZapReceipts(
+        query: relays.query,
+        subscribe: relays.subscribe,
+        eventVerifier: const Bip340EventVerifier(),
+      );
+    });
+
+    const server = 'serverPubkey';
+
+    /// A receipt of [server] for a zap of 2100 sats to [recipient], whose
+    /// invoice is [bolt11]. The zap request is signed unless [sig] is given, and
+    /// has the [tags] of the receipt unless [requestTags] is given.
+    Nip01Event receipt({
+      String pubkey = server,
+      String recipient = 'recipient',
+      String bolt11 = 'lnbc21u1p',
+      String? sig,
+      List<List<String>> tags = const [],
+      List<List<String>>? requestTags,
+    }) => Nip01Event(
+      pubkey: pubkey,
+      kind: ZapReceipt.kKind,
+      tags: [
+        ['p', recipient],
+        ['bolt11', bolt11],
+        [
+          'description',
+          Bip340.signEvent(
+            event: ZapRequest(
+              pubkey: key.publicKey,
+              tags: [
+                ['p', recipient],
+                ['amount', '2100000'],
+                ...requestTags ?? tags,
+              ],
+              content: '',
+            ),
+            privateKey: key.privateKey,
+          ).copyWith(sig: sig).toJsonString(),
+        ],
+        ...tags,
+      ],
+      content: '',
+    );
+
+    test('fetchZappedReceipts asks the receipts the server signed', () async {
+      relays.events.add(
+        receipt(
+          tags: [
+            ['e', 'eventId'],
+          ],
+        ),
+      );
+
+      final receipts = await zapReceipts
+          .fetchZappedReceipts(
+            pubkey: 'recipient',
+            nostrPubkey: server,
+            eventId: 'eventId',
+          )
+          .toList();
+
+      expect(receipts.single.recipient, 'recipient');
+      expect(receipts.single.amountSats, 2100);
+      final query = relays.queries.single;
+      expect(query.filter.kinds, [ZapReceipt.kKind]);
+      expect(query.filter.authors, [server]);
+      expect(query.filter.pTags, ['recipient']);
+      expect(query.filter.eTags, ['eventId']);
+      expect(query.filter.aTags, isNull);
+      expect(query.timeout, const Duration(seconds: 10));
+    });
+
+    test('fetchZappedReceipts drops the receipts that are not valid', () async {
+      relays.events.addAll([
+        receipt(),
+        receipt(pubkey: 'otherServer'),
+        receipt(recipient: 'someoneElse'),
+        receipt(bolt11: 'lnbc1u1p'),
+        receipt(sig: '0' * 128),
+      ]);
+
+      final receipts = await zapReceipts
+          .fetchZappedReceipts(pubkey: 'recipient', nostrPubkey: server)
+          .toList();
+
+      expect(receipts.single.amountMsats, 2100000);
+    });
+
+    test('gives a receipt that several relays hold once', () async {
+      final event = receipt();
+      relays.events.addAll([event, event]);
+
+      final receipts = await zapReceipts
+          .fetchZappedReceipts(pubkey: 'recipient', nostrPubkey: server)
+          .toList();
+
+      expect(receipts, hasLength(1));
+    });
+
+    test('drops a receipt whose zap request is for another event', () async {
+      relays.events.add(
+        receipt(
+          tags: [
+            ['e', 'eventId'],
+          ],
+          requestTags: [
+            ['e', 'otherEventId'],
+          ],
+        ),
+      );
+
+      final receipts = await zapReceipts
+          .fetchZappedReceipts(
+            pubkey: 'recipient',
+            nostrPubkey: server,
+            eventId: 'eventId',
+          )
+          .toList();
+
+      expect(receipts, isEmpty);
+    });
+
+    test('drops a receipt that names what is asked in a second tag', () async {
+      relays.events.addAll([
+        receipt(
+          tags: [
+            ['e', 'otherEventId'],
+            ['e', 'eventId'],
+            ['a', '30023:pubkey:d'],
+          ],
+        ),
+        receipt(
+          tags: [
+            ['e', 'eventId'],
+            ['a', '30023:pubkey:other'],
+            ['a', '30023:pubkey:d'],
+          ],
+        ),
+        receipt(
+          recipient: 'someoneElse',
+          tags: [
+            ['p', 'recipient'],
+            ['e', 'eventId'],
+            ['a', '30023:pubkey:d'],
+          ],
+        ),
+      ]);
+
+      final receipts = await zapReceipts
+          .fetchZappedReceipts(
+            pubkey: 'recipient',
+            nostrPubkey: server,
+            eventId: 'eventId',
+            addressableId: '30023:pubkey:d',
+          )
+          .toList();
+
+      expect(receipts, isEmpty);
+    });
+
+    test('fetchZappedReceipts bounds the receipts', () async {
+      await zapReceipts
+          .fetchZappedReceipts(
+            pubkey: 'recipient',
+            nostrPubkey: server,
+            since: 1,
+            until: 2,
+            limit: 3,
+          )
+          .toList();
+
+      final filter = relays.queries.single.filter;
+      expect((filter.since, filter.until, filter.limit), (1, 2, 3));
+    });
+
+    test('fetchZappedReceipts passes its timeout and addressable id', () async {
+      await zapReceipts
+          .fetchZappedReceipts(
+            pubkey: 'recipient',
+            nostrPubkey: server,
+            addressableId: '30023:pubkey:d',
+            timeout: const Duration(seconds: 3),
+          )
+          .toList();
+
+      final query = relays.queries.single;
+      expect(query.filter.aTags, ['30023:pubkey:d']);
+      expect(query.filter.eTags, isNull);
+      expect(query.timeout, const Duration(seconds: 3));
+    });
+
+    test(
+      'subscribeToZapReceipts streams valid receipts until closed',
+      () async {
+        final subscription = zapReceipts.subscribeToZapReceipts(
+          pubkey: 'recipient',
+          nostrPubkey: server,
+        );
+        final receipts = subscription.receipts.toList();
+
+        relays.push(receipt(pubkey: 'otherServer'));
+        relays.push(receipt(sig: '0' * 128));
+        final event = receipt();
+        relays.push(event);
+        relays.push(event);
+        await subscription.close();
+
+        expect((await receipts).single.pubkey, server);
+        expect(relays.subscriptions.single.kinds, [ZapReceipt.kKind]);
+        expect(relays.subscriptions.single.authors, [server]);
+        expect(relays.subscriptions.single.pTags, ['recipient']);
+        expect(relays.closed, 1);
+      },
+    );
+  });
+}

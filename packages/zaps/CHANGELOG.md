@@ -12,14 +12,20 @@
  - `LnurlResponse` and `InvoiceResponse` are immutable. `LnurlResponse.callback` is never null: `fromJson` throws a `FormatException` without it. `allowsNostr` is a `bool`, and `doesAllowsNostr` is gone.
  - `fetchInvoice` and `getLnurlResponse` throw a `LnurlException` instead of returning null: `LnurlRefusedException` with the reason of the server, `LnurlAmountOutOfRangeException` for an amount outside `minSendable` and `maxSendable`, `LnurlInvoiceAmountException` or `LnurlRequestException`. The methods of `LnurlTransport` throw too.
  - `fetchInvoice` refuses an invoice of another amount than the one asked for.
- - `fetchInvoice` throws an `ArgumentError` for a zap request that is not signed, or whose `amount` is not the one asked for. `InvoiceResponse.isZap` tells whether the invoice carries the zap request, and `nostrPubkey` is null when it does not.
- - `createZapRequest` takes a `lud16Link` for the `lnurl` tag, which `fetchInvoice` sends to the callback too, and an `eventKind` for the `k` tag. `Lnurl.encodeLink` gives the bech32 form of a link.
+ - `Lnurl.fetchInvoice` throws an `ArgumentError` for a zap request that is not signed, or whose `amount` is not the one asked for. `InvoiceResponse.isZap` tells whether the invoice carries the zap request, and `nostrPubkey` is null when it does not.
+ - `createZapRequest` is static, and takes a `lud16Link` for the `lnurl` tag, which `Lnurl.fetchInvoice` sends to the callback too, and an `eventKind` for the `k` tag. `Lnurl.encodeLink` gives the bech32 form of a link.
  - `fetchZappedReceipts` takes `since`, `until` and `limit`, and `ZapReceipt` has an `id` and an `addressableId`.
  - `ZapSplit` reads the `zap` tags of an event and shares an amount between their recipients.
  - A comment too long for the server is no longer cut in the middle of an emoji.
- - `Zaps` takes an `eventVerifier`, and `fetchZappedReceipts` and `subscribeToZapReceipts` drop a receipt whose zap request its sender did not sign. A server could show a zap from anyone.
+ - `ZapReceipts` takes an `eventVerifier`, and `fetchZappedReceipts` and `subscribeToZapReceipts` drop a receipt whose zap request its sender did not sign. A server could show a zap from anyone.
  - `HttpLnurlTransport` gives up after its `timeout`, 10 seconds by default, instead of waiting forever, and refuses an answer larger than its `maxBytes`, 1 MiB by default.
  - A link or a callback without a valid host and port throws a `LnurlRequestException` instead of an `ArgumentError`.
  - `Lnurl.getLud16LinkFromLud16` ignores case and surrounding spaces, and returns null for what is not a lightning address, instead of a broken link.
  - `LnurlResponse.fromJson` reads a `nostrPubkey` that is not a hex pubkey as null, so `isZap` is false for a server that cannot sign receipts.
  - `ZapReceipt.anon` comes from the zap request, where clients put it, instead of the receipt. It is empty for a tag without a value.
+ - `Zaps` only sends zaps, and takes a `lnurl` only. `fetchZappedReceipts` and `subscribeToZapReceipts` are now on `ZapReceipts`, which takes `query`, `subscribe` and `eventVerifier`.
+ - `Zaps.fetchInvoice` makes the zap request instead of taking one: it asks the server for its limits, has the `signer` sign, then fetches the invoice. The `signer` is not asked for an amount the server does not take, nor for a server that does not support zaps, which `LnurlResponse.supportsZaps` tells.
+ - `fetchZappedReceipts` and `subscribeToZapReceipts` give each receipt once. One that two relays held, or that a relay sent again after a reconnection, came out twice.
+ - `ZapReceipt.isValid` refuses a receipt whose event or addressable event is not the one of its zap request. A server could show a zap on another event than the one its sender chose.
+ - `ZapReceipt.verify` checks `isValid` and the signature of the zap request, for apps that ask for the receipts of many events in one request.
+ - `createZapRequest` no longer takes a `pollOption`, whose tag is not in NIP-57.

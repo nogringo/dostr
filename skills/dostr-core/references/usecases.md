@@ -22,7 +22,7 @@ There is no facade: each feature is its own package, built from the parts it nee
 | Gift wrap (NIP-59) | `dostr_nip59` | `GiftWrap` |
 | NIP-05 | `dostr_nip05` | `Nip05Resolver` |
 | Proof of work (NIP-13) | `dostr_nip13` | `Nip13` |
-| Zaps (NIP-57) | `dostr_zaps` | `Zaps` |
+| Zaps (NIP-57) | `dostr_zaps` | `Zaps`, `ZapReceipts` |
 | Negentropy (NIP-77) | `dostr_nip77` | `Nip77` |
 | Blossom files | `dostr_blossom` | `Blossom`, `Files` |
 

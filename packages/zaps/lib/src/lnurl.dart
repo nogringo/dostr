@@ -7,6 +7,7 @@ import 'lnurl_exception.dart';
 import 'lnurl_response.dart';
 import 'lnurl_transport.dart';
 import 'logger.dart';
+import 'sendable_amount.dart';
 import 'zap_request.dart';
 
 /// Talks to LNURL-pay servers (LUD-06) through [LnurlTransport].
@@ -76,15 +77,7 @@ class Lnurl {
         'must be for $amountMsats msats',
       );
     }
-    final LnurlResponse(:minSendable, :maxSendable) = lnurlResponse;
-    if ((minSendable != null && amountMsats < minSendable) ||
-        (maxSendable != null && amountMsats > maxSendable)) {
-      throw LnurlAmountOutOfRangeException(
-        amountMsats,
-        minSendable: minSendable,
-        maxSendable: maxSendable,
-      );
-    }
+    requireSendable(amountMsats, lnurlResponse);
 
     var callback = lnurlResponse.callback;
     callback += callback.contains('?') ? '&' : '?';
@@ -99,7 +92,7 @@ class Lnurl {
           '&comment=${Uri.encodeQueryComponent(_cut(comment, commentAllowed))}';
     }
 
-    final nostrPubkey = lnurlResponse.allowsNostr && zapRequest != null
+    final nostrPubkey = lnurlResponse.supportsZaps && zapRequest != null
         ? lnurlResponse.nostrPubkey
         : null;
     if (nostrPubkey != null) {
