@@ -270,6 +270,10 @@ class DemoLocalizationsFr extends DemoLocalizations {
       'Téléversez d’abord un fichier pour activer le téléchargement.';
 
   @override
+  String get blossomPickedFileUnreadable =>
+      'Le fichier choisi n’a pas pu être lu.';
+
+  @override
   String get blossomNoUploadedFileToDownload =>
       'Aucun fichier n’a encore été téléversé pour le téléchargement.';
 

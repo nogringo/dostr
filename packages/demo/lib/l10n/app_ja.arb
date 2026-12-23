@@ -72,6 +72,7 @@
   "blossomDownloadUploadedFile": "アップロード済みファイルをダウンロード",
   "blossomSavedTo": "保存先: {value}",
   "blossomUploadFirstToEnableDownload": "ダウンロードを有効にするには先にファイルをアップロードしてください。",
+  "blossomPickedFileUnreadable": "選択したファイルを読み取れませんでした。",
   "blossomNoUploadedFileToDownload": "ダウンロードできるアップロード済みファイルがありません。",
   "blossomDownloadedToBrowser": "ブラウザにダウンロードしました",
   "downloadSuccess": "ダウンロード成功",

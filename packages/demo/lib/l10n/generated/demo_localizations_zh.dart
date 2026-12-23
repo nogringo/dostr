@@ -251,6 +251,9 @@ class DemoLocalizationsZh extends DemoLocalizations {
   String get blossomUploadFirstToEnableDownload => '请先上传文件以启用下载。';
 
   @override
+  String get blossomPickedFileUnreadable => '无法读取所选文件。';
+
+  @override
   String get blossomNoUploadedFileToDownload => '当前没有可下载的已上传文件。';
 
   @override

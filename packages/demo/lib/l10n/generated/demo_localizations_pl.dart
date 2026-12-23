@@ -269,6 +269,10 @@ class DemoLocalizationsPl extends DemoLocalizations {
       'Najpierw prześlij plik, aby włączyć pobieranie.';
 
   @override
+  String get blossomPickedFileUnreadable =>
+      'Nie udało się odczytać wybranego pliku.';
+
+  @override
   String get blossomNoUploadedFileToDownload =>
       'Nie ma jeszcze przesłanego pliku do pobrania.';
 

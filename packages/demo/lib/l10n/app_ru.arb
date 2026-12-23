@@ -72,6 +72,7 @@
   "blossomDownloadUploadedFile": "Скачать загруженный файл",
   "blossomSavedTo": "Сохранено в: {value}",
   "blossomUploadFirstToEnableDownload": "Сначала загрузите файл, чтобы включить скачивание.",
+  "blossomPickedFileUnreadable": "Не удалось прочитать выбранный файл.",
   "blossomNoUploadedFileToDownload": "Пока нет загруженного файла для скачивания.",
   "blossomDownloadedToBrowser": "Скачано в браузер",
   "downloadSuccess": "Скачивание завершено",

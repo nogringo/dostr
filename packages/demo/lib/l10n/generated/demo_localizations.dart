@@ -542,6 +542,12 @@ abstract class DemoLocalizations {
   /// **'Upload a file first to enable download.'**
   String get blossomUploadFirstToEnableDownload;
 
+  /// Error when the size of the file picked for an upload cannot be read.
+  ///
+  /// In en, this message translates to:
+  /// **'The picked file could not be read.'**
+  String get blossomPickedFileUnreadable;
+
   /// Error when the download is started before any file was uploaded.
   ///
   /// In en, this message translates to:

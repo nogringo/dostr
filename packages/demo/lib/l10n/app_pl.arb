@@ -72,6 +72,7 @@
   "blossomDownloadUploadedFile": "Pobierz przesłany plik",
   "blossomSavedTo": "Zapisano do: {value}",
   "blossomUploadFirstToEnableDownload": "Najpierw prześlij plik, aby włączyć pobieranie.",
+  "blossomPickedFileUnreadable": "Nie udało się odczytać wybranego pliku.",
   "blossomNoUploadedFileToDownload": "Nie ma jeszcze przesłanego pliku do pobrania.",
   "blossomDownloadedToBrowser": "Pobrano do przeglądarki",
   "downloadSuccess": "Pobieranie zakończone",

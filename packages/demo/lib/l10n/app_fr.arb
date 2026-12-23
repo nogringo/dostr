@@ -72,6 +72,7 @@
   "blossomDownloadUploadedFile": "Télécharger le fichier téléversé",
   "blossomSavedTo": "Enregistré dans : {value}",
   "blossomUploadFirstToEnableDownload": "Téléversez d’abord un fichier pour activer le téléchargement.",
+  "blossomPickedFileUnreadable": "Le fichier choisi n’a pas pu être lu.",
   "blossomNoUploadedFileToDownload": "Aucun fichier n’a encore été téléversé pour le téléchargement.",
   "blossomDownloadedToBrowser": "Téléchargé dans le navigateur",
   "downloadSuccess": "Téléchargement réussi",

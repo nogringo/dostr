@@ -72,6 +72,7 @@
   "blossomDownloadUploadedFile": "下载已上传文件",
   "blossomSavedTo": "已保存到：{value}",
   "blossomUploadFirstToEnableDownload": "请先上传文件以启用下载。",
+  "blossomPickedFileUnreadable": "无法读取所选文件。",
   "blossomNoUploadedFileToDownload": "当前没有可下载的已上传文件。",
   "blossomDownloadedToBrowser": "已下载到浏览器",
   "downloadSuccess": "下载成功",

@@ -312,6 +312,10 @@
   "@blossomUploadFirstToEnableDownload": {
     "description": "Hint under the download button while nothing has been uploaded."
   },
+  "blossomPickedFileUnreadable": "The picked file could not be read.",
+  "@blossomPickedFileUnreadable": {
+    "description": "Error when the size of the file picked for an upload cannot be read."
+  },
   "blossomNoUploadedFileToDownload": "No file uploaded yet to download.",
   "@blossomNoUploadedFileToDownload": {
     "description": "Error when the download is started before any file was uploaded."

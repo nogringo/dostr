@@ -255,6 +255,9 @@ class DemoLocalizationsJa extends DemoLocalizations {
       'ダウンロードを有効にするには先にファイルをアップロードしてください。';
 
   @override
+  String get blossomPickedFileUnreadable => '選択したファイルを読み取れませんでした。';
+
+  @override
   String get blossomNoUploadedFileToDownload => 'ダウンロードできるアップロード済みファイルがありません。';
 
   @override

@@ -267,6 +267,10 @@ class DemoLocalizationsEn extends DemoLocalizations {
       'Upload a file first to enable download.';
 
   @override
+  String get blossomPickedFileUnreadable =>
+      'The picked file could not be read.';
+
+  @override
   String get blossomNoUploadedFileToDownload =>
       'No file uploaded yet to download.';
 

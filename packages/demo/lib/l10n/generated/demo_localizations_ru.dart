@@ -270,6 +270,10 @@ class DemoLocalizationsRu extends DemoLocalizations {
       'Сначала загрузите файл, чтобы включить скачивание.';
 
   @override
+  String get blossomPickedFileUnreadable =>
+      'Не удалось прочитать выбранный файл.';
+
+  @override
   String get blossomNoUploadedFileToDownload =>
       'Пока нет загруженного файла для скачивания.';
 

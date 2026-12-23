@@ -72,6 +72,7 @@
   "blossomDownloadUploadedFile": "Scarica il file caricato",
   "blossomSavedTo": "Salvato in: {value}",
   "blossomUploadFirstToEnableDownload": "Carica prima un file per abilitare il download.",
+  "blossomPickedFileUnreadable": "Impossibile leggere il file selezionato.",
   "blossomNoUploadedFileToDownload": "Nessun file caricato da scaricare.",
   "blossomDownloadedToBrowser": "Scaricato nel browser",
   "downloadSuccess": "Download riuscito",

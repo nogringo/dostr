@@ -267,6 +267,10 @@ class DemoLocalizationsIt extends DemoLocalizations {
       'Carica prima un file per abilitare il download.';
 
   @override
+  String get blossomPickedFileUnreadable =>
+      'Impossibile leggere il file selezionato.';
+
+  @override
   String get blossomNoUploadedFileToDownload =>
       'Nessun file caricato da scaricare.';
 

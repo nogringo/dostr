@@ -154,14 +154,27 @@ class _BlossomMediaPageState extends State<BlossomMediaPage> {
 
     try {
       const serverUrls = ["https://nostr.download", "https://cdn.hzrd149.com"];
-      // a browser has no file paths: the picked file is read as a stream there
-      final upload = filePath == null
-          ? _files.uploadFromStream(
-              openRead: file.readAsByteStream,
-              contentLength: await file.length(),
-              serverUrls: serverUrls,
-            )
-          : _files.uploadFromFile(filePath: filePath, serverUrls: serverUrls);
+      final BlobUpload upload;
+      if (filePath != null) {
+        upload = _files.uploadFromFile(
+          filePath: filePath,
+          serverUrls: serverUrls,
+        );
+      } else {
+        // a browser has no file paths: the picked file is read as a stream there
+        final contentLength = await file.length();
+        if (contentLength == null) {
+          setState(() {
+            _uploadError = context.l10n.blossomPickedFileUnreadable;
+          });
+          return;
+        }
+        upload = _files.uploadFromStream(
+          openRead: file.readAsByteStream,
+          contentLength: contentLength,
+          serverUrls: serverUrls,
+        );
+      }
 
       await for (final progress in upload.progress) {
         setState(() {
