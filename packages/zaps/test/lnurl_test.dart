@@ -8,14 +8,14 @@ import 'package:test/test.dart';
 
 void main() {
   group('Lnurl', () {
-    test('getLud16LinkFromLud16 returns correct URL', () {
+    test('linkFromLud16 returns correct URL', () {
       expect(
-        Lnurl.getLud16LinkFromLud16('name@domain.com'),
+        Lnurl.linkFromLud16('name@domain.com'),
         'https://domain.com/.well-known/lnurlp/name',
       );
     });
 
-    test('getLud16LinkFromLud16 returns null for invalid input', () {
+    test('linkFromLud16 returns null for invalid input', () {
       for (final lud16 in [
         'invalid',
         '',
@@ -28,13 +28,13 @@ void main() {
         'name@domain.com/path',
         'name@domain.com:99999',
       ]) {
-        expect(Lnurl.getLud16LinkFromLud16(lud16), isNull, reason: lud16);
+        expect(Lnurl.linkFromLud16(lud16), isNull, reason: lud16);
       }
     });
 
-    test('getLud16LinkFromLud16 ignores case and surrounding spaces', () {
+    test('linkFromLud16 ignores case and surrounding spaces', () {
       expect(
-        Lnurl.getLud16LinkFromLud16(' Na-m_e.1+Tag@Sub.Domain.com\n'),
+        Lnurl.linkFromLud16(' Na-m_e.1+Tag@Sub.Domain.com\n'),
         'https://sub.domain.com/.well-known/lnurlp/na-m_e.1+tag',
       );
     });
@@ -134,6 +134,20 @@ void main() {
         }
       });
 
+      test('a LnurlRequestException that tells the error status', () {
+        // getalby.com answers an unknown user this way
+        expect(
+          answer(http.Response('{"status":404,"error":"Not Found"}', 404)),
+          throwsA(
+            isA<LnurlRequestException>().having(
+              (e) => '${e.cause}',
+              'cause',
+              contains('status 404'),
+            ),
+          ),
+        );
+      });
+
       test('a LnurlRequestException for an answer past maxBytes', () async {
         const body = '{"callback":"https://domain.com/callback"}';
         Future<LnurlResponse> read(int maxBytes) => Lnurl(
@@ -205,6 +219,36 @@ void main() {
         expect(answer(http.Response(body, 404)), refused);
       });
     });
+  });
+
+  test('Lnurl reads the errors of any transport', () async {
+    final transport = _FakeTransport({
+      'https://domain.com/refused': (
+        statusCode: 200,
+        body: '{"status":"ERROR","reason":"no user"}',
+      ),
+    });
+    final lnurl = Lnurl(transport: transport);
+
+    // asked over https whatever the link says
+    await expectLater(
+      lnurl.getLnurlResponse('http://domain.com/refused'),
+      throwsA(
+        isA<LnurlRefusedException>().having(
+          (e) => e.reason,
+          'reason',
+          'no user',
+        ),
+      ),
+    );
+    await expectLater(
+      lnurl.getLnurlResponse('https://domain.com/offline'),
+      throwsA(
+        isA<LnurlRequestException>()
+            .having((e) => e.host, 'host', 'domain.com')
+            .having((e) => e.cause, 'cause', transport.offline),
+      ),
+    );
   });
 
   group('Lnurl.fetchInvoice', () {
@@ -415,4 +459,15 @@ void main() {
       );
     });
   });
+}
+
+class _FakeTransport implements LnurlTransport {
+  final Map<String, ({int statusCode, String body})> answers;
+  final offline = Exception('offline');
+
+  _FakeTransport(this.answers);
+
+  @override
+  Future<({int statusCode, String body})> get(Uri url) async =>
+      answers['$url'] ?? (throw offline);
 }

@@ -10,7 +10,10 @@ import 'logger.dart';
 import 'sendable_amount.dart';
 import 'zap_request.dart';
 
-/// Talks to LNURL-pay servers (LUD-06) through [LnurlTransport].
+/// Talks to LNURL-pay servers (LUD-06) through a [LnurlTransport].
+///
+/// A link is the https url of such a server, and a lnurl its bech32 form
+/// (LUD-01), which [encodeLink] gives.
 class Lnurl {
   final LnurlTransport _transport;
 
@@ -22,7 +25,7 @@ class Lnurl {
   /// Case and surrounding spaces do not count. Null when [lud16] is not a
   /// lightning address: the name holds only `a-z0-9-_.+`, as LUD-16 allows, and
   /// the domain is a host name with at least one dot.
-  static String? getLud16LinkFromLud16(String lud16) {
+  static String? linkFromLud16(String lud16) {
     final match = _lightningAddress.firstMatch(lud16.trim().toLowerCase());
     if (match == null) return null;
     return 'https://${match[2]}/.well-known/lnurlp/${match[1]}';
@@ -44,7 +47,7 @@ class Lnurl {
   /// [LnurlRequestException] when it cannot be reached or does not answer as a
   /// LNURL-pay server.
   Future<LnurlResponse> getLnurlResponse(String link) =>
-      _transport.requestLnurlResponse(link);
+      _ask(link, LnurlResponse.fromJson);
 
   /// The invoice of [amountSats] that the callback of [lnurlResponse] issues.
   ///
@@ -105,14 +108,13 @@ class Lnurl {
 
     logger.fine(() => 'getInvoice callback $callback');
 
-    final response = await _transport.fetchInvoice(callback);
-    final invoice = response['pr'];
-    if (invoice is! String) {
-      throw LnurlRequestException(
-        Uri.tryParse(callback)?.host ?? '',
-        const FormatException('no invoice in the answer'),
-      );
-    }
+    final invoice = await _ask(
+      callback,
+      (json) => switch (json['pr']) {
+        final String pr => pr,
+        _ => throw const FormatException('no invoice in the answer'),
+      },
+    );
     final actualMsats = bolt11AmountMsats(invoice);
     if (actualMsats != amountMsats) {
       throw LnurlInvoiceAmountException(
@@ -125,6 +127,50 @@ class Lnurl {
       amountSats: amountSats,
       nostrPubkey: nostrPubkey,
     );
+  }
+
+  /// What [read] makes of the answer of the server at [link].
+  Future<T> _ask<T>(String link, T Function(Map<String, dynamic>) read) async {
+    try {
+      final (:statusCode, :body) = await _transport.get(_httpsUrl(link));
+      final json = _jsonOf(body);
+      // servers send this with a 200 as well as with an error status
+      if (json case {'status': 'ERROR'}) {
+        throw LnurlRefusedException(switch (json['reason']) {
+          final String reason => reason,
+          _ => '',
+        });
+      }
+      if (statusCode < 200 || statusCode >= 300) {
+        throw Exception('status $statusCode');
+      }
+      if (json == null) throw const FormatException('not a JSON object');
+      return read(json);
+    } on LnurlException {
+      rethrow;
+    } on Exception catch (e) {
+      throw LnurlRequestException(Uri.tryParse(link)?.host ?? '', e);
+    }
+  }
+
+  static Map<String, dynamic>? _jsonOf(String body) {
+    try {
+      return switch (jsonDecode(body)) {
+        final Map<String, dynamic> json => json,
+        _ => null,
+      };
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static Uri _httpsUrl(String link) {
+    final url = Uri.parse(link).replace(scheme: 'https');
+    // http clients throw an ArgumentError for these
+    if (url.host.isEmpty || url.port > 65535) {
+      throw FormatException('no valid host and port in the link', link);
+    }
+    return url;
   }
 
   /// The first [length] UTF-16 units of [text], one less rather than half a

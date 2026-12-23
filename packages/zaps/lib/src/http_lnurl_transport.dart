@@ -3,17 +3,14 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
-import 'lnurl_exception.dart';
-import 'lnurl_response.dart';
 import 'lnurl_transport.dart';
 
-/// A [LnurlTransport] that sends its requests over HTTPS with [client].
+/// A [LnurlTransport] that sends its requests with [client].
 class HttpLnurlTransport implements LnurlTransport {
   final http.Client client;
 
   /// how long to wait for an answer, even from a [client] that cannot abort a
-  /// request. Past it, the [LnurlRequestException] has a [TimeoutException] as
-  /// its cause
+  /// request. Past it, [get] throws a [TimeoutException]
   final Duration timeout;
 
   /// the largest answer read, in bytes
@@ -26,43 +23,12 @@ class HttpLnurlTransport implements LnurlTransport {
   });
 
   @override
-  Future<LnurlResponse> requestLnurlResponse(String lnurl) =>
-      _get(lnurl, LnurlResponse.fromJson);
-
-  @override
-  Future<Map<String, dynamic>> fetchInvoice(String callbacklink) =>
-      _get(callbacklink, (json) => json);
-
-  Future<T> _get<T>(String url, T Function(Map<String, dynamic>) read) async {
-    try {
-      final response = await _send(_httpsUrl(url));
-      final json = _jsonOf(response);
-      // servers send this with a 200 as well as with an error status
-      if (json case {'status': 'ERROR'}) {
-        throw LnurlRefusedException(switch (json['reason']) {
-          final String reason => reason,
-          _ => '',
-        });
-      }
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw http.ClientException('status ${response.statusCode}');
-      }
-      if (json == null) throw const FormatException('not a JSON object');
-      return read(json);
-    } on LnurlException {
-      rethrow;
-    } on Exception catch (e) {
-      throw LnurlRequestException(Uri.tryParse(url)?.host ?? '', e);
-    }
-  }
-
-  static Uri _httpsUrl(String link) {
-    final url = Uri.parse(link).replace(scheme: 'https');
-    // http clients throw an ArgumentError for these
-    if (url.host.isEmpty || url.port > 65535) {
-      throw FormatException('no valid host and port in the link', link);
-    }
-    return url;
+  Future<({int statusCode, String body})> get(Uri url) async {
+    final response = await _send(url);
+    return (
+      statusCode: response.statusCode,
+      body: utf8.decode(response.bodyBytes, allowMalformed: true),
+    );
   }
 
   Future<http.Response> _send(Uri url) async {
@@ -99,16 +65,5 @@ class HttpLnurlTransport implements LnurlTransport {
       await http.ByteStream(body).toBytes(),
       response.statusCode,
     );
-  }
-
-  static Map<String, dynamic>? _jsonOf(http.Response response) {
-    try {
-      return switch (jsonDecode(utf8.decode(response.bodyBytes))) {
-        final Map<String, dynamic> json => json,
-        _ => null,
-      };
-    } on FormatException {
-      return null;
-    }
   }
 }

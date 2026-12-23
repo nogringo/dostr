@@ -1,15 +1,8 @@
-import 'lnurl_exception.dart';
-import 'lnurl_response.dart';
-
-/// Reaches the LNURL-pay servers for `Lnurl`.
-///
-/// Both methods throw a [LnurlRefusedException] when the server answers with
-/// an error, and a [LnurlRequestException] when it cannot be reached or does
-/// not answer as expected.
-abstract class LnurlTransport {
-  /// What the LNURL-pay server at [lnurl] answers.
-  Future<LnurlResponse> requestLnurlResponse(String lnurl);
-
-  /// The JSON object that [callbacklink] answers.
-  Future<Map<String, dynamic>> fetchInvoice(String callbacklink);
+/// Sends the requests of `Lnurl` to the LNURL servers.
+abstract interface class LnurlTransport {
+  /// The status and the body, decoded from UTF-8, that a GET of [url] answers.
+  /// `Lnurl` reads them, errors included.
+  ///
+  /// Throws an [Exception] when there is no answer, or when it takes too long.
+  Future<({int statusCode, String body})> get(Uri url);
 }

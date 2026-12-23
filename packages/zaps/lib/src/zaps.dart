@@ -4,6 +4,7 @@ import 'package:dostr_signer/dostr_signer.dart';
 import 'invoice_response.dart';
 import 'lnurl.dart';
 import 'lnurl_exception.dart';
+import 'lnurl_response.dart';
 import 'sendable_amount.dart';
 import 'zap_request.dart';
 
@@ -24,7 +25,9 @@ class Zaps {
   /// [InvoiceResponse.isZap] tells which. [comment] also goes to a server that
   /// takes comments (LUD-12), cut to the length it takes.
   ///
-  /// The server is asked for its limits before [signer] is asked to sign.
+  /// The server is asked for its limits before [signer] is asked to sign, unless
+  /// [lnurlResponse] gives them: what [Lnurl.getLnurlResponse] returned for
+  /// [lud16Link], when the app has it already.
   /// Throws an [ArgumentError] when [amountSats] is negative or [relays] is
   /// empty, and a [LnurlException] when there is no invoice to pay, as
   /// [Lnurl.getLnurlResponse] and [Lnurl.fetchInvoice] do. What [signer] throws
@@ -39,10 +42,11 @@ class Zaps {
     String? addressableId,
     int? eventKind,
     String? comment,
+    LnurlResponse? lnurlResponse,
   }) async {
     RangeError.checkNotNegative(amountSats, 'amountSats');
     _requireRelays(relays);
-    final server = await _lnurl.getLnurlResponse(lud16Link);
+    final server = lnurlResponse ?? await _lnurl.getLnurlResponse(lud16Link);
     requireSendable(amountSats * 1000, server);
     return _lnurl.fetchInvoice(
       lnurlResponse: server,

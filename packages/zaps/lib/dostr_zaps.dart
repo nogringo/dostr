@@ -5,7 +5,7 @@
 /// final lnurl = Lnurl(transport: HttpLnurlTransport(http.Client()));
 ///
 /// final invoice = await Zaps(lnurl: lnurl).fetchInvoice(
-///   lud16Link: Lnurl.getLud16LinkFromLud16('name@domain.com')!,
+///   lud16Link: Lnurl.linkFromLud16('name@domain.com')!,
 ///   amountSats: 21,
 ///   signer: signer,
 ///   pubkey: pubkey,

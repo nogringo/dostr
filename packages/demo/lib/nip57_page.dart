@@ -94,7 +94,7 @@ class _Nip57PageState extends State<Nip57Page> {
       nip65Fetcher.fetch(pubkey),
     ).wait;
     final lud16 = metadata?.lud16?.trim() ?? '';
-    final lud16Link = Lnurl.getLud16LinkFromLud16(lud16);
+    final lud16Link = Lnurl.linkFromLud16(lud16);
     if (lud16Link == null) {
       throw const FormatException('This account has no lightning address');
     }
@@ -168,6 +168,7 @@ class _Nip57PageState extends State<Nip57Page> {
         pubkey: recipient.pubkey,
         relays: recipient.relays,
         comment: _commentController.text.trim(),
+        lnurlResponse: recipient.server,
       );
       if (mounted) setState(() => _invoice = invoice);
     } catch (e) {

@@ -13,7 +13,7 @@ import 'package:http/http.dart' as http;
 Future<void> main(List<String> args) async {
   final relay = RelayUrl.parse(args[0]);
   final recipient = args[1];
-  final lud16Link = Lnurl.getLud16LinkFromLud16(args[2])!;
+  final lud16Link = Lnurl.linkFromLud16(args[2])!;
   final lnurl = Lnurl(transport: HttpLnurlTransport(http.Client()));
   final relayManager = RelayManager(
     nostrTransportFactory: webSocketTransportFactory(),
@@ -65,7 +65,8 @@ Future<void> run(
   String recipient,
   RelayUrl relay,
 ) async {
-  final nostrPubkey = (await lnurl.getLnurlResponse(lud16Link)).nostrPubkey;
+  final server = await lnurl.getLnurlResponse(lud16Link);
+  final nostrPubkey = server.nostrPubkey;
   if (nostrPubkey == null) {
     print('the recipient does not take zaps');
   } else {
@@ -90,6 +91,7 @@ Future<void> run(
     signer: Bip340Signer(key.privateKey),
     pubkey: recipient,
     relays: [relay],
+    lnurlResponse: server,
   );
   print('${invoice.isZap ? 'zap' : 'plain'} invoice: ${invoice.invoice}');
   if (!invoice.isZap) return;

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_nip01/dostr_nip01.dart';
 import 'package:dostr_zaps/dostr_zaps.dart';
@@ -10,8 +12,10 @@ void main() {
     final key = Bip340.generateKeyPair();
     late FakeRelays relays;
     late ZapReceipts zapReceipts;
+    late int requests;
 
     setUp(() {
+      requests = 0;
       relays = FakeRelays();
       zapReceipts = ZapReceipts(
         query: relays.query,
@@ -23,8 +27,8 @@ void main() {
     const server = 'serverPubkey';
 
     /// A receipt of [server] for a zap of 2100 sats to [recipient], whose
-    /// invoice is [bolt11]. The zap request is signed unless [sig] is given, and
-    /// has the [tags] of the receipt unless [requestTags] is given.
+    /// invoice is [bolt11]. The zap request is a new one, signed unless [sig] is
+    /// given, and has the [tags] of the receipt unless [requestTags] is given.
     Nip01Event receipt({
       String pubkey = server,
       String recipient = 'recipient',
@@ -48,7 +52,7 @@ void main() {
                 ['amount', '2100000'],
                 ...requestTags ?? tags,
               ],
-              content: '',
+              content: '${requests++}',
             ),
             privateKey: key.privateKey,
           ).copyWith(sig: sig).toJsonString(),
@@ -113,18 +117,40 @@ void main() {
       expect(receipts, hasLength(1));
     });
 
-    test('gives one receipt per invoice', () async {
-      final invalid = receipt(sig: '0' * 128);
+    test('gives one receipt per zap request', () async {
       final first = receipt();
-      final republished = first.copyWith(createdAt: first.createdAt + 1);
-      final otherInvoice = receipt(bolt11: 'lnbc21u1q');
-      final events = [invalid, first, republished, otherInvoice];
+      Nip01Event again({String? bolt11, String? sig}) => first.copyWith(
+        tags: [
+          for (final tag in first.tags)
+            if (tag[0] == 'bolt11' && bolt11 != null)
+              ['bolt11', bolt11]
+            else if (tag[0] == 'description' && sig != null)
+              [
+                'description',
+                Nip01Event.tryFromJson(
+                  jsonDecode(tag[1]),
+                )!.copyWith(sig: sig).toJsonString(),
+              ]
+            else
+              tag,
+        ],
+        createdAt: first.createdAt + 1,
+      );
+      final otherRequest = receipt();
+      final events = [
+        again(sig: '0' * 128),
+        first,
+        again(),
+        again(bolt11: 'lnbc21u1q'),
+        otherRequest,
+      ];
+      expect(events.map((event) => event.id).toSet(), hasLength(5));
       relays.events.addAll(events);
 
       final receipts = await zapReceipts
           .fetchZappedReceipts(pubkey: 'recipient', nostrPubkey: server)
           .toList();
-      expect(receipts.map((r) => r.id), [first.id, otherInvoice.id]);
+      expect(receipts.map((r) => r.id), [first.id, otherRequest.id]);
 
       final live = zapReceipts.subscribeToZapReceipts(
         pubkey: 'recipient',
@@ -133,7 +159,7 @@ void main() {
       final received = live.receipts.toList();
       events.forEach(relays.push);
       await live.close();
-      expect((await received).map((r) => r.id), [first.id, otherInvoice.id]);
+      expect((await received).map((r) => r.id), [first.id, otherRequest.id]);
     });
 
     test('drops a receipt whose zap request is for another event', () async {

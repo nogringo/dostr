@@ -25,7 +25,8 @@ final class ZapReceipt {
   /// the paid invoice, from the `bolt11` tag
   final String? bolt11;
 
-  /// the amount of [bolt11], in millisats
+  /// The amount of [bolt11], in millisats. Without an `amount` tag in
+  /// [zapRequest], only the server vouches for it.
   final int? amountMsats;
 
   /// the preimage of [bolt11], which proves nothing (NIP-57)

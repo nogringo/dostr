@@ -9,18 +9,19 @@ import 'zap_receipt.dart';
 /// The events relays hold for [filter], as they arrive, each with a verified
 /// signature, as `RelayReqs` of `dostr_core` gives them. The stream ends once
 /// the relays are done or [timeout] runs out.
-typedef ZapsQuery =
+typedef ZapReceiptEventsQuery =
     Stream<Nip01Event> Function(Filter filter, {required Duration timeout});
 
 /// A live subscription: the [events] it receives, each with a verified
 /// signature, and [close] to end it.
-typedef ZapsSubscription = ({
+typedef ZapReceiptEventsSubscription = ({
   Stream<Nip01Event> events,
   Future<void> Function() close,
 });
 
 /// Opens a live subscription to [filter].
-typedef ZapsSubscribe = ZapsSubscription Function(Filter filter);
+typedef ZapReceiptEventsSubscribe =
+    ZapReceiptEventsSubscription Function(Filter filter);
 
 /// A live subscription to zap receipts: the valid [receipts] it receives, and
 /// [close] to end it.
@@ -31,8 +32,8 @@ typedef ZapReceiptsSubscription = ({
 
 /// Reads the NIP-57 zap receipts of a recipient.
 class ZapReceipts {
-  final ZapsQuery? _query;
-  final ZapsSubscribe? _subscribe;
+  final ZapReceiptEventsQuery? _query;
+  final ZapReceiptEventsSubscribe? _subscribe;
   final EventVerifier _eventVerifier;
 
   /// [query] answers [fetchZappedReceipts] and [subscribe]
@@ -41,16 +42,16 @@ class ZapReceipts {
   /// [eventVerifier] checks that the sender of a zap signed the zap request its
   /// receipt carries.
   ZapReceipts({
-    ZapsQuery? query,
-    ZapsSubscribe? subscribe,
+    ZapReceiptEventsQuery? query,
+    ZapReceiptEventsSubscribe? subscribe,
     required EventVerifier eventVerifier,
   }) : _query = query,
        _subscribe = subscribe,
        _eventVerifier = eventVerifier;
 
-  /// The valid receipts of the zaps to [pubkey], as they arrive, one per
-  /// invoice: some servers publish several. The stream ends once the relays are
-  /// done or [timeout] runs out.
+  /// The valid receipts of the zaps to [pubkey], as they arrive, one per zap
+  /// request: a server could otherwise make many zaps out of the one its sender
+  /// signed. The stream ends once the relays are done or [timeout] runs out.
   ///
   /// [nostrPubkey] is the `nostrPubkey` of the recipient's LNURL server, from
   /// its [LnurlResponse]. Only receipts it signed are asked for, and only
@@ -186,7 +187,7 @@ class ZapReceipts {
       })
       // after the checks, so that an invalid receipt does not hide a valid one
       .distinctUnique(
-        equals: (a, b) => a.bolt11 == b.bolt11,
-        hashCode: (receipt) => receipt.bolt11.hashCode,
+        equals: (a, b) => a.zapRequest?.id == b.zapRequest?.id,
+        hashCode: (receipt) => receipt.zapRequest?.id.hashCode ?? 0,
       );
 }

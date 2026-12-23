@@ -36,6 +36,7 @@ void main() {
       int amountSats = 21,
       String? comment,
       List<RelayUrl>? relays,
+      LnurlResponse? lnurlResponse,
     }) =>
         Zaps(
           lnurl: Lnurl(
@@ -68,6 +69,7 @@ void main() {
           addressableId: '30023:pubkey:d',
           eventKind: 30023,
           comment: comment,
+          lnurlResponse: lnurlResponse,
         );
 
     test('gives an invoice that carries a signed zap request', () async {
@@ -136,6 +138,26 @@ void main() {
 
       expect(linkRequests, 0);
       expect(signer.signed, 0);
+    });
+
+    test('asks the server only for the invoice given its answer', () async {
+      LnurlResponse answer({int? minSendable}) => LnurlResponse(
+        callback: 'https://domain.com/given',
+        allowsNostr: true,
+        nostrPubkey: nostrPubkey,
+        minSendable: minSendable,
+      );
+
+      final invoice = await fetch(lnurlResponse: answer());
+      expect(invoice.isZap, isTrue);
+      expect(callbacks.single.path, '/given');
+
+      await expectLater(
+        fetch(lnurlResponse: answer(minSendable: 21001)),
+        throwsA(isA<LnurlAmountOutOfRangeException>()),
+      );
+      expect(signer.signed, 1);
+      expect(linkRequests, 0);
     });
 
     test('asks no invoice to a server that is not LNURL-pay', () async {

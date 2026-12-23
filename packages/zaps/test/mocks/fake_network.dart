@@ -20,7 +20,7 @@ class FakeRelays {
     }
   }
 
-  ZapsSubscription subscribe(Filter filter) {
+  ZapReceiptEventsSubscription subscribe(Filter filter) {
     subscriptions.add(filter);
     final controller = StreamController<Nip01Event>();
     _live.add(controller);

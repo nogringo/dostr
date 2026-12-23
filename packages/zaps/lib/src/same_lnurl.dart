@@ -11,7 +11,7 @@ bool isSameLnurl(String a, String b) => _linkOf(a) == _linkOf(b);
 String _linkOf(String lnurl) {
   final link = switch (decodeBech32('lnurl', lnurl)) {
     final bytes? => utf8.decode(bytes, allowMalformed: true),
-    null => Lnurl.getLud16LinkFromLud16(lnurl) ?? lnurl,
+    null => Lnurl.linkFromLud16(lnurl) ?? lnurl,
   };
   return link.toLowerCase();
 }
