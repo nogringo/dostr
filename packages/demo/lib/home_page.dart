@@ -176,6 +176,12 @@ class _HomePageState extends State<HomePage> {
           ),
           const SizedBox(height: 8),
           _NavCard(
+            icon: Icons.bolt,
+            title: 'NIP-57 Zaps',
+            onTap: () => context.push('/nip57'),
+          ),
+          const SizedBox(height: 8),
+          _NavCard(
             icon: Icons.sync,
             title: 'NIP-77 Sync',
             onTap: () => context.push('/nip77'),

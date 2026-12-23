@@ -5,9 +5,11 @@ import 'package:dostr_flutter/dostr_flutter.dart';
 import 'package:dostr_flutter/l10n/app_localizations.dart' as dostr_flutter;
 import 'package:dostr_nip77/dostr_nip77.dart';
 import 'package:dostr_rust_verifier/dostr_rust_verifier.dart';
+import 'package:dostr_zaps/dostr_zaps.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
@@ -18,12 +20,14 @@ import 'local_events.dart';
 import 'router.dart';
 
 late RelayManager relayManager;
+late EventVerifier eventVerifier;
 late RelayReqs relayReqs;
 late RelayPublishes relayPublishes;
 late Accounts accounts;
 late Nip65Fetcher nip65Fetcher;
 late DostrFlutter dostrFlutter;
 late Nip77 nip77;
+late Lnurl lnurl;
 
 /// the events this session fetched, which NIP-77 compares with a relay's
 final localEvents = LocalEvents();
@@ -45,9 +49,10 @@ Future<void> main() async {
     nostrTransportFactory: webSocketTransportFactory(),
     accounts: accounts,
   );
+  eventVerifier = kIsWeb ? const WebEventVerifier() : RustEventVerifier();
   relayReqs = RelayReqs(
     relayManager: relayManager,
-    eventVerifier: kIsWeb ? const WebEventVerifier() : RustEventVerifier(),
+    eventVerifier: eventVerifier,
   );
   relayPublishes = RelayPublishes(relayManager: relayManager);
   nip65Fetcher = Nip65Fetcher(reqs: relayReqs);
@@ -55,6 +60,7 @@ Future<void> main() async {
     relayManager: relayManager,
     loadEventIds: localEvents.loadEventIds,
   );
+  lnurl = Lnurl(transport: HttpLnurlTransport(http.Client()));
 
   // The default data protection keychain needs an entitlement ad-hoc signing can't grant.
   // Without it every app shares one keychain, so the accountName keeps ours apart.

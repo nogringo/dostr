@@ -7,6 +7,7 @@ import 'home_page.dart';
 import 'l10n/app_localizations_context.dart';
 import 'main.dart';
 import 'nip49_page.dart';
+import 'nip57_page.dart';
 import 'nip77_page.dart';
 import 'profile_page.dart';
 import 'relays_page.dart';
@@ -52,6 +53,7 @@ final appRouter = GoRouter(
       builder: (context, state) => const WidgetsDemoPage(),
     ),
     GoRoute(path: '/nip49', builder: (context, state) => const Nip49Page()),
+    GoRoute(path: '/nip57', builder: (context, state) => const Nip57Page()),
     GoRoute(path: '/nip77', builder: (context, state) => const Nip77Page()),
   ],
 );
