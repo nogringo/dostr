@@ -254,6 +254,179 @@ void main() {
       expect(query.timeout, const Duration(seconds: 3));
     });
 
+    group('fetchZappedReceiptsOfEvents', () {
+      const alice = ZapRecipient(pubkey: 'alice', nostrPubkey: server);
+      const malloryOnSameServer = ZapRecipient(
+        pubkey: 'mallory',
+        nostrPubkey: server,
+      );
+      const mallory = ZapRecipient(
+        pubkey: 'mallory',
+        nostrPubkey: 'malloryServer',
+      );
+
+      Nip01Event zapOf(
+        String eventId, {
+        required String to,
+        String from = server,
+        List<List<String>> requestTags = const [],
+      }) => receipt(
+        pubkey: from,
+        recipient: to,
+        tags: [
+          ['e', eventId],
+        ],
+        requestTags: [
+          ['e', eventId],
+          ...requestTags,
+        ],
+      );
+
+      Future<List<(String?, String?)>> fetch(
+        Map<String, List<ZapRecipient>> recipients,
+      ) => zapReceipts
+          .fetchZappedReceiptsOfEvents(recipients: recipients)
+          .map((receipt) => (receipt.eventId, receipt.recipient))
+          .toList();
+
+      test('asks for the receipts of all the events at once', () async {
+        relays.events.addAll([
+          zapOf('note1', to: 'alice'),
+          zapOf('note2', to: 'mallory', from: 'malloryServer'),
+          zapOf('note3', to: 'alice'),
+        ]);
+
+        final receipts = await zapReceipts
+            .fetchZappedReceiptsOfEvents(
+              recipients: {
+                'note1': [alice],
+                'note2': [mallory],
+                'note3': [alice],
+                'withoutRecipient': [],
+              },
+              since: 0,
+              until: 1 << 40,
+              limit: 3,
+              timeout: const Duration(seconds: 3),
+            )
+            .toList();
+
+        expect(receipts.map((r) => r.eventId), ['note1', 'note2', 'note3']);
+        final (:filter, :timeout) = relays.queries.single;
+        expect(filter.kinds, [ZapReceipt.kKind]);
+        expect(filter.authors, [server, 'malloryServer']);
+        expect(filter.pTags, ['alice', 'mallory']);
+        expect(filter.eTags, ['note1', 'note2', 'note3']);
+        expect(filter.aTags, isNull);
+        expect((filter.since, filter.until, filter.limit), (0, 1 << 40, 3));
+        expect(timeout, const Duration(seconds: 3));
+      });
+
+      test(
+        'drops the zaps that a server adds to the notes of others',
+        () async {
+          relays.events.addAll([
+            zapOf('aliceNote', to: 'mallory', from: 'malloryServer'),
+            zapOf('aliceNote', to: 'alice', from: 'malloryServer'),
+            zapOf('aliceNote', to: 'alice'),
+          ]);
+
+          expect(
+            await fetch({
+              'aliceNote': [alice],
+              'malloryNote': [mallory],
+            }),
+            [('aliceNote', 'alice')],
+          );
+          expect(
+            relays.events.every(relays.queries.single.filter.matches),
+            true,
+          );
+        },
+      );
+
+      test('drops a zap to someone else on the same server', () async {
+        relays.events.addAll([
+          zapOf('aliceNote', to: 'mallory'),
+          zapOf('aliceNote', to: 'alice'),
+        ]);
+
+        expect(
+          await fetch({
+            'aliceNote': [alice],
+            'malloryNote': [malloryOnSameServer],
+          }),
+          [('aliceNote', 'alice')],
+        );
+      });
+
+      test('gives the zaps to each split of an event', () async {
+        relays.events.addAll([
+          zapOf('note', to: 'alice'),
+          zapOf('note', to: 'mallory', from: 'malloryServer'),
+        ]);
+
+        expect(
+          await fetch({
+            'note': [alice, mallory],
+          }),
+          [('note', 'alice'), ('note', 'mallory')],
+        );
+      });
+
+      test('gives one receipt per zap request', () async {
+        final first = zapOf('note', to: 'alice');
+        relays.events.addAll([
+          first,
+          first,
+          first.copyWith(createdAt: first.createdAt + 1),
+        ]);
+        expect(relays.events.map((event) => event.id).toSet(), hasLength(2));
+
+        expect(
+          await fetch({
+            'note': [alice],
+          }),
+          hasLength(1),
+        );
+      });
+
+      test('compares the lnurl of the recipient', () async {
+        relays.events.addAll([
+          for (final lnurl in ['alice@domain.com', 'mallory@domain.com'])
+            zapOf(
+              'note',
+              to: 'alice',
+              requestTags: [
+                ['lnurl', lnurl],
+              ],
+            ),
+        ]);
+
+        final receipts = await zapReceipts
+            .fetchZappedReceiptsOfEvents(
+              recipients: {
+                'note': [
+                  const ZapRecipient(
+                    pubkey: 'alice',
+                    nostrPubkey: server,
+                    lnurl: 'alice@domain.com',
+                  ),
+                ],
+              },
+            )
+            .toList();
+
+        expect(receipts.single.lnurl, 'alice@domain.com');
+      });
+
+      test('asks nothing when no event has a recipient', () async {
+        expect(await fetch({}), isEmpty);
+        expect(await fetch({'note': []}), isEmpty);
+        expect(relays.queries, isEmpty);
+      });
+    });
+
     test(
       'subscribeToZapReceipts streams valid receipts until closed',
       () async {
@@ -320,6 +493,10 @@ void main() {
       await live.close();
       expect(await received, hasLength(1));
       expect(() => fetch(listener), throwsUnsupportedError);
+      expect(
+        () => listener.fetchZappedReceiptsOfEvents(recipients: {}),
+        throwsUnsupportedError,
+      );
     });
   });
 }

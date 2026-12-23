@@ -30,10 +30,11 @@
  - `Zaps.fetchInvoice` makes the zap request instead of taking one: it asks the server for its limits, has the `signer` sign, then fetches the invoice. The `signer` is not asked for an amount the server does not take, nor for a server that does not support zaps, which `LnurlResponse.supportsZaps` tells. Given a `lnurlResponse`, it does not ask the server for it again.
  - `fetchZappedReceipts` and `subscribeToZapReceipts` give one receipt per zap request. One that two relays held, or that a relay sent again after a reconnection, came out twice, and a server could show any number of zaps with the one request a sender signed.
  - `ZapReceipt.isValid` refuses a receipt whose event or addressable event is not the one of its zap request. A server could show a zap on another event than the one its sender chose.
- - `ZapReceipt.verify` checks `isValid` and the signature of the zap request, for apps that ask for the receipts of many events in one request.
+ - `ZapReceipt.verify` checks `isValid` and the signature of the zap request, for apps that ask for receipts themselves.
+ - `fetchZappedReceiptsOfEvents` gives the valid receipts of many events, asked for in one request. It takes the `ZapRecipient`s of each event, its author or its splits, and drops the zaps to anyone else.
  - `createZapRequest` no longer takes a `pollOption`, whose tag is not in NIP-57.
  - `subscribeToZapReceipts` takes `since` and `limit`. Without them, it starts with every past receipt that the relays hold.
- - `query` and `subscribe` of `ZapReceipts` are optional: `fetchZappedReceipts` throws an `UnsupportedError` without `query`, and `subscribeToZapReceipts` without `subscribe`.
+ - `query` and `subscribe` of `ZapReceipts` are optional: `fetchZappedReceipts` and `fetchZappedReceiptsOfEvents` throw an `UnsupportedError` without `query`, and `subscribeToZapReceipts` without `subscribe`.
  - `fetchInvoice` and `createZapRequest` throw an `ArgumentError` for empty `relays`, instead of making a zap whose receipt has nowhere to go.
  - `LnurlResponse.fromJson` throws a `FormatException` for the `tag` of another kind of LNURL, such as `withdrawRequest`, so `getLnurlResponse` throws a `LnurlRequestException`.
  - `ZapRequest.nip01Event` throws an `ArgumentError` for an event of another kind, as `ZapReceipt.fromEvent` does, instead of giving it the kind of a zap request, a new id and no `sig`.

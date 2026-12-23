@@ -52,7 +52,7 @@ For another transport, such as a proxy, implement `LnurlTransport`: its one meth
 `query` streams the events relays hold for a filter, with their signatures verified, and ends once they are done or the timeout runs out.
 `subscribe` opens a live subscription to a filter and returns its events, with their signatures verified, and a `close` to end it.
 Both may give an event several times, as `RelayReqs` of `dostr_core` does when several relays hold it.
-Leave out the one your app does not need: without `query`, `fetchZappedReceipts` throws an `UnsupportedError`, and so does `subscribeToZapReceipts` without `subscribe`.
+Leave out the one your app does not need: without `query`, `fetchZappedReceipts` and `fetchZappedReceiptsOfEvents` throw an `UnsupportedError`, and so does `subscribeToZapReceipts` without `subscribe`.
 `eventVerifier` checks that the sender of a zap signed the zap request its receipt carries.
 
 More in [example/](example/), which runs `query` and `subscribe` on the `RelayReqs` of [`dostr_core`](https://pub.dev/packages/dostr_core).
@@ -177,34 +177,30 @@ A missing receipt does not mean that the payment failed, only your wallet knows 
 
 ### Many events at once
 
-A feed can ask for the receipts of all its notes in one request of its own, and check them with `ZapReceipt.verify`:
+`fetchZappedReceiptsOfEvents` asks for the receipts of all the notes of a feed in one request, and gives the valid ones, one per zap request:
 
 ```dart
-// notes: the notes by id, nostrPubkeys: the nostrPubkey of the LNURL server of each author
-final filter = Filter(
-  kinds: [ZapReceipt.kKind],
-  authors: nostrPubkeys.values.toSet().toList(),
-  eTags: notes.keys.toList(),
+// nostrPubkeys: the nostrPubkey of the LNURL server of each author
+final receipts = zapReceipts.fetchZappedReceiptsOfEvents(
+  recipients: {
+    for (final note in notes)
+      note.id: [
+        if (nostrPubkeys[note.pubkey] case final nostrPubkey?)
+          ZapRecipient(pubkey: note.pubkey, nostrPubkey: nostrPubkey),
+      ],
+  },
 );
-final requests = <String>{};
-await for (final event in myRelays.query(filter, timeout)) {
-  final receipt = ZapReceipt.fromEvent(event);
-  final author = notes[receipt.eventId]?.pubkey;
-  final nostrPubkey = nostrPubkeys[author];
-  if (nostrPubkey == null || receipt.recipient != author) continue;
-  final verified = await receipt.verify(
-    eventVerifier: eventVerifier,
-    nostrPubkey: nostrPubkey,
-  );
-  // several relays hold a receipt, and a server can publish several per zap request
-  if (verified && requests.add(receipt.zapRequest!.id)) {
-    print('${receipt.amountSats} sats on ${receipt.eventId}');
-  }
+await for (final receipt in receipts) {
+  print('${receipt.amountSats} sats on ${receipt.eventId}');
 }
 ```
 
-Compare `receipt.recipient` to who the note is to zap, as here: otherwise anyone with a LNURL server of their own could add zaps to the notes of others.
-For a note with [splits](#splits), that is the `pubkey` of each split instead of the author.
+`recipients` says who each note is to zap: its author, or for a note with [splits](#splits), one `ZapRecipient` per split.
+Zaps to anyone else are dropped: otherwise anyone could add zaps to the notes of others by zapping themselves.
+A note without recipients is not asked for.
+
+`limit` counts the receipts of all the notes together, so a much zapped one can leave none for the others.
+The receipt of a zap on an addressable event may name it by its coordinate only: use `fetchZappedReceipts` with its `addressableId`.
 
 ## Coming from `ndk`
 

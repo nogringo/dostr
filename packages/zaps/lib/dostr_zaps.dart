@@ -32,6 +32,7 @@ export 'src/lnurl_response.dart';
 export 'src/lnurl_transport.dart';
 export 'src/zap_receipt.dart';
 export 'src/zap_receipts.dart';
+export 'src/zap_recipient.dart';
 export 'src/zap_request.dart';
 export 'src/zap_split.dart';
 export 'src/zaps.dart';
