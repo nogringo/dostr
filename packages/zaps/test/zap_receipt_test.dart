@@ -58,7 +58,6 @@ void main() {
         tags: [
           ['preimage', 'preimage'],
           ['e', 'eventId'],
-          ['anon', 'anon'],
           ['a', '30023:pubkey:d'],
         ],
       );
@@ -74,11 +73,36 @@ void main() {
       expect(zapReceipt.preimage, 'preimage');
       expect(zapReceipt.recipient, recipient);
       expect(zapReceipt.eventId, 'eventId');
-      expect(zapReceipt.anon, 'anon');
+      expect(zapReceipt.anon, isNull);
       expect(zapReceipt.zapRequest!.kind, ZapRequest.kZapRequestKind);
       expect(zapReceipt.sender, sender);
       expect(zapReceipt.comment, 'thanks!');
       expect(zapReceipt.lnurl, lnurl);
+    });
+
+    test('reads the anon tag of the zap request, not its own', () {
+      String? anon(List<List<String>> tags) => ZapReceipt.fromEvent(
+        receipt(
+          description: zapRequest(tags: tags),
+          tags: [
+            ['anon', 'receipt'],
+          ],
+        ),
+      ).anon;
+
+      expect(
+        anon([
+          ['anon', 'encrypted'],
+        ]),
+        'encrypted',
+      );
+      expect(
+        anon([
+          ['anon'],
+        ]),
+        '',
+      );
+      expect(anon([[]]), isNull);
     });
 
     test('throws an ArgumentError for another kind', () {

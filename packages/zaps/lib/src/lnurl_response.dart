@@ -1,3 +1,5 @@
+import 'package:dostr_nip01/hex.dart';
+
 /// What a LNURL-pay server answers at its link (LUD-06), with the fields that
 /// NIP-57 adds.
 final class LnurlResponse {
@@ -36,7 +38,8 @@ final class LnurlResponse {
     this.nostrPubkey,
   });
 
-  /// A field of [json] of the wrong type reads as null.
+  /// A field of [json] of the wrong type reads as null, and so does a
+  /// `nostrPubkey` that is not a hex pubkey.
   ///
   /// Throws a [FormatException] when [json] has no `callback`, as the error
   /// answer of LUD-06 does.
@@ -45,6 +48,7 @@ final class LnurlResponse {
       final T value => value,
       _ => null,
     };
+    final nostrPubkey = field<String>('nostrPubkey')?.toLowerCase();
     return LnurlResponse(
       callback:
           field<String>('callback') ??
@@ -58,7 +62,10 @@ final class LnurlResponse {
       commentAllowed: field('commentAllowed'),
       tag: field('tag'),
       allowsNostr: json['allowsNostr'] == true,
-      nostrPubkey: field('nostrPubkey'),
+      nostrPubkey:
+          nostrPubkey != null && isLowercaseHex(nostrPubkey, length: 64)
+          ? nostrPubkey
+          : null,
     );
   }
 }

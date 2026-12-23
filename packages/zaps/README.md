@@ -27,6 +27,7 @@ final zaps = Zaps(
     return (events: sub.events, close: sub.close);
   },
   lnurl: lnurl,
+  eventVerifier: Bip340EventVerifier(),
 );
 
 final lud16Link = Lnurl.getLud16LinkFromLud16('name@domain.com')!;
@@ -52,6 +53,10 @@ final receipts = await zaps
 `query` streams the events relays hold for a filter, with their signatures verified, and ends once they are done or the timeout runs out.
 `subscribe` opens a live subscription to a filter and returns its events, with their signatures verified, and a `close` to end it.
 `lnurl` fetches the LNURL-pay metadata and the invoices, `HttpLnurlTransport` does it over HTTPS.
+It gives up on a server after its `timeout`, 10 seconds by default.
+`eventVerifier` checks that the sender of a zap signed the zap request its receipt carries.
+
+`Lnurl.getLud16LinkFromLud16` returns null for what is not a lightning address.
 
 Pass `eventId` or `addressableId` to `createZapRequest` to zap an event, with its kind as `eventKind`, and `comment` for a message.
 `lud16Link` adds the `lnurl` tag that NIP-57 recommends.
@@ -106,15 +111,18 @@ await live.close();
 
 `nostrPubkey` is the `nostrPubkey` of the recipient's LNURL server, which `getLnurlResponse(link)` of your `Lnurl` returns.
 It is null when that server does not support zaps.
-Only the receipts it signed are asked for, and only those that pass `ZapReceipt.isValid`, the checks of NIP-57, come out:
+Only the receipts it signed are asked for, and only those that pass `ZapReceipt.isValid`, the checks of NIP-57, and whose zap request is signed by its sender, come out.
+`ZapReceipt.isValid` checks that:
 
 - The receipt names the recipient of the zap request it carries.
 - The invoice has the amount of the zap request, to the millisat.
 - The `lnurl` of the zap request, when it has one, is the recipient's, when you pass it as `recipientLnurl`. `Lnurl.encodeLink(lud16Link)` gives it.
 
 Per NIP-57 this proves the receipt came from that server, not that the payment happened.
+The signature of the zap request proves who asked for the invoice: without it, a server could show a zap from anyone.
 Receipts from a server the recipient used before no longer pass.
-`ZapReceipt.isValid` trusts the pubkey of the event, so `query` and `subscribe` must verify the signatures, as `RelayReqs` of `dostr_core` does.
+`ZapReceipt.isValid` checks no signature, so `query` and `subscribe` must verify the ones of the receipts, as `RelayReqs` of `dostr_core` does.
+If you read receipts with `ZapReceipt.fromEvent`, verify `zapRequest` too before you show its `sender`.
 
 Relays cap how many events they return, so a total over a much zapped recipient needs several queries.
 `fetchZappedReceipts` takes `since`, `until` and `limit` for that: ask again with the `paidAt` of the oldest receipt as `until`, and skip the receipts whose `id` you already have.
@@ -126,9 +134,10 @@ Page through one relay at a time, since each one stops at a different date.
 
 `Zaps`, `ZapRequest`, `ZapReceipt`, `InvoiceResponse`, `Lnurl` and `LnurlResponse` keep their names, and `LnurlTransportHttpImpl` is now `HttpLnurlTransport`.
 The deep imports under `package:ndk/domain_layer/usecases/zaps/`, `package:ndk/domain_layer/usecases/lnurl/`, `package:ndk/domain_layer/repositories/lnurl_transport.dart` and `package:ndk/data_layer/repositories/lnurl_http_impl.dart` are now `package:dostr_zaps/dostr_zaps.dart`.
-`Zaps` takes `query` and `subscribe` instead of `requests`.
-`fetchZappedReceipts` and `subscribeToZapReceipts` take the `nostrPubkey` of the recipient's LNURL server, and give only the receipts that pass `ZapReceipt.isValid`.
-`fetchInvoice` and `getLnurlResponse` throw a `LnurlException` instead of returning null, and `fetchInvoice` an `ArgumentError` for a zap request that is not signed.
+`Zaps` takes `query` and `subscribe` instead of `requests`, and an `eventVerifier`.
+`fetchZappedReceipts` and `subscribeToZapReceipts` take the `nostrPubkey` of the recipient's LNURL server, and give only the receipts that pass `ZapReceipt.isValid` and whose zap request is signed.
+`fetchInvoice` and `getLnurlResponse` throw a `LnurlException` instead of returning null, and `fetchInvoice` an `ArgumentError` for a zap request that is not signed or is for another amount.
 `subscribeToZapReceipts` returns a `ZapReceiptsSubscription` instead of an `NdkResponse`: read the `ZapReceipt`s of `receipts` instead of the events of `stream`, and call `close()` instead of `ndk.requests.closeSubscription(response.requestId)`.
 `Lnurl.getAmountFromBolt11(bolt11)` is now `bolt11AmountMsats(bolt11)`, in millisats, and null rather than 0 for an invoice it cannot read.
 `ZapReceipt`, `LnurlResponse` and `InvoiceResponse` are immutable.
+`ZapReceipt.anon` comes from the zap request instead of the receipt.

@@ -12,8 +12,14 @@
  - `LnurlResponse` and `InvoiceResponse` are immutable. `LnurlResponse.callback` is never null: `fromJson` throws a `FormatException` without it. `allowsNostr` is a `bool`, and `doesAllowsNostr` is gone.
  - `fetchInvoice` and `getLnurlResponse` throw a `LnurlException` instead of returning null: `LnurlRefusedException` with the reason of the server, `LnurlAmountOutOfRangeException` for an amount outside `minSendable` and `maxSendable`, `LnurlInvoiceAmountException` or `LnurlRequestException`. The methods of `LnurlTransport` throw too.
  - `fetchInvoice` refuses an invoice of another amount than the one asked for.
- - `fetchInvoice` throws an `ArgumentError` for a zap request that is not signed. `InvoiceResponse.isZap` tells whether the invoice carries the zap request, and `nostrPubkey` is null when it does not.
+ - `fetchInvoice` throws an `ArgumentError` for a zap request that is not signed, or whose `amount` is not the one asked for. `InvoiceResponse.isZap` tells whether the invoice carries the zap request, and `nostrPubkey` is null when it does not.
  - `createZapRequest` takes a `lud16Link` for the `lnurl` tag, which `fetchInvoice` sends to the callback too, and an `eventKind` for the `k` tag. `Lnurl.encodeLink` gives the bech32 form of a link.
  - `fetchZappedReceipts` takes `since`, `until` and `limit`, and `ZapReceipt` has an `id` and an `addressableId`.
  - `ZapSplit` reads the `zap` tags of an event and shares an amount between their recipients.
  - A comment too long for the server is no longer cut in the middle of an emoji.
+ - `Zaps` takes an `eventVerifier`, and `fetchZappedReceipts` and `subscribeToZapReceipts` drop a receipt whose zap request its sender did not sign. A server could show a zap from anyone.
+ - `HttpLnurlTransport` gives up after its `timeout`, 10 seconds by default, instead of waiting forever, and refuses an answer larger than its `maxBytes`, 1 MiB by default.
+ - A link or a callback without a valid host and port throws a `LnurlRequestException` instead of an `ArgumentError`.
+ - `Lnurl.getLud16LinkFromLud16` ignores case and surrounding spaces, and returns null for what is not a lightning address, instead of a broken link.
+ - `LnurlResponse.fromJson` reads a `nostrPubkey` that is not a hex pubkey as null, so `isZap` is false for a server that cannot sign receipts.
+ - `ZapReceipt.anon` comes from the zap request, where clients put it, instead of the receipt. It is empty for a tag without a value.

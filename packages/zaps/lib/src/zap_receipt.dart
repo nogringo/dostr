@@ -39,9 +39,6 @@ final class ZapReceipt {
   /// the `kind:pubkey:d` coordinate of the zapped event, from the `a` tag
   final String? addressableId;
 
-  /// the `anon` tag, as the receipt has it
-  final String? anon;
-
   /// the zap request the invoice was for, from the `description` tag
   final ZapRequest? zapRequest;
 
@@ -55,7 +52,6 @@ final class ZapReceipt {
     required this.recipient,
     required this.eventId,
     required this.addressableId,
-    required this.anon,
     required this.zapRequest,
   });
 
@@ -81,7 +77,6 @@ final class ZapReceipt {
       recipient: event.getFirstTag('p'),
       eventId: event.getFirstTag('e'),
       addressableId: event.getFirstTag('a'),
-      anon: event.getFirstTag('anon'),
       zapRequest: _zapRequestOf(event.getFirstTag('description')),
     );
   }
@@ -92,7 +87,8 @@ final class ZapReceipt {
     null => null,
   };
 
-  /// the pubkey of the sender, who signed [zapRequest]
+  /// The pubkey of the sender, from [zapRequest]. Only the signature of
+  /// [zapRequest] proves it, which `Zaps` checks and [isValid] does not.
   String? get sender => zapRequest?.pubkey;
 
   /// the sender's message, the content of [zapRequest]
@@ -101,6 +97,14 @@ final class ZapReceipt {
   /// the `lnurl` tag of [zapRequest]
   String? get lnurl => zapRequest?.getFirstTag('lnurl');
 
+  /// The value of the `anon` tag that some clients add to the [zapRequest] of
+  /// an anonymous zap, empty when the tag has none. Null without this tag,
+  /// which NIP-57 does not define.
+  String? get anon => zapRequest?.tags
+      .where((tag) => tag.isNotEmpty && tag[0] == 'anon')
+      .map((tag) => tag.length > 1 ? tag[1] : '')
+      .firstOrNull;
+
   /// Whether the receipt passes the checks of NIP-57 (appendix F) for a
   /// recipient whose LNURL server signs with [nostrPubkey]:
   /// - [nostrPubkey] signed it, and it names the recipient of [zapRequest].
@@ -108,8 +112,9 @@ final class ZapReceipt {
   /// - The `lnurl` of [zapRequest] is [recipientLnurl], ignoring case, when
   ///   both are there.
   ///
-  /// Checking the receipt's signature is left to the caller. A valid receipt
-  /// proves that the server says the invoice was paid, not that it was.
+  /// Checking the signatures of the receipt and of [zapRequest] is left to the
+  /// caller. A valid receipt proves that the server says the invoice was paid,
+  /// not that it was.
   bool isValid({required String nostrPubkey, String? recipientLnurl}) {
     final zapRequest = this.zapRequest;
     if (pubkey != nostrPubkey || zapRequest == null || amountMsats == null) {

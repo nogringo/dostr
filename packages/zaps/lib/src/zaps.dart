@@ -40,16 +40,20 @@ class Zaps {
   final ZapsQuery _query;
   final ZapsSubscribe _subscribe;
   final Lnurl _lnurl;
+  final EventVerifier _eventVerifier;
 
   /// [query] answers [fetchZappedReceipts], [subscribe]
-  /// [subscribeToZapReceipts] and [lnurl] the invoices.
+  /// [subscribeToZapReceipts] and [lnurl] the invoices. [eventVerifier] checks
+  /// that the sender of a zap signed the zap request its receipt carries.
   Zaps({
     required ZapsQuery query,
     required ZapsSubscribe subscribe,
     required Lnurl lnurl,
+    required EventVerifier eventVerifier,
   }) : _query = query,
        _subscribe = subscribe,
-       _lnurl = lnurl;
+       _lnurl = lnurl,
+       _eventVerifier = eventVerifier;
 
   /// The invoice of [amountSats] that the LNURL-pay server at [lud16Link]
   /// issues.
@@ -58,8 +62,8 @@ class Zaps {
   /// invoice otherwise: [InvoiceResponse.isZap] tells which. It carries
   /// [comment] when the server takes comments.
   ///
-  /// Throws an [ArgumentError] when [zapRequest] is not signed, and a
-  /// [LnurlException] when there is no invoice to pay, as
+  /// Throws an [ArgumentError] when [zapRequest] is not signed or asks for
+  /// another amount, and a [LnurlException] when there is no invoice to pay, as
   /// [Lnurl.fetchInvoice] and [Lnurl.getLnurlResponse] do.
   Future<InvoiceResponse> fetchInvoice({
     required String lud16Link,
@@ -121,8 +125,9 @@ class Zaps {
   ///
   /// [nostrPubkey] is the `nostrPubkey` of the recipient's LNURL server, from
   /// its [LnurlResponse]. Only receipts it signed are asked for, and only
-  /// those that pass [ZapReceipt.isValid] with it and [recipientLnurl] come
-  /// out. Receipts from a server the recipient left are not valid anymore.
+  /// those that pass [ZapReceipt.isValid] with it and [recipientLnurl], and
+  /// whose zap request is signed by its sender, come out. Receipts from a
+  /// server the recipient left are not valid anymore.
   ///
   /// Pass [eventId] or [addressableId] for the zaps of one event.
   ///
@@ -203,7 +208,7 @@ class Zaps {
     limit: limit,
   );
 
-  static Stream<ZapReceipt> _validReceipts(
+  Stream<ZapReceipt> _validReceipts(
     Stream<Nip01Event> events, {
     required Filter filter,
     required String nostrPubkey,
@@ -216,5 +221,8 @@ class Zaps {
           nostrPubkey: nostrPubkey,
           recipientLnurl: recipientLnurl,
         ),
-      );
+      )
+      .asyncExpand((receipt) async* {
+        if (await _eventVerifier.verify(receipt.zapRequest!)) yield receipt;
+      });
 }

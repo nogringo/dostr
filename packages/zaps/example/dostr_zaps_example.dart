@@ -15,9 +15,10 @@ Future<void> main(List<String> args) async {
   final relayManager = RelayManager(
     nostrTransportFactory: webSocketTransportFactory(),
   );
+  const eventVerifier = Bip340EventVerifier();
   final relayReqs = RelayReqs(
     relayManager: relayManager,
-    eventVerifier: Bip340EventVerifier(),
+    eventVerifier: eventVerifier,
   );
 
   final zaps = Zaps(
@@ -43,6 +44,7 @@ Future<void> main(List<String> args) async {
       );
     },
     lnurl: lnurl,
+    eventVerifier: eventVerifier,
   );
 
   try {

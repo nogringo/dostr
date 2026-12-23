@@ -23,6 +23,7 @@ void main() {
         client ?? MockClient((_) async => http.Response('not found', 404)),
       ),
     ),
+    eventVerifier: const Bip340EventVerifier(),
   );
 
   group('Zaps', () {
@@ -253,12 +254,13 @@ void main() {
 
     const server = 'serverPubkey';
 
-    /// A receipt of [server] for a zap of 21 sats to [recipient], whose
-    /// invoice is [bolt11].
+    /// A receipt of [server] for a zap of 2100 sats to [recipient], whose
+    /// invoice is [bolt11]. The zap request is signed unless [sig] is given.
     Nip01Event receipt({
       String pubkey = server,
       String recipient = 'recipient',
       String bolt11 = 'lnbc21u1p',
+      String? sig,
       List<List<String>> tags = const [],
     }) => Nip01Event(
       pubkey: pubkey,
@@ -268,16 +270,17 @@ void main() {
         ['bolt11', bolt11],
         [
           'description',
-          jsonEncode({
-            'pubkey': key.publicKey,
-            'kind': ZapRequest.kZapRequestKind,
-            'created_at': 1234567880,
-            'content': '',
-            'tags': [
-              ['p', recipient],
-              ['amount', '2100000'],
-            ],
-          }),
+          Bip340.signEvent(
+            event: ZapRequest(
+              pubkey: key.publicKey,
+              tags: [
+                ['p', recipient],
+                ['amount', '2100000'],
+              ],
+              content: '',
+            ),
+            privateKey: key.privateKey,
+          ).copyWith(sig: sig).toJsonString(),
         ],
         ...tags,
       ],
@@ -318,6 +321,7 @@ void main() {
         receipt(pubkey: 'otherServer'),
         receipt(recipient: 'someoneElse'),
         receipt(bolt11: 'lnbc1u1p'),
+        receipt(sig: '0' * 128),
       ]);
 
       final receipts = await zaps
@@ -368,6 +372,7 @@ void main() {
         final receipts = subscription.receipts.toList();
 
         relays.push(receipt(pubkey: 'otherServer'));
+        relays.push(receipt(sig: '0' * 128));
         relays.push(receipt());
         await subscription.close();
 

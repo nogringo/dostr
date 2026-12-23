@@ -17,14 +17,20 @@ class Lnurl {
 
   /// The LNURL-pay link of the lightning address [lud16] (LUD-16):
   /// `name@domain.com` is `https://domain.com/.well-known/lnurlp/name`.
-  /// Null when [lud16] has no `@`.
+  ///
+  /// Case and surrounding spaces do not count. Null when [lud16] is not a
+  /// lightning address: the name holds only `a-z0-9-_.+`, as LUD-16 allows, and
+  /// the domain is a host name with at least one dot.
   static String? getLud16LinkFromLud16(String lud16) {
-    final parts = lud16.split('@');
-    if (parts.length < 2) {
-      return null;
-    }
-    return 'https://${parts[1]}/.well-known/lnurlp/${parts[0]}';
+    final match = _lightningAddress.firstMatch(lud16.trim().toLowerCase());
+    if (match == null) return null;
+    return 'https://${match[2]}/.well-known/lnurlp/${match[1]}';
   }
+
+  static final _lightningAddress = RegExp(
+    r'^([a-z0-9._+-]+)@'
+    r'([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)$',
+  );
 
   /// [link] as NIP-57 wants it in the `lnurl` tag of a zap request: in bech32
   /// with the prefix `lnurl` (LUD-01).
@@ -45,8 +51,8 @@ class Lnurl {
   /// [InvoiceResponse.isZap], and [comment], cut to the length the server
   /// takes, when the server takes comments.
   ///
-  /// Throws an [ArgumentError] when [zapRequest] is not signed, and a
-  /// [LnurlException] when there is no invoice to pay:
+  /// Throws an [ArgumentError] when [zapRequest] is not signed or asks for
+  /// another amount, and a [LnurlException] when there is no invoice to pay:
   /// - [LnurlAmountOutOfRangeException] when the server does not take
   ///   [amountSats].
   /// - [LnurlRefusedException] when it answers with an error.
@@ -62,6 +68,14 @@ class Lnurl {
       throw ArgumentError.value(zapRequest, 'zapRequest', 'must be signed');
     }
     final amountMsats = amountSats * 1000;
+    if (zapRequest?.getFirstTag('amount') case final requested?
+        when int.tryParse(requested) != amountMsats) {
+      throw ArgumentError.value(
+        zapRequest,
+        'zapRequest',
+        'must be for $amountMsats msats',
+      );
+    }
     final LnurlResponse(:minSendable, :maxSendable) = lnurlResponse;
     if ((minSendable != null && amountMsats < minSendable) ||
         (maxSendable != null && amountMsats > maxSendable)) {

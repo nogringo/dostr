@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dostr_zaps/dostr_zaps.dart';
@@ -15,7 +16,27 @@ void main() {
     });
 
     test('getLud16LinkFromLud16 returns null for invalid input', () {
-      expect(Lnurl.getLud16LinkFromLud16('invalid'), isNull);
+      for (final lud16 in [
+        'invalid',
+        '',
+        'name@',
+        '@domain.com',
+        'a@b.com@c.com',
+        'na me@domain.com',
+        'na/me@domain.com',
+        'name@domain',
+        'name@domain.com/path',
+        'name@domain.com:99999',
+      ]) {
+        expect(Lnurl.getLud16LinkFromLud16(lud16), isNull, reason: lud16);
+      }
+    });
+
+    test('getLud16LinkFromLud16 ignores case and surrounding spaces', () {
+      expect(
+        Lnurl.getLud16LinkFromLud16(' Na-m_e.1+Tag@Sub.Domain.com\n'),
+        'https://sub.domain.com/.well-known/lnurlp/na-m_e.1+tag',
+      );
     });
 
     test('getLnurlResponse returns LnurlResponse for valid link', () async {
@@ -76,6 +97,99 @@ void main() {
         expect(answer(http.Response('<html>', 200)), unreadable);
         expect(answer(http.Response('[]', 200)), unreadable);
         expect(answer(http.Response('{}', 200)), unreadable);
+      });
+
+      // a MockClient does not refuse these links, a real client does
+      test('a LnurlRequestException for a link no client can ask', () async {
+        final client = http.Client();
+        addTearDown(client.close);
+        final lnurl = Lnurl(transport: HttpLnurlTransport(client));
+        for (final link in [
+          'invalid',
+          '',
+          '/callback',
+          'https:///callback',
+          'https://domain.com:99999/callback',
+        ]) {
+          final unasked = throwsA(
+            isA<LnurlRequestException>().having(
+              (e) => e.cause,
+              'cause',
+              isA<FormatException>(),
+            ),
+          );
+          await expectLater(
+            lnurl.getLnurlResponse(link),
+            unasked,
+            reason: link,
+          );
+          await expectLater(
+            lnurl.fetchInvoice(
+              lnurlResponse: LnurlResponse(callback: link),
+              amountSats: 21,
+            ),
+            unasked,
+            reason: link,
+          );
+        }
+      });
+
+      test('a LnurlRequestException for an answer past maxBytes', () async {
+        const body = '{"callback":"https://domain.com/callback"}';
+        Future<LnurlResponse> read(int maxBytes) => Lnurl(
+          transport: HttpLnurlTransport(
+            MockClient((_) async => http.Response(body, 200)),
+            maxBytes: maxBytes,
+          ),
+        ).getLnurlResponse('https://domain.com/link');
+
+        await expectLater(read(body.length - 1), unreadable);
+        expect((await read(body.length)).callback, isNotEmpty);
+      });
+
+      group('a LnurlRequestException once the timeout runs out', () {
+        final timedOut = throwsA(
+          isA<LnurlRequestException>()
+              .having((e) => e.host, 'host', 'domain.com')
+              .having((e) => e.cause, 'cause', isA<TimeoutException>()),
+        );
+
+        Future<LnurlResponse> ask(http.Client client) => Lnurl(
+          transport: HttpLnurlTransport(
+            client,
+            timeout: const Duration(milliseconds: 50),
+          ),
+        ).getLnurlResponse('https://domain.com/link');
+
+        test('without an answer', () {
+          expect(
+            ask(MockClient((_) => Completer<http.Response>().future)),
+            timedOut,
+          );
+        });
+
+        test('with an answer that never ends', () {
+          final body = StreamController<List<int>>();
+          addTearDown(body.close);
+          expect(
+            ask(
+              MockClient.streaming(
+                (_, _) async => http.StreamedResponse(body.stream, 200),
+              ),
+            ),
+            timedOut,
+          );
+        });
+
+        test('and aborts the request', () async {
+          final aborted = Completer<void>();
+          final client = MockClient.streaming((request, _) {
+            (request as http.Abortable).abortTrigger!.then(aborted.complete);
+            return Completer<http.StreamedResponse>().future;
+          });
+          await expectLater(ask(client), timedOut);
+          expect(aborted.isCompleted, isTrue);
+        });
       });
 
       test('a LnurlRefusedException with the reason of the server', () {
@@ -167,6 +281,27 @@ void main() {
       expect(fetch(zapRequest: unsigned), throwsArgumentError);
     });
 
+    test('refuses a zap request for another amount', () async {
+      ZapRequest requestOf(String amount) => ZapRequest(
+        pubkey: 'a' * 64,
+        tags: [
+          ['amount', amount],
+        ],
+        content: '',
+        sig: 'f' * 128,
+      );
+      for (final amount in ['1000', '21', 'x']) {
+        await expectLater(
+          fetch(zapRequest: requestOf(amount)),
+          throwsArgumentError,
+          reason: amount,
+        );
+      }
+      expect(callbacks, isEmpty);
+
+      expect((await fetch(zapRequest: requestOf('21000'))).isZap, isTrue);
+    });
+
     test('refuses an invoice of another amount', () {
       Matcher wrongAmount(int? actualMsats) => throwsA(
         isA<LnurlInvoiceAmountException>()
@@ -227,7 +362,7 @@ void main() {
         'commentAllowed': 255,
         'tag': 'payRequest',
         'allowsNostr': true,
-        'nostrPubkey': 'serverPubkey',
+        'nostrPubkey': 'a' * 64,
       });
 
       expect(response.callback, 'https://domain.com/callback');
@@ -236,7 +371,19 @@ void main() {
       expect(response.commentAllowed, 255);
       expect(response.tag, 'payRequest');
       expect(response.allowsNostr, isTrue);
-      expect(response.nostrPubkey, 'serverPubkey');
+      expect(response.nostrPubkey, 'a' * 64);
+    });
+
+    test('reads a nostrPubkey that is not a hex pubkey as null', () {
+      String? read(String nostrPubkey) => LnurlResponse.fromJson({
+        'callback': 'https://domain.com/callback',
+        'nostrPubkey': nostrPubkey,
+      }).nostrPubkey;
+
+      for (final invalid in ['', 'a' * 63, 'g' * 64, 'npub1${'a' * 59}']) {
+        expect(read(invalid), isNull, reason: invalid);
+      }
+      expect(read('A' * 64), 'a' * 64);
     });
 
     test('reads a field of the wrong type as null', () {
