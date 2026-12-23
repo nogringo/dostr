@@ -39,6 +39,17 @@ void main() {
       );
     });
 
+    test('linkFromLud16 gives an http link for an onion domain', () {
+      expect(
+        Lnurl.linkFromLud16('name@Domain.onion'),
+        'http://domain.onion/.well-known/lnurlp/name',
+      );
+      expect(
+        Lnurl.linkFromLud16('name@onion.com'),
+        'https://onion.com/.well-known/lnurlp/name',
+      );
+    });
+
     test('getLnurlResponse returns LnurlResponse for valid link', () async {
       final link = 'https://domain.com/.well-known/lnurlp/name';
       final response = {
@@ -249,6 +260,53 @@ void main() {
             .having((e) => e.cause, 'cause', transport.offline),
       ),
     );
+  });
+
+  test('Lnurl reads a valid answer whatever its status', () async {
+    for (final statusCode in [200, 302, 404, 500]) {
+      final lnurl = Lnurl(
+        transport: _FakeTransport({
+          'https://domain.com/link': (
+            statusCode: statusCode,
+            body: '{"tag":"payRequest","callback":"https://domain.com/cb"}',
+          ),
+          'https://domain.com/cb?amount=21000': (
+            statusCode: statusCode,
+            body: '{"pr":"lnbc210n1p"}',
+          ),
+        }),
+      );
+      final server = await lnurl.getLnurlResponse('https://domain.com/link');
+      final invoice = await lnurl.fetchInvoice(
+        lnurlResponse: server,
+        amountSats: 21,
+      );
+      expect(invoice.invoice, 'lnbc210n1p', reason: '$statusCode');
+    }
+  });
+
+  test('Lnurl asks over https, or http for an onion service', () async {
+    for (final (link, asked) in [
+      ('http://domain.com/a', 'https://domain.com/a'),
+      ('https://domain.com/a', 'https://domain.com/a'),
+      ('http://domain.onion/a', 'http://domain.onion/a'),
+      ('http://DOMAIN.ONION:8080/a', 'http://domain.onion:8080/a'),
+      ('https://domain.onion/a', 'https://domain.onion/a'),
+      ('http://onion.com/a', 'https://onion.com/a'),
+    ]) {
+      final lnurl = Lnurl(
+        transport: _FakeTransport({
+          asked: (statusCode: 200, body: '{"callback":"$link"}'),
+          '$asked?amount=21000': (statusCode: 200, body: '{"pr":"lnbc210n1p"}'),
+        }),
+      );
+      final server = await lnurl.getLnurlResponse(link);
+      final invoice = await lnurl.fetchInvoice(
+        lnurlResponse: server,
+        amountSats: 21,
+      );
+      expect(invoice.invoice, 'lnbc210n1p', reason: link);
+    }
   });
 
   group('Lnurl.fetchInvoice', () {

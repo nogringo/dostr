@@ -59,7 +59,8 @@ More in [example/](example/), which runs `query` and `subscribe` on the `RelayRe
 
 ## Invoices
 
-`Lnurl.linkFromLud16` gives the link of a lightning address, the https url of its LNURL server, or null for what is not one.
+`Lnurl.linkFromLud16` gives the link of a lightning address, the url of its LNURL server, or null for what is not one.
+It is an https url, or an http one for an onion domain, which needs a `LnurlTransport` that goes through Tor.
 
 `Zaps.fetchInvoice` asks the LNURL server what it takes, has `signer` sign the zap request, then fetches the invoice that carries it.
 Pass `eventId` or `addressableId` to zap an event, with its kind as `eventKind`, and `comment` for a message.

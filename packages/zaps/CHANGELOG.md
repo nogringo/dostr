@@ -20,6 +20,8 @@
  - A comment too long for the server is no longer cut in the middle of an emoji.
  - `ZapReceipts` takes an `eventVerifier`, and `fetchZappedReceipts` and `subscribeToZapReceipts` drop a receipt whose zap request its sender did not sign. A server could show a zap from anyone.
  - `HttpLnurlTransport` gives up after its `timeout`, 10 seconds by default, instead of waiting forever, and refuses an answer larger than its `maxBytes`, 1 MiB by default.
+ - `Lnurl` reads a valid answer whatever its HTTP status, as LUD-01 asks. The status only shows in the `cause` of a `LnurlRequestException`, when the answer cannot be read.
+ - Onion links and callbacks are asked over http instead of https, unless they say https, and `Lnurl.linkFromLud16` gives an http link for an onion domain.
  - A link or a callback without a valid host and port throws a `LnurlRequestException` instead of an `ArgumentError`.
  - `Lnurl.getLud16LinkFromLud16` is now `Lnurl.linkFromLud16`. It ignores case and surrounding spaces, and returns null for what is not a lightning address, instead of a broken link.
  - `LnurlResponse.fromJson` reads a `nostrPubkey` that is not a hex pubkey as null, so `isZap` is false for a server that cannot sign receipts.

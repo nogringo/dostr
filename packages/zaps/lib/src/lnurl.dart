@@ -12,15 +12,18 @@ import 'zap_request.dart';
 
 /// Talks to LNURL-pay servers (LUD-06) through a [LnurlTransport].
 ///
-/// A link is the https url of such a server, and a lnurl its bech32 form
-/// (LUD-01), which [encodeLink] gives.
+/// A link is the url of such a server, and a lnurl its bech32 form (LUD-01),
+/// which [encodeLink] gives. Links and callbacks are asked over https, whatever
+/// their scheme, except an onion service, which is asked over http unless its
+/// link says https.
 class Lnurl {
   final LnurlTransport _transport;
 
   Lnurl({required LnurlTransport transport}) : _transport = transport;
 
   /// The LNURL-pay link of the lightning address [lud16] (LUD-16):
-  /// `name@domain.com` is `https://domain.com/.well-known/lnurlp/name`.
+  /// `name@domain.com` is `https://domain.com/.well-known/lnurlp/name`, with
+  /// `http` for an onion domain.
   ///
   /// Case and surrounding spaces do not count. Null when [lud16] is not a
   /// lightning address: the name holds only `a-z0-9-_.+`, as LUD-16 allows, and
@@ -28,13 +31,17 @@ class Lnurl {
   static String? linkFromLud16(String lud16) {
     final match = _lightningAddress.firstMatch(lud16.trim().toLowerCase());
     if (match == null) return null;
-    return 'https://${match[2]}/.well-known/lnurlp/${match[1]}';
+    final domain = match[2]!;
+    final scheme = _isOnion(domain) ? 'http' : 'https';
+    return '$scheme://$domain/.well-known/lnurlp/${match[1]}';
   }
 
   static final _lightningAddress = RegExp(
     r'^([a-z0-9._+-]+)@'
     r'([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)$',
   );
+
+  static bool _isOnion(String host) => host.endsWith('.onion');
 
   /// [link] as NIP-57 wants it in the `lnurl` tag of a zap request: in bech32
   /// with the prefix `lnurl` (LUD-01).
@@ -132,20 +139,21 @@ class Lnurl {
   /// What [read] makes of the answer of the server at [link].
   Future<T> _ask<T>(String link, T Function(Map<String, dynamic>) read) async {
     try {
-      final (:statusCode, :body) = await _transport.get(_httpsUrl(link));
+      final (:statusCode, :body) = await _transport.get(_urlOf(link));
       final json = _jsonOf(body);
-      // servers send this with a 200 as well as with an error status
       if (json case {'status': 'ERROR'}) {
         throw LnurlRefusedException(switch (json['reason']) {
           final String reason => reason,
           _ => '',
         });
       }
-      if (statusCode < 200 || statusCode >= 300) {
-        throw Exception('status $statusCode');
+      try {
+        return read(json ?? (throw const FormatException('not a JSON object')));
+      } on FormatException catch (e) {
+        // LUD-01 gives the status no meaning, so it only explains a failure
+        if (statusCode >= 200 && statusCode < 300) rethrow;
+        throw FormatException('status $statusCode, ${e.message}');
       }
-      if (json == null) throw const FormatException('not a JSON object');
-      return read(json);
     } on LnurlException {
       rethrow;
     } on Exception catch (e) {
@@ -164,8 +172,13 @@ class Lnurl {
     }
   }
 
-  static Uri _httpsUrl(String link) {
-    final url = Uri.parse(link).replace(scheme: 'https');
+  static Uri _urlOf(String link) {
+    final given = Uri.parse(link);
+    final url = given.replace(
+      scheme: _isOnion(given.host) && !given.isScheme('https')
+          ? 'http'
+          : 'https',
+    );
     // http clients throw an ArgumentError for these
     if (url.host.isEmpty || url.port > 65535) {
       throw FormatException('no valid host and port in the link', link);
