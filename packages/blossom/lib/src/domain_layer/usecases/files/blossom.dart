@@ -895,6 +895,11 @@ class Blossom {
   /// hash to [sha256] fails with a [BlossomHashMismatchException], so the
   /// blob is always [BlobResponse.verified].
   ///
+  /// When a server is cut, the next of [serverUrls], or of the server list
+  /// being read, goes on from there. If the bytes of several servers do not
+  /// make the blob, the last of them is asked for the whole of it, since
+  /// nothing says which part is wrong.
+  ///
   /// [serverUrls] are tried first. [pubkeyToFetchUserServerList]'s server
   /// list (kind 10063) is read when [serverUrls] names no server, or once none
   /// of them served the blob. Throws [BlossomNoServerListException] when there
@@ -942,8 +947,8 @@ class Blossom {
   /// Downloads the blob to [outputPath] without holding it in memory. In a
   /// browser it opens the download dialog, [outputPath] naming the file.
   ///
-  /// Servers resolve as in [getBlob], and a server that fails midway, or
-  /// whose bytes do not hash to [sha256], is moved on from as there: nothing
+  /// Servers resolve as in [getBlob], and a server that is cut, or whose
+  /// bytes do not hash to [sha256], is moved on from as there: nothing
   /// is saved before the bytes proved to be the blob. A file that cannot be
   /// written fails with its own error, and no other server is tried.
   ///

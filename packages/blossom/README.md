@@ -482,6 +482,8 @@ Future<List<BlobUploadCheck>> checkUpload({
 Downloads the blob, falling back to the next server when one does not have it, is offline, or serves other bytes.
 The bytes hashed to `sha256`, so the blob is always `verified`.
 With `maxBytes`, a server that serves more bytes than that is moved on from too.
+When a server is cut, or stops sending (see [Timeouts](#timeouts)), the next one that has the blob goes on from there.
+If the bytes of several servers do not make the blob, the last of them is asked for the whole of it, since nothing says which part is wrong.
 
 ```dart
 Future<BlobResponse> getBlob({
@@ -498,7 +500,7 @@ Future<BlobResponse> getBlob({
 ### downloadBlobToFile
 
 Writes the blob to a file without holding it in memory, falling back to the next server as `getBlob` does.
-Nothing is saved before the bytes proved to be the blob, so a server that fails midway leaves the file that was there.
+Nothing is saved before the bytes proved to be the blob, so a download that fails leaves the file that was there.
 A file that cannot be written fails with its own error, and no other server is tried.
 On the web it opens the browser's download dialog, `outputPath` naming the file.
 

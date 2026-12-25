@@ -18,6 +18,7 @@ const _kept = 10;
 
 const _a = 'https://a.example';
 const _b = 'https://b.example';
+const _c = 'https://c.example';
 
 final _getEvent = Nip01Event(
   pubkey: 'a' * 64,
@@ -66,6 +67,12 @@ _Answer _ranges({int? until, String? Function(int from)? contentRange}) =>
       );
     };
 
+final _forgedBlob = List.filled(20, 0);
+
+/// Sends other bytes than the blob, whatever part of it is asked for.
+_Answer _forged({bool cut = false}) =>
+    (_) => http.StreamedResponse(_send(_forgedBlob, cut: cut), 200);
+
 http.StreamedResponse _refuse(int status) =>
     http.StreamedResponse(const Stream.empty(), status);
 
@@ -90,6 +97,34 @@ Stream<List<int>> _start() => _send(_blob.sublist(0, _kept));
 
 Future<List<int>> _read(BlobStream blob) =>
     blob.data.expand((chunk) => chunk).toList();
+
+Future<List<int>> _getBlob(Blossom blossom, List<String> serverUrls) async {
+  final blob = await blossom.getBlob(sha256: _hash, serverUrls: serverUrls);
+  return blob.data;
+}
+
+/// Reads the file it saved, once it checked that nothing else is left.
+Future<List<int>> _downloadBlobToFile(
+  Blossom blossom,
+  List<String> serverUrls,
+) async {
+  final directory = await Directory.systemTemp.createTemp('blossom_resume');
+  final file = File('${directory.path}/blob');
+  try {
+    await blossom.downloadBlobToFile(
+      sha256: _hash,
+      outputPath: file.path,
+      serverUrls: serverUrls,
+    );
+    expect(directory.listSync(), hasLength(1));
+    return await file.readAsBytes();
+  } catch (_) {
+    expect(directory.listSync(), isEmpty);
+    rethrow;
+  } finally {
+    await directory.delete(recursive: true);
+  }
+}
 
 final _isMismatch = throwsA(isA<BlossomHashMismatchException>());
 
@@ -477,6 +512,125 @@ void main() {
       await aborted.timeout(const Duration(seconds: 1));
     });
   });
+
+  for (final (what, read) in [
+    ('getBlob', _getBlob),
+    ('downloadBlobToFile', _downloadBlobToFile),
+  ]) {
+    group('$what whose server is cut', () {
+      test('goes on from there with the next server', () async {
+        final servers = _Servers({
+          'a.example': _ranges(until: 12),
+          'b.example': _ranges(until: 24),
+          'c.example': _ranges(),
+        });
+
+        expect(await read(servers.blossom, [_a, _b, _c]), _blob);
+        expect(servers.requests, [
+          'a.example null',
+          'b.example bytes=12-',
+          'c.example bytes=24-',
+        ]);
+      });
+
+      test('goes on with a server that sends the blob whole', () async {
+        final servers = _Servers({
+          'a.example': _ranges(until: 21),
+          'b.example': _whole,
+        });
+
+        expect(await read(servers.blossom, [_a, _b]), _blob);
+        expect(servers.requests, ['a.example null', 'b.example bytes=21-']);
+      });
+
+      test('starts over with the server that ends other bytes than the '
+          'blob', () async {
+        final servers = _Servers({
+          'a.example': _forged(cut: true),
+          'b.example': _ranges(),
+        });
+
+        expect(await read(servers.blossom, [_a, _b]), _blob);
+        expect(servers.requests, [
+          'a.example null',
+          'b.example bytes=20-',
+          'b.example null',
+        ]);
+      });
+
+      test('starts over with the servers left when that one is cut '
+          'too', () async {
+        var asked = 0;
+        final servers = _Servers({
+          'a.example': _forged(cut: true),
+          'b.example': (request) =>
+              _ranges(until: ++asked == 1 ? null : 12)(request),
+          'c.example': _ranges(),
+        });
+
+        expect(await read(servers.blossom, [_a, _b, _c]), _blob);
+        expect(servers.requests, [
+          'a.example null',
+          'b.example bytes=20-',
+          'b.example null',
+          'c.example bytes=12-',
+        ]);
+      });
+
+      test('says why each server failed', () async {
+        final servers = _Servers({
+          'a.example': _forged(cut: true),
+          'b.example': _forged(),
+          'c.example': (_) => _refuse(404),
+        });
+
+        await expectLater(
+          read(servers.blossom, [_a, _b, _c]),
+          throwsA(
+            isA<BlossomRequestException>()
+                .having((e) => e.errors.values, 'errors', [
+                  isA<http.ClientException>(),
+                  isA<BlossomHashMismatchException>().having(
+                    (e) => e.actual,
+                    'the hash of what that server alone sent',
+                    sha256.convert(_forgedBlob).toString(),
+                  ),
+                  isA<HttpRequestException>(),
+                ]),
+          ),
+        );
+        expect(servers.requests, [
+          'a.example null',
+          'b.example bytes=20-',
+          'b.example null',
+          'c.example null',
+        ]);
+      });
+
+      test('ends once aborted while it waits on the next server', () async {
+        final asked = Completer<void>();
+        final blossom = Blossom(
+          httpClient: MockClient.streaming((request, _) async {
+            if (request.url.host == 'a.example') {
+              return _ranges(until: 20)(request);
+            }
+            asked.complete();
+            await (request as http.Abortable).abortTrigger;
+            throw http.RequestAbortedException(request.url);
+          }),
+        );
+
+        final aborted = expectLater(
+          read(blossom, [_a, _b, _c]),
+          throwsA(isA<http.RequestAbortedException>()),
+        );
+        await asked.future;
+        blossom.abortPending();
+
+        await aborted;
+      });
+    });
+  }
 
   test('a file goes on after a connection that was lost', () async {
     final blob = Uint8List.fromList(

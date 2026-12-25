@@ -43,9 +43,20 @@ BlossomHashMismatchException? _mismatch(
         actual: actual,
       );
 
-/// The hash of the bytes of a blob as they come, from one server or from
-/// several that each sent a part of it.
-class _BlobHash {
+/// What came of a blob so far, from one server or from several that each sent
+/// a part of it.
+abstract class _Received {
+  /// how many bytes came
+  int get length;
+
+  void add(List<int> chunk);
+
+  /// the hex sha256 of what came, once it is whole
+  Future<String> hash();
+}
+
+/// Hashes the bytes as they come, and keeps none of them.
+class _HashedBytes implements _Received {
   late final crypto.Digest _digest;
   late final ByteConversionSink _hashing = crypto.sha256.startChunkedConversion(
     ChunkedConversionSink<crypto.Digest>.withCallback(
@@ -53,51 +64,58 @@ class _BlobHash {
     ),
   );
 
-  /// how many bytes came so far
+  @override
   int length = 0;
 
+  @override
   void add(List<int> chunk) {
     _hashing.add(chunk);
     length += chunk.length;
   }
 
-  /// the hex sha256 of what came, once it is whole
-  String close() {
+  @override
+  Future<String> hash() async {
     _hashing.close();
     return _digest.toString();
   }
 }
 
-/// [chunks] of the blob [sha256] from [serverUrl], which [hash] adds to what
-/// it has of the blob already, ending with a [BlossomHashMismatchException]
-/// when it all hashes to anything else
-Stream<Uint8List> _verified(
-  Stream<Uint8List> chunks,
-  _BlobHash hash,
-  String sha256,
-  BlossomServerUrl serverUrl,
-) {
-  var failed = false;
+/// Keeps the bytes in memory, and hashes them at once.
+class _KeptBytes implements _Received {
+  final FileIO _fileIO;
+  final _builder = BytesBuilder(copy: false);
 
-  return chunks.transform(
-    StreamTransformer.fromHandlers(
-      handleData: (chunk, sink) {
-        hash.add(chunk);
-        sink.add(chunk);
-      },
-      handleError: (error, stackTrace, sink) {
-        failed = true;
-        sink.addError(error, stackTrace);
-      },
-      handleDone: (sink) {
-        if (!failed) {
-          final mismatch = _mismatch(serverUrl, sha256, hash.close());
-          if (mismatch != null) sink.addError(mismatch);
-        }
-        sink.close();
-      },
-    ),
-  );
+  /// all that came, once [hash] was asked for
+  late Uint8List bytes;
+
+  _KeptBytes(this._fileIO);
+
+  @override
+  int get length => _builder.length;
+
+  @override
+  void add(List<int> chunk) => _builder.add(chunk);
+
+  @override
+  Future<String> hash() => _fileIO.computeHash(bytes = _builder.takeBytes());
+}
+
+/// The servers a read of a blob asks one after the other.
+class _ServerQueue {
+  final List<BlossomServerUrl> _serverUrls;
+
+  /// how many were asked
+  int asked = 0;
+
+  /// why each one failed, in the order they were asked
+  final errors = <BlossomServerUrl, Object>{};
+
+  _ServerQueue(this._serverUrls);
+
+  /// the last one asked
+  BlossomServerUrl get current => _serverUrls[asked - 1];
+
+  List<BlossomServerUrl> get left => _serverUrls.sublist(asked);
 }
 
 /// [chunks] without their first [count] bytes
@@ -353,13 +371,15 @@ class HttpBlossomRepository implements BlossomRepository {
   );
 
   /// What the first of [serverUrls] to serve [read] answered, or a
-  /// [BlossomRequestException] saying why each one failed.
+  /// [BlossomRequestException] saying why each one failed, after the [errors]
+  /// of those asked before.
   Future<T> _firstToServe<T>(
     String operation,
     List<BlossomServerUrl> serverUrls,
-    Future<T> Function(BlossomServerUrl serverUrl) read,
-  ) async {
-    final errors = <BlossomServerUrl, Object>{};
+    Future<T> Function(BlossomServerUrl serverUrl) read, {
+    Map<BlossomServerUrl, Object>? errors,
+  }) async {
+    errors ??= {};
 
     for (final serverUrl in serverUrls) {
       try {
@@ -382,33 +402,24 @@ class HttpBlossomRepository implements BlossomRepository {
     int? maxBytes,
     Future<void>? abortTrigger,
   }) {
-    final abort = _abortFor(abortTrigger);
-    return _firstToServe('get', serverUrls, (serverUrl) async {
-      final response = await _requests.withRetries(
-        authorization,
-        serverUrl,
-        abort,
-        (credentials) => _http.get(
-          url: blobEndpoint(serverUrl, sha256),
-          headers: credentials,
-          maxBytes: maxBytes,
-          abortTrigger: abort.trigger,
-        ),
-      );
-      final data = response.bodyBytes;
-      final mismatch = _mismatch(
-        serverUrl,
-        sha256,
-        await fileIO.computeHash(data),
-      );
-      if (mismatch != null) throw mismatch;
-      return BlobResponse(
-        data: data,
-        mimeType: response.headers['content-type'],
-        contentLength: int.tryParse(response.headers['content-length'] ?? ''),
-        verified: true,
-      );
-    });
+    late _KeptBytes kept;
+    return _readVerified(
+      sha256: sha256,
+      serverUrls: serverUrls,
+      authorization: authorization,
+      maxBytes: maxBytes,
+      abortTrigger: abortTrigger,
+      receive: () => kept = _KeptBytes(fileIO),
+      read: (blob) async {
+        await blob.data.drain<void>();
+        return BlobResponse(
+          data: kept.bytes,
+          mimeType: blob.mimeType,
+          contentLength: blob.contentLength,
+          verified: true,
+        );
+      },
+    );
   }
 
   @override
@@ -445,35 +456,109 @@ class HttpBlossomRepository implements BlossomRepository {
     int? maxBytes,
     Future<void>? abortTrigger,
   }) async {
-    final cancelled = Completer<void>();
-    final abort = _abortFor(Future.any([?abortTrigger, cancelled.future]));
-    final hash = _BlobHash();
+    final abort = _abortFor(abortTrigger);
+    final received = _HashedBytes();
     if (resumeFrom != null) {
       await for (final chunk in resumeFrom()) {
         abort.throwIfAborted();
-        hash.add(chunk);
+        received.add(chunk);
       }
     }
+    return _streamFrom(
+      _ServerQueue(serverUrls),
+      sha256: sha256,
+      authorization: authorization,
+      maxBytes: maxBytes,
+      abort: abort,
+      received: received,
+    );
+  }
 
-    var tried = 0;
+  /// What [read] makes of the blob once it read it to the end, which ends with
+  /// an error unless the bytes are the blob. After such an error it is given
+  /// the blob again, from its start and from the servers left, or a
+  /// [BlossomRequestException] says why each one failed.
+  Future<T> _readVerified<T>({
+    required String sha256,
+    required List<BlossomServerUrl> serverUrls,
+    required BlossomAuthorization authorization,
+    required int? maxBytes,
+    required Future<void>? abortTrigger,
+    required _Received Function() receive,
+    required Future<T> Function(BlobStream blob) read,
+  }) async {
+    final abort = _abortFor(abortTrigger);
+    final servers = _ServerQueue(serverUrls);
+    while (true) {
+      final blob = await _streamFrom(
+        servers,
+        sha256: sha256,
+        authorization: authorization,
+        maxBytes: maxBytes,
+        abort: abort,
+        received: receive(),
+      );
+      var serversFailed = false;
+      try {
+        return await read(
+          BlobStream(
+            data: blob.data.handleError((Object error) {
+              serversFailed = true;
+              throw error;
+            }),
+            mimeType: blob.mimeType,
+            contentLength: blob.contentLength,
+          ),
+        );
+      } on http.RequestAbortedException {
+        rethrow;
+      } catch (_) {
+        // a file that cannot be written fails the same on every server
+        if (!serversFailed) rethrow;
+      }
+    }
+  }
+
+  /// The blob after what is [received] of it, from the first of [servers] that
+  /// serves it. When that one is cut, the next goes on from there.
+  ///
+  /// [BlobStream.data] ends with a [BlossomHashMismatchException] when all
+  /// that is [received] then is not the blob. A server that ended what others
+  /// started is left in [servers], since the start may be what is wrong.
+  Future<BlobStream> _streamFrom(
+    _ServerQueue servers, {
+    required String sha256,
+    required BlossomAuthorization authorization,
+    required int? maxBytes,
+    required OperationAbort abort,
+    required _Received received,
+  }) async {
+    abort.throwIfAborted();
+    final cancelled = Completer<void>();
+    final streamAbort = _abortFor(
+      Future.any([?abort.trigger, cancelled.future]),
+    );
+
+    var from = received.length;
     Future<BlobStream> nextToServe() =>
-        _firstToServe('get', serverUrls.sublist(tried), (serverUrl) {
-          tried++;
+        _firstToServe('get', servers.left, errors: servers.errors, (serverUrl) {
+          servers.asked++;
+          from = received.length;
           return _blobStreamFrom(
             serverUrl,
             sha256,
             authorization,
-            abort,
+            streamAbort,
             maxBytes,
-            hash,
+            received,
           );
         });
 
     final first = await nextToServe();
     late final StreamController<Uint8List> data;
 
-    /// sends what [blob] holds, and returns the error that ended it
-    Future<AsyncError?> send(BlobStream blob) async {
+    /// sends what [blob] holds, and fails when it does not end the blob
+    Future<void> send(BlobStream blob) async {
       AsyncError? failure;
       await data.addStream(
         blob.data.transform(
@@ -485,28 +570,44 @@ class HttpBlossomRepository implements BlossomRepository {
           ),
         ),
       );
-      return failure;
+      if (failure case final failure?) {
+        Error.throwWithStackTrace(failure.error, failure.stackTrace);
+      }
+      if (cancelled.isCompleted) return;
+      final mismatch = _mismatch(
+        servers.current,
+        sha256,
+        await received.hash(),
+      );
+      if (mismatch != null) throw mismatch;
     }
 
     Future<void> sendAll() async {
-      var failure = await send(first);
-      while (failure != null && _isCut(failure.error)) {
-        final BlobStream next;
+      var blob = first;
+      while (true) {
         try {
-          next = await nextToServe();
-        } on BlossomRequestException {
-          break;
-        } on http.RequestAbortedException catch (error, stackTrace) {
-          failure = AsyncError(error, stackTrace);
-          break;
+          return await send(blob);
+        } catch (error, stackTrace) {
+          servers.errors[servers.current] = error;
+          if (!_isCut(error)) {
+            if (from > 0) servers.asked--;
+            rethrow;
+          }
+          try {
+            blob = await nextToServe();
+          } on BlossomRequestException {
+            Error.throwWithStackTrace(error, stackTrace);
+          }
         }
-        failure = await send(next);
       }
-      if (failure != null) data.addError(failure.error, failure.stackTrace);
-      unawaited(data.close());
     }
 
-    data = StreamController(onListen: sendAll, onCancel: cancelled.complete);
+    data = StreamController(
+      onListen: () => unawaited(
+        sendAll().catchError(data.addError).whenComplete(data.close),
+      ),
+      onCancel: cancelled.complete,
+    );
     return BlobStream(
       data: data.stream,
       mimeType: first.mimeType,
@@ -514,19 +615,18 @@ class HttpBlossomRepository implements BlossomRepository {
     );
   }
 
-  /// What [serverUrl] sends of the blob after the bytes [hash] has, read as
-  /// the caller reads, ending with a [BlossomHashMismatchException] when they
-  /// do not make the blob, or with a [BlossomBlobTooLargeException] when they
-  /// make more than [maxBytes].
+  /// What [serverUrl] sends of the blob after what is [received] of it, which
+  /// is added there as the caller reads it, ending with a
+  /// [BlossomBlobTooLargeException] once that is more than [maxBytes].
   Future<BlobStream> _blobStreamFrom(
     BlossomServerUrl serverUrl,
     String sha256,
     BlossomAuthorization authorization,
     OperationAbort abort,
     int? maxBytes,
-    _BlobHash hash,
+    _Received received,
   ) async {
-    final from = hash.length;
+    final from = received.length;
     final (:response, :isRest) = await _requests.withRetries(
       authorization,
       serverUrl,
@@ -542,12 +642,10 @@ class HttpBlossomRepository implements BlossomRepository {
     final chunks = response.stream.map(_bytes);
     final contentLength = response.contentLength;
     return BlobStream(
-      data: _verified(
-        isRest ? chunks : _after(from, chunks),
-        hash,
-        sha256,
-        serverUrl,
-      ),
+      data: (isRest ? chunks : _after(from, chunks)).map((chunk) {
+        received.add(chunk);
+        return chunk;
+      }),
       mimeType: response.headers['content-type'],
       contentLength: isRest && contentLength != null
           ? from + contentLength
@@ -738,53 +836,15 @@ class HttpBlossomRepository implements BlossomRepository {
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
     int? maxBytes,
     Future<void>? abortTrigger,
-  }) async {
-    final abort = _abortFor(abortTrigger);
-    final errors = <BlossomServerUrl, Object>{};
-
-    // nothing is saved before the bytes proved to be the blob, so a server
-    // that fails midway or serves something else leaves the next one a clean
-    // start
-    for (final serverUrl in serverUrls) {
-      final BlobStream blob;
-      try {
-        blob = await _blobStreamFrom(
-          serverUrl,
-          sha256,
-          authorization,
-          abort,
-          maxBytes,
-          _BlobHash(),
-        );
-      } on http.RequestAbortedException {
-        rethrow;
-      } catch (e) {
-        errors[serverUrl] = e;
-        continue;
-      }
-
-      Object? serverError;
-      try {
-        await fileIO.writeFileStream(
-          outputPath,
-          blob.data.handleError((Object error) {
-            serverError = error;
-            throw error;
-          }),
-        );
-        return;
-      } on http.RequestAbortedException {
-        rethrow;
-      } catch (_) {
-        final failure = serverError;
-        // a file that cannot be written fails the same on every server
-        if (failure == null) rethrow;
-        errors[serverUrl] = failure;
-      }
-    }
-
-    throw BlossomRequestException('get', errors);
-  }
+  }) => _readVerified(
+    sha256: sha256,
+    serverUrls: serverUrls,
+    authorization: authorization,
+    maxBytes: maxBytes,
+    abortTrigger: abortTrigger,
+    receive: _HashedBytes.new,
+    read: (blob) => fileIO.writeFileStream(outputPath, blob.data),
+  );
 
   @override
   Future<void> report({

@@ -96,8 +96,10 @@ abstract class BlossomRepository {
   /// [BlossomRequestException]. Its bytes hashed to [sha256], so it is
   /// [BlobResponse.verified].
   ///
+  /// When a server is cut, the next one that has the blob goes on from there.
   /// A server whose bytes do not hash to [sha256] fails with a
-  /// [BlossomHashMismatchException].
+  /// [BlossomHashMismatchException]. One that ended what others started is
+  /// asked for the whole blob first, since the start may be what is wrong.
   Future<BlobResponse> getBlob({
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
@@ -110,11 +112,10 @@ abstract class BlossomRepository {
   /// it, or throws a [BlossomRequestException]. In a browser it opens the
   /// download dialog, [outputPath] naming the file.
   ///
-  /// A server that fails midway is moved on from, as is one whose bytes do
-  /// not hash to [sha256], which fails with a
-  /// [BlossomHashMismatchException]: nothing of them is saved. A file that
-  /// cannot be written fails with its own error, and no other server is
-  /// tried.
+  /// A server that is cut, or whose bytes do not hash to [sha256], is moved on
+  /// from as in [getBlob]: nothing is saved before the bytes proved to be the
+  /// blob. A file that cannot be written fails with its own error, and no
+  /// other server is tried.
   Future<void> downloadBlobToFile({
     required String sha256,
     required String outputPath,

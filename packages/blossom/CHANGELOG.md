@@ -2,6 +2,7 @@
 
  - `Blossom.getBlobStream` and `BlossomRepository.getBlobStream` take a `resumeFrom`, which reads the start of the blob a download that was cut left: `BlobStream.data` is then what comes after it, asked with a `Range` header (BUD-01) from any server that has the blob, and the hash is checked over both. A server that does not send a part of a blob sends it whole, and its start is dropped. A class that implements `BlossomRepository` has to take the parameter too.
  - A `BlobStream` whose server is cut, or stops sending, goes on from there with the next server that has the blob, where it ended with the error of the first. It still ends with that error when no other server goes on.
+ - `getBlob` and `downloadBlobToFile`, of `Blossom` and `BlossomRepository`, and so `Files.download` and `Files.downloadToFile`, go on the same way, where the next server sent the whole blob again. If the bytes of several servers do not make the blob, the last of them is asked for the whole of it, so a server that sends wrong bytes before it is cut still does not spoil the download.
 
 ## 0.1.1
 
