@@ -54,14 +54,15 @@ HttpRequestException _failure(String method, http.Response response, Uri url) =>
       headers: response.headers,
     );
 
-/// [body], failing with [tooLarge] once it holds more than [maxBytes], which
-/// stops reading it
+/// [body], failing with [tooLarge] once it holds more than [maxBytes] with
+/// the [before] bytes that came before it, which stops reading it
 Stream<List<int>> _atMost(
   Stream<List<int>> body,
   int maxBytes,
-  Object Function() tooLarge,
-) async* {
-  var received = 0;
+  Object Function() tooLarge, {
+  int before = 0,
+}) async* {
+  var received = before;
   await for (final chunk in body) {
     received += chunk.length;
     if (received > maxBytes) throw tooLarge();
@@ -323,13 +324,15 @@ class BlossomHttp {
   /// [response] with a body that takes [maxBytes] at most: it fails at once
   /// when the server says it holds more, or once it does, with a
   /// [BlossomBlobTooLargeException] when the body is a [blob] and with a
-  /// [http.ClientException] otherwise. [abort] then ends the request.
+  /// [http.ClientException] otherwise. [abort] then ends the request. The
+  /// [before] bytes that came before the body count too.
   http.StreamedResponse _capped(
     http.StreamedResponse response,
     int maxBytes,
     Uri url,
     Completer<void> abort, {
     bool blob = true,
+    int before = 0,
   }) {
     Object tooLarge([int? contentLength]) {
       _abort(abort);
@@ -346,11 +349,11 @@ class BlossomHttp {
     }
 
     final contentLength = response.contentLength;
-    if (contentLength != null && contentLength > maxBytes) {
-      throw tooLarge(contentLength);
+    if (contentLength != null && before + contentLength > maxBytes) {
+      throw tooLarge(before + contentLength);
     }
     return _StreamedResponse(
-      _atMost(response.stream, maxBytes, tooLarge),
+      _atMost(response.stream, maxBytes, tooLarge, before: before),
       response,
     );
   }
@@ -603,9 +606,13 @@ class BlossomHttp {
   /// the status and headers, and the response's `stream` reads the body at the
   /// pace the listener reads it. Cancelling its subscription aborts the
   /// download.
+  ///
+  /// It asks for what comes after the first [from] bytes, which a server that
+  /// does so answers with 206. Any other 2xx answer is the whole body.
   Future<http.StreamedResponse> getStream({
     required Uri url,
     Map<String, String> headers = const {},
+    int from = 0,
     int? maxBytes,
     Future<void>? abortTrigger,
   }) async {
@@ -615,6 +622,11 @@ class BlossomHttp {
       url,
       abortTrigger: abort.future,
     )..headers.addAll(headers);
+    if (from > 0) {
+      request.headers['Range'] = 'bytes=$from-';
+      // the range of a compressed body would count compressed bytes
+      request.headers['Accept-Encoding'] = 'identity';
+    }
 
     _pending.add(abort);
     final http.StreamedResponse response;
@@ -630,7 +642,13 @@ class BlossomHttp {
       }
       response = maxBytes == null
           ? answer
-          : _capped(answer, maxBytes, url, abort);
+          : _capped(
+              answer,
+              maxBytes,
+              url,
+              abort,
+              before: answer.statusCode == 206 ? from : 0,
+            );
     } catch (_) {
       _pending.remove(abort);
       rethrow;

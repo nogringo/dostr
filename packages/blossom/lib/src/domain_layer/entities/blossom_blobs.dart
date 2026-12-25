@@ -175,13 +175,16 @@ class BlobResponse {
 /// `data.listen(null).cancel()`.
 class BlobStream {
   /// The bytes of the blob, in the chunks the server sends, read as the
-  /// listener reads them. Ends with a `BlossomHashMismatchException` when
-  /// they do not hash to the sha256 that was asked for, and with a
-  /// `TimeoutException` once the server stopped sending them.
+  /// listener reads them, less those of the `resumeFrom` it was asked with.
+  /// Ends with a `BlossomHashMismatchException` when they do not hash to the
+  /// sha256 that was asked for. Once a server was cut or stopped sending them
+  /// and no other goes on from there, it ends with the error of that server,
+  /// such as a `ClientException` or a `TimeoutException`.
   final Stream<Uint8List> data;
   final String? mimeType;
 
-  /// the size the server said the blob has, null when it gave none
+  /// the size the server said the whole blob has, what a `resumeFrom` gave
+  /// included, null when it gave none
   final int? contentLength;
 
   BlobStream({required this.data, this.mimeType, this.contentLength});

@@ -3,9 +3,9 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
-/// A Blossom server on the VM for browser_upload_test.dart, which answers a
+/// A Blossom server on the VM for the tests of this folder, which answers a
 /// page of another origin as BUD-01 asks. It sends its url, then what each
-/// upload it took looked like.
+/// upload it took looked like and the `Range` of each download that had one.
 ///
 /// In the `stalled` [mode] it never reads the body of an upload, and in the
 /// `full` one it refuses every upload with a 413. In the `verbose` one that
@@ -65,7 +65,22 @@ Future<void> hybridMain(dynamic channel, Object? mode) async {
           ..headers.contentType = ContentType.json
           ..write('{"url":"$url/$hash","sha256":"$hash"}');
       case 'GET' when blobs.containsKey(path.substring(1)):
-        response.add(blobs[path.substring(1)]!);
+        final blob = blobs[path.substring(1)]!;
+        final range = request.headers.value('range');
+        if (range == null) {
+          response.add(blob);
+          break;
+        }
+        channel.sink.add(range);
+        final from = int.parse(range.substring(6, range.length - 1));
+        response
+          ..statusCode = HttpStatus.partialContent
+          ..contentLength = blob.length - from
+          ..headers.set(
+            'content-range',
+            'bytes $from-${blob.length - 1}/${blob.length}',
+          )
+          ..add(Uint8List.sublistView(blob, from));
       default:
         response.statusCode = HttpStatus.notFound;
     }

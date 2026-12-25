@@ -155,6 +155,7 @@ try {
 A download checks that the bytes hash to the sha256 it asked for.
 A server that serves anything else fails with a `BlossomHashMismatchException`: `getBlob` and `downloadBlobToFile` move on to the next server, and nothing of those bytes is saved.
 `getBlobStream` ends with it instead, since the bytes were handed over by then.
+Drop them all, and what a `resumeFrom` gave: nothing says which part is wrong.
 
 A download takes whatever size the server sends, unless you give it `maxBytes`.
 A server that serves more bytes than that, or says it will, then fails with a `BlossomBlobTooLargeException`, and the same reads move on to the next server.
@@ -536,7 +537,8 @@ Like `getBlob`, but streams the data in the chunks the server sends, read as you
 The `BlobStream` gives the `mimeType` and the `contentLength` the server announced, and the bytes as `data`.
 The bytes are checked once they were all read, so other bytes end `data` with a `BlossomHashMismatchException` rather than fall back to the next server.
 With `maxBytes`, a server that says it will serve more is moved on from, and `data` ends with a `BlossomBlobTooLargeException` once one that did not say so serves more.
-A server that stops sending ends `data` with a `TimeoutException`, see [Timeouts](#timeouts).
+When a server is cut, or stops sending (see [Timeouts](#timeouts)), the next one that has the blob goes on from there.
+When none does, `data` ends with the error of that cut, such as a `ClientException` or a `TimeoutException`.
 
 A `BlobStream` holds its connection until `data` was read to the end, its subscription was cancelled or the `abortTrigger` completed.
 Let go of one you will not read after all with `blob.data.listen(null).cancel()`.
@@ -548,6 +550,23 @@ await for (final chunk in blob.data) {
 }
 ```
 
+Keep what came of a download that was cut, and give it as `resumeFrom` to go on from there, on any server that has the blob:
+
+```dart
+final partial = File('$hash.part');
+final blob = await blossom.getBlobStream(
+  sha256: hash,
+  serverUrls: servers,
+  resumeFrom: await partial.exists() ? partial.openRead : null,
+);
+await blob.data.cast<List<int>>().pipe(
+  partial.openWrite(mode: FileMode.append),
+);
+```
+
+`data` is then what comes after those bytes, `contentLength` is still the size of the whole blob, and the hash is checked over both.
+A server that does not send a part of a blob sends it whole, and its start is dropped, so `data` is the same.
+
 ```dart
 Future<BlobStream> getBlobStream({
   required String sha256,
@@ -555,6 +574,7 @@ Future<BlobStream> getBlobStream({
   bool authForAnyBlob = false,
   List<String>? serverUrls,
   String? pubkeyToFetchUserServerList,
+  Stream<List<int>> Function()? resumeFrom,
   int? maxBytes,
   Future<void>? abortTrigger,
 })

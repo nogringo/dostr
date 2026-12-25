@@ -1,3 +1,8 @@
+## 0.1.2
+
+ - `Blossom.getBlobStream` and `BlossomRepository.getBlobStream` take a `resumeFrom`, which reads the start of the blob a download that was cut left: `BlobStream.data` is then what comes after it, asked with a `Range` header (BUD-01) from any server that has the blob, and the hash is checked over both. A server that does not send a part of a blob sends it whole, and its start is dropped. A class that implements `BlossomRepository` has to take the parameter too.
+ - A `BlobStream` whose server is cut, or stops sending, goes on from there with the next server that has the blob, where it ended with the error of the first. It still ends with that error when no other server goes on.
+
 ## 0.1.1
 
  - `Blossom.uploadBlob`, `uploadBlobFromFile`, `uploadBlobFromStream`, `checkUpload` and `mirrorToServers`, and `Files.upload`, `uploadFromFile` and `uploadFromStream`, take a `pinFor`: the pubkeys the servers keep the blob for, each in a `p` tag of the authorization (the Blob pinning BUD, a draft), which is how a blob is sent to somebody's inbox servers (the Inbox servers BUD, a draft). A pubkey that is not 64 hex characters throws a `FormatException` before anything is sent.

@@ -154,15 +154,21 @@ abstract class BlossomRepository {
   Future<void> directCheck({required Uri url, Future<void>? abortTrigger});
 
   /// Streams the blob from the first server that has it, in the chunks the
-  /// server sends, read as the caller reads them.
+  /// server sends, read as the caller reads them. When that server is cut,
+  /// the next one that has the blob goes on from there.
+  ///
+  /// [resumeFrom] reads the start of the blob the caller already has, and
+  /// [BlobStream.data] is what comes after it. A server that does not send a
+  /// part of a blob sends it whole, and its start is dropped.
   ///
   /// [BlobStream.data] ends with a [BlossomHashMismatchException] when the
-  /// bytes do not hash to [sha256], and with a
-  /// [BlossomBlobTooLargeException] once they are more than [maxBytes].
+  /// bytes, those of [resumeFrom] included, do not hash to [sha256], and with
+  /// a [BlossomBlobTooLargeException] once they are more than [maxBytes].
   Future<BlobStream> getBlobStream({
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
+    Stream<List<int>> Function()? resumeFrom,
     int? maxBytes,
     Future<void>? abortTrigger,
   });

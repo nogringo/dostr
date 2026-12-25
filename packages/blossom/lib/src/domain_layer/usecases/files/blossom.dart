@@ -1014,10 +1014,24 @@ class Blossom {
   /// reads them, so a large file such as a video is never held whole in
   /// memory.
   ///
-  /// Servers resolve as in [getBlob]. [BlobStream.data] ends with a
-  /// [BlossomHashMismatchException] when the bytes do not hash to [sha256]:
-  /// by then they were handed over, so no other server is tried. Read with
-  /// [getBlob] or [downloadBlobToFile] for bytes that are checked first.
+  /// Servers resolve as in [getBlob]. When the one that sends the blob is
+  /// cut, the next of [serverUrls], or of the server list being read, goes on
+  /// from there, and [BlobStream.data] ends with the error of the cut when
+  /// none does.
+  ///
+  /// [resumeFrom] goes on with a download that was cut: it reads the start of
+  /// the blob the caller kept, such as the `openRead` of a partial file, and
+  /// [BlobStream.data] is what comes after it, to append there. It is read
+  /// before a server is asked, once more for the server list that follows
+  /// [serverUrls], and an error it gives fails the call. Any server that has
+  /// the blob can go on. One that does not send a part of a blob [BUD-01]
+  /// sends it whole, and its start is dropped.
+  ///
+  /// [BlobStream.data] ends with a [BlossomHashMismatchException] when the
+  /// bytes, those of [resumeFrom] included, do not hash to [sha256]: by then
+  /// they were handed over, so no other server is tried. Drop what was kept
+  /// too, since nothing says which part is wrong. Read with [getBlob] or
+  /// [downloadBlobToFile] for bytes that are checked first.
   ///
   /// With [maxBytes], a server that says it will serve more is moved on
   /// from, and [BlobStream.data] ends with a [BlossomBlobTooLargeException]
@@ -1037,6 +1051,7 @@ class Blossom {
     bool authForAnyBlob = false,
     List<String>? serverUrls,
     String? pubkeyToFetchUserServerList,
+    Stream<List<int>> Function()? resumeFrom,
     int? maxBytes,
     Future<void>? abortTrigger,
   }) => _readBlob(
@@ -1050,6 +1065,7 @@ class Blossom {
       sha256: hash,
       authorization: authorization,
       serverUrls: servers,
+      resumeFrom: resumeFrom,
       maxBytes: maxBytes,
       abortTrigger: abortTrigger,
     ),

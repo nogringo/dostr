@@ -10,7 +10,7 @@ import '../../../domain_layer/entities/http_request_exception.dart';
 import '../../../domain_layer/entities/operation_abort.dart';
 import '../../http/blossom_http.dart';
 
-const _isWeb = bool.fromEnvironment('dart.library.js_interop');
+const isWeb = bool.fromEnvironment('dart.library.js_interop');
 
 /// how long what a server said it supports is believed
 const _featuresLifetime = Duration(hours: 1);
@@ -232,7 +232,7 @@ class BlossomRequests {
       final cors = response.headers['access-control-allow-methods'];
       // a browser shows a page the Allow header alone, and enforces the other
       // list itself
-      methods = cors == null && _isWeb
+      methods = cors == null && isWeb
           ? allow
           : allow.intersection(_methods(cors));
     } on http.RequestAbortedException {

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
@@ -16,6 +17,7 @@ import '../../../domain_layer/entities/blossom_payment.dart';
 import '../../../domain_layer/entities/blossom_request_exception.dart';
 import '../../../domain_layer/entities/blossom_strategies.dart';
 import '../../../domain_layer/entities/file_hash_progress.dart';
+import '../../../domain_layer/entities/http_request_exception.dart';
 import '../../../domain_layer/entities/operation_abort.dart';
 import '../../../domain_layer/repositories/blossom_repository.dart';
 import '../../http/blossom_http.dart';
@@ -41,25 +43,46 @@ BlossomHashMismatchException? _mismatch(
         actual: actual,
       );
 
-/// [chunks] of the blob [sha256] from [serverUrl], ending with a
-/// [BlossomHashMismatchException] when they hash to anything else
+/// The hash of the bytes of a blob as they come, from one server or from
+/// several that each sent a part of it.
+class _BlobHash {
+  late final crypto.Digest _digest;
+  late final ByteConversionSink _hashing = crypto.sha256.startChunkedConversion(
+    ChunkedConversionSink<crypto.Digest>.withCallback(
+      (digests) => _digest = digests.single,
+    ),
+  );
+
+  /// how many bytes came so far
+  int length = 0;
+
+  void add(List<int> chunk) {
+    _hashing.add(chunk);
+    length += chunk.length;
+  }
+
+  /// the hex sha256 of what came, once it is whole
+  String close() {
+    _hashing.close();
+    return _digest.toString();
+  }
+}
+
+/// [chunks] of the blob [sha256] from [serverUrl], which [hash] adds to what
+/// it has of the blob already, ending with a [BlossomHashMismatchException]
+/// when it all hashes to anything else
 Stream<Uint8List> _verified(
   Stream<Uint8List> chunks,
+  _BlobHash hash,
   String sha256,
   BlossomServerUrl serverUrl,
 ) {
-  late crypto.Digest digest;
-  final hashing = crypto.sha256.startChunkedConversion(
-    ChunkedConversionSink<crypto.Digest>.withCallback(
-      (digests) => digest = digests.single,
-    ),
-  );
   var failed = false;
 
   return chunks.transform(
     StreamTransformer.fromHandlers(
       handleData: (chunk, sink) {
-        hashing.add(chunk);
+        hash.add(chunk);
         sink.add(chunk);
       },
       handleError: (error, stackTrace, sink) {
@@ -68,8 +91,7 @@ Stream<Uint8List> _verified(
       },
       handleDone: (sink) {
         if (!failed) {
-          hashing.close();
-          final mismatch = _mismatch(serverUrl, sha256, digest.toString());
+          final mismatch = _mismatch(serverUrl, sha256, hash.close());
           if (mismatch != null) sink.addError(mismatch);
         }
         sink.close();
@@ -77,6 +99,42 @@ Stream<Uint8List> _verified(
     ),
   );
 }
+
+/// [chunks] without their first [count] bytes
+Stream<Uint8List> _after(int count, Stream<Uint8List> chunks) {
+  if (count == 0) return chunks;
+  var left = count;
+  return chunks
+      .map((chunk) {
+        final skipped = min(left, chunk.length);
+        left -= skipped;
+        return Uint8List.sublistView(chunk, skipped);
+      })
+      .where((chunk) => chunk.isNotEmpty);
+}
+
+final _contentRange = RegExp(
+  r'^bytes (\d+)-(\d+)/(\d+|\*)$',
+  caseSensitive: false,
+);
+
+/// Whether a 206 answer is all that comes after the first [from] bytes, as
+/// its [contentRange] says. A browser may hide that header, and the hash of
+/// the blob tells then.
+bool _isRestAfter(int from, String? contentRange) {
+  if (contentRange == null) return true;
+  final range = _contentRange.firstMatch(contentRange);
+  if (range == null || int.parse(range[1]!) != from) return false;
+  final size = int.tryParse(range[3]!);
+  return size == null || int.parse(range[2]!) == size - 1;
+}
+
+/// Whether another server may send what is left of a blob after [error] ended
+/// the answer of one, rather than the read being over.
+bool _isCut(Object error) =>
+    error is! http.RequestAbortedException &&
+    error is! BlossomHashMismatchException &&
+    error is! BlossomBlobTooLargeException;
 
 /// The page of [limit] blobs at most that comes after the blob [cursor]
 /// names, cut out of what a server answered. A server that knows nothing of
@@ -383,45 +441,158 @@ class HttpBlossomRepository implements BlossomRepository {
     required String sha256,
     required List<BlossomServerUrl> serverUrls,
     BlossomAuthorization authorization = const BlossomAuthorization.none(),
+    Stream<List<int>> Function()? resumeFrom,
     int? maxBytes,
     Future<void>? abortTrigger,
-  }) {
-    final abort = _abortFor(abortTrigger);
-    return _firstToServe(
-      'get',
-      serverUrls,
-      (serverUrl) =>
-          _blobStreamFrom(serverUrl, sha256, authorization, abort, maxBytes),
+  }) async {
+    final cancelled = Completer<void>();
+    final abort = _abortFor(Future.any([?abortTrigger, cancelled.future]));
+    final hash = _BlobHash();
+    if (resumeFrom != null) {
+      await for (final chunk in resumeFrom()) {
+        abort.throwIfAborted();
+        hash.add(chunk);
+      }
+    }
+
+    var tried = 0;
+    Future<BlobStream> nextToServe() =>
+        _firstToServe('get', serverUrls.sublist(tried), (serverUrl) {
+          tried++;
+          return _blobStreamFrom(
+            serverUrl,
+            sha256,
+            authorization,
+            abort,
+            maxBytes,
+            hash,
+          );
+        });
+
+    final first = await nextToServe();
+    late final StreamController<Uint8List> data;
+
+    /// sends what [blob] holds, and returns the error that ended it
+    Future<AsyncError?> send(BlobStream blob) async {
+      AsyncError? failure;
+      await data.addStream(
+        blob.data.transform(
+          StreamTransformer.fromHandlers(
+            handleError: (error, stackTrace, sink) {
+              failure = AsyncError(error, stackTrace);
+              sink.close();
+            },
+          ),
+        ),
+      );
+      return failure;
+    }
+
+    Future<void> sendAll() async {
+      var failure = await send(first);
+      while (failure != null && _isCut(failure.error)) {
+        final BlobStream next;
+        try {
+          next = await nextToServe();
+        } on BlossomRequestException {
+          break;
+        } on http.RequestAbortedException catch (error, stackTrace) {
+          failure = AsyncError(error, stackTrace);
+          break;
+        }
+        failure = await send(next);
+      }
+      if (failure != null) data.addError(failure.error, failure.stackTrace);
+      unawaited(data.close());
+    }
+
+    data = StreamController(onListen: sendAll, onCancel: cancelled.complete);
+    return BlobStream(
+      data: data.stream,
+      mimeType: first.mimeType,
+      contentLength: first.contentLength,
     );
   }
 
-  /// The blob as [serverUrl] sends it, read as the caller reads, ending with
-  /// a [BlossomHashMismatchException] when the bytes are not the blob, or
-  /// with a [BlossomBlobTooLargeException] when they are more than
-  /// [maxBytes].
+  /// What [serverUrl] sends of the blob after the bytes [hash] has, read as
+  /// the caller reads, ending with a [BlossomHashMismatchException] when they
+  /// do not make the blob, or with a [BlossomBlobTooLargeException] when they
+  /// make more than [maxBytes].
   Future<BlobStream> _blobStreamFrom(
     BlossomServerUrl serverUrl,
     String sha256,
     BlossomAuthorization authorization,
     OperationAbort abort,
     int? maxBytes,
+    _BlobHash hash,
   ) async {
-    final response = await _requests.withRetries(
+    final from = hash.length;
+    final (:response, :isRest) = await _requests.withRetries(
       authorization,
       serverUrl,
       abort,
-      (credentials) => _http.getStream(
+      (credentials) => _getAfter(
+        from,
         url: blobEndpoint(serverUrl, sha256),
         headers: credentials,
         maxBytes: maxBytes,
         abortTrigger: abort.trigger,
       ),
     );
+    final chunks = response.stream.map(_bytes);
+    final contentLength = response.contentLength;
     return BlobStream(
-      data: _verified(response.stream.map(_bytes), sha256, serverUrl),
+      data: _verified(
+        isRest ? chunks : _after(from, chunks),
+        hash,
+        sha256,
+        serverUrl,
+      ),
       mimeType: response.headers['content-type'],
-      contentLength: response.contentLength,
+      contentLength: isRest && contentLength != null
+          ? from + contentLength
+          : contentLength,
     );
+  }
+
+  /// What [url] serves after its first [from] bytes, or the whole of it, when
+  /// the server does not send a part.
+  Future<({http.StreamedResponse response, bool isRest})> _getAfter(
+    int from, {
+    required Uri url,
+    required Map<String, String> headers,
+    required int? maxBytes,
+    required Future<void>? abortTrigger,
+  }) async {
+    Future<http.StreamedResponse> get({int from = 0}) => _http.getStream(
+      url: url,
+      headers: headers,
+      from: from,
+      maxBytes: maxBytes,
+      abortTrigger: abortTrigger,
+    );
+
+    if (from > 0) {
+      try {
+        final response = await get(from: from);
+        if (response.statusCode != 206) {
+          return (response: response, isRest: false);
+        }
+        if (_isRestAfter(from, response.headers['content-range'])) {
+          return (response: response, isRest: true);
+        }
+        unawaited(response.stream.listen(null).cancel());
+      } on http.RequestAbortedException {
+        rethrow;
+      } on HttpRequestException catch (refusal) {
+        if (refusal.statusCode != 416) rethrow;
+      } on http.ClientException {
+        // a browser refuses to send a Range the server does not allow, and
+        // does not say so
+        if (!isWeb) rethrow;
+      }
+    }
+    return (response: await get(), isRest: false);
   }
 
   @override
@@ -583,6 +754,7 @@ class HttpBlossomRepository implements BlossomRepository {
           authorization,
           abort,
           maxBytes,
+          _BlobHash(),
         );
       } on http.RequestAbortedException {
         rethrow;
