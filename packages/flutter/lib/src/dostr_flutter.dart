@@ -133,7 +133,11 @@ class DostrFlutter {
       clientMetadata: clientMetadata,
       cancel: cancel,
     );
-    await _loginWithBunker(connection, authCallback: authCallback);
+    await _loginWithBunker(
+      connection,
+      authCallback: authCallback,
+      cancel: cancel,
+    );
     return connection;
   }
 
@@ -150,17 +154,23 @@ class DostrFlutter {
       nostrConnect,
       cancel: cancel,
     );
-    await _loginWithBunker(connection, authCallback: authCallback);
+    await _loginWithBunker(
+      connection,
+      authCallback: authCallback,
+      cancel: cancel,
+    );
     return connection;
   }
 
   Future<void> _loginWithBunker(
     BunkerConnection connection, {
     void Function(String url)? authCallback,
+    Future<void>? cancel,
   }) async {
     final signer = await bunkers.createSigner(
       connection,
       authCallback: authCallback,
+      cancel: cancel,
     );
     // the login screen behind authCallback may be gone by the next challenge
     signer.authCallback = addBunkerAuthUrl;

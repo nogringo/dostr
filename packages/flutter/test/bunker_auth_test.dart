@@ -1,6 +1,7 @@
 @TestOn('vm')
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dostr_core/dostr_core.dart';
@@ -94,5 +95,30 @@ void main() {
     expect(loginUrls, contains(loginAuthUrl));
     expect(loginUrls, isNot(contains(signAuthUrl)));
     expect(bunkerAuthUrls, contains(signAuthUrl));
+  });
+
+  test('a bunker login cancelled while the bunker holds back the pubkey '
+      'logs nobody in', () async {
+    dostr = TestDostrFlutter();
+    remoteSigner.answers['get_public_key'] = {
+      'result': 'auth_url',
+      'error': loginAuthUrl,
+    };
+    final challenged = Completer<void>();
+    final cancel = Completer<void>();
+
+    final loggingIn = dostr.dostrFlutter.loginWithBunkerUrl(
+      'bunker://${MockRemoteSigner.signerPublicKey}?relay=${relay.url}',
+      authCallback: (_) => challenged.complete(),
+      cancel: cancel.future,
+    );
+    await challenged.future;
+    cancel.complete();
+
+    await expectLater(
+      loggingIn,
+      throwsA(isA<BunkerConnectCancelledException>()),
+    );
+    expect(dostr.accounts.getLoggedAccount(), isNull);
   });
 }

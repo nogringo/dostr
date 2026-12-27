@@ -461,6 +461,75 @@ void main() {
     );
   });
 
+  test('connect stops waiting for the pubkey once cancelled', () async {
+    final silentRelay = MockRelay();
+    await silentRelay.start();
+    addTearDown(silentRelay.stop);
+    final asked = Completer<void>();
+    silentRelay.onEvent = (_) => asked.complete();
+    final cancel = Completer<void>();
+
+    final connecting = Nip46Signer.connect(
+      connection: connectionTo([silentRelay.url]),
+      relayReqs: relayReqs,
+      relayPublishes: relayPublishes,
+      signerFactory: signerFactory,
+      cancel: cancel.future,
+    );
+    await asked.future;
+    cancel.complete();
+
+    await expectLater(
+      connecting,
+      throwsA(isA<BunkerConnectCancelledException>()),
+    );
+    while (silentRelay.openClients.any((c) => c.subscriptions.isNotEmpty)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  });
+
+  test('connect cancelled from the start asks for no pubkey', () async {
+    final relay = MockRelay();
+    await relay.start();
+    addTearDown(relay.stop);
+    MockRemoteSigner([relay]);
+
+    await expectLater(
+      Nip46Signer.connect(
+        connection: connectionTo([relay.url]),
+        relayReqs: relayReqs,
+        relayPublishes: relayPublishes,
+        signerFactory: signerFactory,
+        cancel: Future.value(),
+      ),
+      throwsA(isA<BunkerConnectCancelledException>()),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    expect(relay.received('EVENT'), isEmpty);
+  });
+
+  test('a cancel after connect leaves the signer alone', () async {
+    final relay = MockRelay();
+    await relay.start();
+    addTearDown(relay.stop);
+    MockRemoteSigner([relay]);
+    final cancel = Completer<void>();
+
+    final connected = await Nip46Signer.connect(
+      connection: connectionTo([relay.url]),
+      relayReqs: relayReqs,
+      relayPublishes: relayPublishes,
+      signerFactory: signerFactory,
+      cancel: cancel.future,
+    );
+    addTearDown(connected.dispose);
+    cancel.complete();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(await connected.ping(), 'pong');
+  });
+
   group('with a bunker that does not answer', () {
     late MockRelay silentRelay;
     late Nip46Signer signer;

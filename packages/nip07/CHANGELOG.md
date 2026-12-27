@@ -1,3 +1,7 @@
+## 0.1.2
+
+ - `Nip07Signer.connect` no longer gives up after 10 minutes: the user may have to approve the request for their pubkey. It takes a `cancel` future, and throws a `SignerRequestCancelledException` once it completes. `timeout` is null by default, and still sets a time limit. `Nip07Signer.defaultPublicKeyTimeout` is deprecated.
+
 ## 0.1.1
 
  - The encryption methods send `publicKey` as `current_user`, so an extension that reads it refuses to encrypt or decrypt as another account.

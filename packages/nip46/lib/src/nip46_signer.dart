@@ -5,6 +5,7 @@ import 'package:dostr_core/dostr_core.dart';
 import 'package:rxdart/rxdart.dart';
 
 import 'bounded_lru_set.dart';
+import 'bunker_connect_cancelled_exception.dart';
 import 'bunker_connection.dart';
 import 'bunker_request.dart';
 import 'nip46_message.dart';
@@ -65,8 +66,8 @@ class Nip46Signer with ConcurrencyLimiterMixin implements NostrSigner {
   /// Lower this if you hit relay rate limits.
   static const int defaultMaxConcurrentRequests = 100;
 
-  /// How long [connect] waits for the user's pubkey, which the remote signer
-  /// may ask the user to approve first.
+  /// How long [connect] waited for the user's pubkey by default up to 0.2.0.
+  @Deprecated('connect has no time limit by default')
   static const Duration defaultConnectTimeout = Duration(minutes: 10);
 
   /// A signer for the user [publicKey] of the bunker behind [connection], such
@@ -112,9 +113,12 @@ class Nip46Signer with ConcurrencyLimiterMixin implements NostrSigner {
   /// Asks the bunker behind [connection] for the user's pubkey, and completes
   /// with a signer for it.
   ///
-  /// Throws a [SignerRequestRejectedException] when the bunker refuses, and a
-  /// [SignerRequestFailedException] when no valid pubkey came within
-  /// [timeout].
+  /// The bunker may ask the user to approve that first, so this waits until
+  /// [cancel] completes, or [timeout] passes if there is one.
+  ///
+  /// Throws a [SignerRequestRejectedException] when the bunker refuses, a
+  /// [SignerRequestFailedException] when no valid pubkey came, and a
+  /// [BunkerConnectCancelledException] once [cancel] completes.
   static Future<Nip46Signer> connect({
     required BunkerConnection connection,
     required RelayReqs relayReqs,
@@ -123,7 +127,8 @@ class Nip46Signer with ConcurrencyLimiterMixin implements NostrSigner {
     EventVerifier? verifier,
     required LocalSignerFactory signerFactory,
     int maxConcurrentRequests = defaultMaxConcurrentRequests,
-    Duration timeout = defaultConnectTimeout,
+    Duration? timeout,
+    Future<void>? cancel,
   }) async {
     final signer = Nip46Signer._(
       connection: connection,
@@ -136,7 +141,7 @@ class Nip46Signer with ConcurrencyLimiterMixin implements NostrSigner {
       maxConcurrentRequests: maxConcurrentRequests,
     );
     try {
-      signer._publicKey = await signer._fetchPublicKey(timeout);
+      signer._publicKey = await signer._fetchPublicKey(timeout, cancel);
       return signer;
     } catch (_) {
       await signer.dispose();
@@ -148,9 +153,19 @@ class Nip46Signer with ConcurrencyLimiterMixin implements NostrSigner {
   /// again after.
   BunkerConnection get connection => _connection;
 
-  Future<String> _fetchPublicKey(Duration timeout) async {
+  Future<String> _fetchPublicKey(
+    Duration? timeout,
+    Future<void>? cancel,
+  ) async {
     final request = BunkerRequest(method: 'get_public_key');
-    final pubkey = await _sendWithin(request, timeout);
+    cancel
+        ?.whenComplete(
+          () => _fail(request.id, const BunkerConnectCancelledException()),
+        )
+        .ignore();
+    final pubkey = await (timeout == null
+        ? _send(request)
+        : _sendWithin(request, timeout));
     if (!isHexPubkey(pubkey)) {
       throw SignerRequestFailedException(
         'The bunker sent an invalid pubkey',

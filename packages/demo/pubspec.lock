@@ -141,7 +141,7 @@ packages:
       path: "../blossom"
       relative: true
     source: path
-    version: "0.1.1"
+    version: "0.1.2"
   dostr_blossom_url:
     dependency: "direct overridden"
     description:
@@ -204,7 +204,7 @@ packages:
       path: "../nip07"
       relative: true
     source: path
-    version: "0.1.1"
+    version: "0.1.2"
   dostr_nip19:
     dependency: "direct main"
     description:
@@ -225,7 +225,7 @@ packages:
       path: "../nip46"
       relative: true
     source: path
-    version: "0.2.0"
+    version: "0.2.1"
   dostr_nip49:
     dependency: "direct main"
     description:

@@ -5,6 +5,7 @@ import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_nip05/dostr_nip05.dart';
 import 'package:dostr_nip19/dostr_nip19.dart';
 import 'package:dostr_nip46/dostr_nip46.dart';
+import 'package:dostr_signer/dostr_signer.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -385,7 +386,12 @@ class _NLoginState extends State<NLogin> {
       return;
     }
 
-    final signer = await Nip07Signer.connect();
+    final Nip07Signer signer;
+    try {
+      signer = await Nip07Signer.connect(cancel: controller.disposed);
+    } on SignerRequestException {
+      return;
+    }
     final pubkey = signer.publicKey;
 
     if (_accounts.hasAccount(pubkey)) {

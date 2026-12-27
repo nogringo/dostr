@@ -257,12 +257,14 @@ class Bunkers {
       1000;
 
   /// A signer for [connection], once the remote signer sent the user's
-  /// pubkey, see [Nip46Signer.connect].
+  /// pubkey. Waits for it until [cancel] completes, or [timeout] passes if
+  /// there is one, see [Nip46Signer.connect].
   Future<Nip46Signer> createSigner(
     BunkerConnection connection, {
     void Function(String url)? authCallback,
     EventVerifier? verifier,
-    Duration timeout = Nip46Signer.defaultConnectTimeout,
+    Duration? timeout,
+    Future<void>? cancel,
   }) => Nip46Signer.connect(
     connection: connection,
     relayReqs: _relayReqs,
@@ -271,5 +273,6 @@ class Bunkers {
     verifier: verifier,
     signerFactory: _signerFactory,
     timeout: timeout,
+    cancel: cancel,
   );
 }

@@ -1,3 +1,7 @@
+## 0.2.1
+
+ - `Bunkers.createSigner` and `Nip46Signer.connect` no longer give up after 10 minutes: the user may have to approve the request for their pubkey, so they wait as `connectWithBunkerUrl` does. They take a `cancel` future, and once it completes they close their subscription and throw a `BunkerConnectCancelledException`. `timeout` is null by default, and still sets a time limit. `Nip46Signer.defaultConnectTimeout` is deprecated.
+
 ## 0.2.0
 
  - **BREAKING** `connectWithBunkerUrl` and `connectWithNostrConnect` no longer give up after `timeout`: nobody knows when the user will scan the QR code or approve the bunker, nor whether they will. They take a `cancel` future instead, and once it completes they close their subscription and throw a `BunkerConnectCancelledException`. A `connectWithBunkerUrl` cancelled before it sent its `connect` request no longer sends it. `Nip46Signer.defaultConnectTimeout` remains the timeout of `createSigner` and `Nip46Signer.connect`.

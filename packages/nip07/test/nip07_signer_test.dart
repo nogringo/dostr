@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_nip01/dostr_nip01.dart';
 import 'package:dostr_nip07/dostr_nip07.dart';
@@ -98,6 +100,34 @@ void main() {
         Nip07Signer.connect(timeout: const Duration(milliseconds: 10)),
         throwsA(isA<SignerRequestFailedException>()),
       );
+    });
+
+    test('stops waiting once cancelled, whatever comes after', () async {
+      extension
+        ..hang = true
+        ..tamper = refuse;
+      final cancel = Completer<void>();
+
+      final connecting = Nip07Signer.connect(cancel: cancel.future);
+      cancel.complete();
+
+      await expectLater(
+        connecting,
+        throwsA(isA<SignerRequestCancelledException>()),
+      );
+      extension.release();
+      await pumpEventQueue();
+    });
+
+    test('ignores a cancel that comes after the pubkey', () async {
+      final cancel = Completer<void>();
+
+      final connected = await Nip07Signer.connect(cancel: cancel.future);
+      addTearDown(connected.dispose);
+      cancel.complete();
+      await pumpEventQueue();
+
+      expect(connected.publicKey, extensionPubkey);
     });
   });
 

@@ -9,7 +9,7 @@ It runs on [`dostr_core`](https://pub.dev/packages/dostr_core).
 
 ```yaml
 dependencies:
-  dostr_nip46: ^0.1.0
+  dostr_nip46: ^0.2.1
   dostr_core: ^0.1.0
   dostr_bip340: ^0.1.0
 ```
@@ -43,6 +43,7 @@ Log the signer in with `accounts.loginExternalSigner(signer: signer)`, where `ac
 It waits for the bunker's answer until a `cancel` future completes, see [Cancelling](#cancelling).
 `authCallback` only gets https urls: a `bunker://` url can come from anyone, and the challenge often goes straight to a launcher.
 `createSigner` asks the bunker for the user's pubkey, which the bunker may ask the user to approve first, and completes once it has it: `publicKey` never throws.
+It waits for it until its own `cancel` future completes.
 
 ## Nostr Connect
 
@@ -63,8 +64,8 @@ Its key pair comes from the `signerFactory` of `Bunkers`.
 
 ## Cancelling
 
-Neither connection has a time limit: nobody knows when the user will scan the QR code or approve the bunker, nor whether they will.
-Both take a `cancel` future instead, and stop waiting once it completes, such as when the user closes the QR code:
+`connectWithBunkerUrl`, `connectWithNostrConnect` and `createSigner` have no time limit: nobody knows when the user will scan the QR code or approve the bunker, nor whether they will.
+They take a `cancel` future instead, and stop waiting once it completes, such as when the user closes the QR code:
 
 ```dart
 final cancel = Completer<void>();
@@ -79,7 +80,9 @@ cancel.complete();
 
 They then close their subscription and throw a `BunkerConnectCancelledException`.
 A `connectWithBunkerUrl` cancelled before it sent its `connect` request no longer sends it.
+A `createSigner` cancelled before it asked for the pubkey no longer asks.
 For a time limit, pass `Future.delayed(...)` as `cancel`.
+`createSigner` also takes a `timeout`, and throws a `SignerRequestFailedException` once it passes.
 
 ## Client metadata
 

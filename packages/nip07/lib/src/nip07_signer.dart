@@ -56,6 +56,8 @@ class Nip07Signer with ConcurrencyLimiterMixin implements NostrSigner {
 
   static const int defaultMaxConcurrentRequests = 100;
 
+  /// How long [connect] waited for the user's pubkey by default up to 0.1.1.
+  @Deprecated('connect has no time limit by default')
   static const Duration defaultPublicKeyTimeout = Duration(minutes: 10);
 
   /// A signer for the extension account [publicKey], such as one restored
@@ -94,29 +96,40 @@ class Nip07Signer with ConcurrencyLimiterMixin implements NostrSigner {
   }
 
   /// Asks the extension for the user's pubkey, which it may ask the user to
-  /// approve first, and completes with a signer for it.
+  /// approve first, and completes with a signer for it. Waits until [cancel]
+  /// completes, or [timeout] passes if there is one.
   ///
   /// Throws a [StateError] without an extension, see [isAvailable], a
-  /// [SignerRequestRejectedException] when the extension refuses, and a
-  /// [SignerRequestFailedException] when no valid pubkey came within
-  /// [timeout].
+  /// [SignerRequestRejectedException] when the extension refuses, a
+  /// [SignerRequestFailedException] when no valid pubkey came, and a
+  /// [SignerRequestCancelledException] once [cancel] completes. The extension
+  /// may still ask the user after a cancel or a timeout.
   static Future<Nip07Signer> connect({
     EventVerifier? verifier,
     int maxConcurrentRequests = defaultMaxConcurrentRequests,
-    Duration timeout = defaultPublicKeyTimeout,
+    Duration? timeout,
+    Future<void>? cancel,
   }) async {
     final extension = _extension();
+    final requestId = _generateRequestId();
+    Never cancelled([_]) => throw SignerRequestCancelledException(requestId);
+    final answer = Future.any([
+      _ask(extension.getPublicKey, requestId: requestId),
+      if (cancel != null) cancel.then<Object?>(cancelled, onError: cancelled),
+    ]);
     final Object? publicKey;
     try {
-      publicKey = await _ask(extension.getPublicKey).timeout(timeout);
+      publicKey = await (timeout == null ? answer : answer.timeout(timeout));
     } on TimeoutException {
       throw SignerRequestFailedException(
         'The extension sent no pubkey within $timeout',
+        requestId: requestId,
       );
     }
     if (publicKey is! String || !isLowercaseHex(publicKey, length: 64)) {
       throw SignerRequestFailedException(
         'The extension sent an invalid pubkey',
+        requestId: requestId,
         cause: publicKey,
       );
     }
@@ -179,7 +192,7 @@ class Nip07Signer with ConcurrencyLimiterMixin implements NostrSigner {
     return text;
   }
 
-  String _generateRequestId() {
+  static String _generateRequestId() {
     return 'nip07_${DateTime.now().millisecondsSinceEpoch}_${_requestCounter++}';
   }
 

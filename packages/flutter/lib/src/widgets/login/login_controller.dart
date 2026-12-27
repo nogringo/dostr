@@ -41,6 +41,7 @@ class LoginController extends ChangeNotifier {
   bool isNostrConnectDialogOpen = false;
   List<OverlayEntry> challengeToasts = [];
   final _disposed = Completer<void>();
+  Future<void> get disposed => _disposed.future;
 
   bool _isWaitingForExternalSigner = false;
   bool get isWaitingForExternalSigner => _isWaitingForExternalSigner;
@@ -86,7 +87,7 @@ class LoginController extends ChangeNotifier {
         bunkerFieldController.text.trim(),
         authCallback: (challenge) => showBunkerAuthToast(challenge, context),
         clientMetadata: clientMetadata,
-        cancel: _disposed.future,
+        cancel: disposed,
       );
 
       isBunkerLoading = false;
@@ -166,7 +167,7 @@ class LoginController extends ChangeNotifier {
     try {
       await dostrFlutter.loginWithNostrConnect(
         nostrConnect!,
-        cancel: Future.any([dialogClosed, _disposed.future]),
+        cancel: Future.any([dialogClosed, disposed]),
       );
 
       if (!context.mounted) {

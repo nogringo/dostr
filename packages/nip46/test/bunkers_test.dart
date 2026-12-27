@@ -229,6 +229,30 @@ void main() {
       await unsubscribed(silentRelay);
     });
 
+    test('createSigner stops waiting once cancelled', () async {
+      final connection = await bunkers.connectWithBunkerUrl(bunkerUrl());
+      remoteSigner.answers['get_public_key'] = {
+        'result': 'auth_url',
+        'error': 'https://bunker.example/approve',
+      };
+      final challenged = Completer<void>();
+      final cancel = Completer<void>();
+
+      final creating = bunkers.createSigner(
+        connection,
+        authCallback: (_) => challenged.complete(),
+        cancel: cancel.future,
+      );
+      await challenged.future;
+      cancel.complete();
+
+      await expectLater(
+        creating,
+        throwsA(isA<BunkerConnectCancelledException>()),
+      );
+      await unsubscribed(relay);
+    });
+
     test('connect sends no request cancelled while it is signed', () async {
       final signerFactory = _HeldSignerFactory();
       final heldBunkers = Bunkers(

@@ -10,7 +10,7 @@ Elsewhere `isAvailable` and `canSign` are `false` and the other methods throw an
 
 ```yaml
 dependencies:
-  dostr_nip07: ^0.1.1
+  dostr_nip07: ^0.1.2
 ```
 
 [`dostr_flutter`](https://pub.dev/packages/dostr_flutter) depends on it and exports it, so Flutter apps that use it don't need to add it.
@@ -39,7 +39,9 @@ An answer the signer cannot use, such as an event signed by another account afte
 Without an extension, every request throws a `StateError`.
 
 `connect` asks the extension for the user's pubkey, which the extension may ask the user to approve first, and completes once it has it: `publicKey` never throws.
-Without a pubkey within its `timeout`, 10 minutes by default, it throws a `SignerRequestFailedException`.
+It has no time limit, as nobody knows when the user will answer, nor whether they will.
+Pass a `cancel` future to stop waiting once it completes, such as when the user leaves the login page: `connect` then throws a `SignerRequestCancelledException`.
+With a `timeout`, it throws a `SignerRequestFailedException` once it passes.
 Pass a known key to `Nip07Signer(publicKey: pubkey)` when restoring an account.
 
 The signer checks the id and the pubkey of each event the extension signs.
