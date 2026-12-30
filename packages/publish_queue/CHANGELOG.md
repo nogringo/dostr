@@ -1,3 +1,7 @@
+## 0.1.2
+
+ - The README no longer asks for `dostr_publish_queue_sembast`, which was never published and no longer exists. Its Storage section gives the `SembastPublishQueueStore` of that package to copy into an app, which loads the same stored queues.
+
 ## 0.1.1
 
  - A relay that `publish` or `republish` adds to an entry gets the event at once, where it waited for the attempt in flight to end: up to `publishTimeout`, 10 seconds by default, when another relay of the entry was silent. Only the relays that attempt is sending to are asked again once it ends.

@@ -17,7 +17,6 @@ An offline-first queue for Nostr events, in front of the publishes of [`dostr_co
 ```yaml
 dependencies:
   dostr_publish_queue: ^0.1.0
-  dostr_publish_queue_sembast: ^0.1.0 # or your own PublishQueueStore
 ```
 
 ## Quick start
@@ -27,11 +26,8 @@ import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_core/dostr_core.dart';
 import 'package:dostr_fetchers/dostr_fetchers.dart';
 import 'package:dostr_publish_queue/dostr_publish_queue.dart';
-import 'package:dostr_publish_queue_sembast/dostr_publish_queue_sembast.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
-import 'package:sembast/sembast_io.dart';
 
-final db = await databaseFactoryIo.openDatabase('publish_queue.db');
 final relayManager = RelayManager(
   nostrTransportFactory: webSocketTransportFactory(),
 );
@@ -43,7 +39,7 @@ final nip65 = Nip65Fetcher(reqs: reqs);
 
 final queue = PublishQueue.withDostr(
   relayManager,
-  store: SembastPublishQueueStore(db),
+  store: MemoryPublishQueueStore(), // forgets the queue on restart, see Storage
   relayListFn: fetcherUrlListFn(
     nip65: nip65,
     dmRelays: DmRelaysFetcher(reqs: reqs, nip65Fetcher: nip65),
@@ -69,9 +65,42 @@ The full example is in [example/dostr_publish_queue_example.dart](example/dostr_
 
 `PublishQueue` takes a `PublishQueueStore`, where it keeps its records between runs:
 
- - [`dostr_publish_queue_sembast`](https://pub.dev/packages/dostr_publish_queue_sembast) keeps them in a sembast database, which keeps its whole content in memory.
  - `MemoryPublishQueueStore` keeps them as long as the process lives, for tests and for queues that need not survive a restart.
- - For another database, implement `PublishQueueStore`: `readAll`, `read`, `put` and `delete` keep maps of JSON-compatible values under string keys, as the queue gives them. `readAll` gives them one at a time, as a stream.
+ - To keep them across restarts, implement `PublishQueueStore` on your app's database: `readAll`, `read`, `put` and `delete` keep maps of JSON-compatible values under string keys, as the queue gives them. `readAll` gives them one at a time, as a stream.
+
+For [sembast](https://pub.dev/packages/sembast), which keeps its whole database in memory, copy this store:
+
+```dart
+import 'package:dostr_publish_queue/dostr_publish_queue.dart';
+import 'package:sembast/sembast.dart';
+
+class SembastPublishQueueStore implements PublishQueueStore {
+  final Database _db;
+  final StoreRef<String, Map<String, Object?>> _store;
+
+  SembastPublishQueueStore(Database db, {String storeName = 'broadcasts'})
+    : _db = db,
+      _store = stringMapStoreFactory.store(storeName);
+
+  @override
+  Stream<MapEntry<String, Map<String, Object?>>> readAll() =>
+      _store.stream(_db).map((record) => MapEntry(record.key, record.value));
+
+  @override
+  Future<Map<String, Object?>?> read(String key) => _store.record(key).get(_db);
+
+  @override
+  Future<void> put(Map<String, Map<String, Object?>> records) =>
+      _db.transaction((txn) async {
+        for (final MapEntry(:key, :value) in records.entries) {
+          await _store.record(key).put(txn, value);
+        }
+      });
+
+  @override
+  Future<void> delete(List<String> keys) => _store.records(keys).delete(_db);
+}
+```
 
 A store serves one queue at a time. Two queues on the same database, such as the app's and one in a background isolate (workmanager, BGTaskScheduler), undo each other's writes and never see the records the other adds. So on mobile, the events queued before the app was killed go out at its next launch, unless a background task opens its own queue on the store while no other queue has it open. `dispose` waits for the writes in progress, so the database can be closed after it. [Storage](doc/semantics.md#storage) explains how the queue reads and writes its store.
 
@@ -257,7 +286,7 @@ The package's own test suite uses exactly this approach, see [test/support/fake_
 `OfflineBroadcast` is `PublishQueue`, and `OfflineBroadcast.withNdk(ndk, ...)` is `PublishQueue.withDostr(relayManager, ...)`. The other renames and API changes:
 
  - `broadcast` is `publish`, `rebroadcast` is `republish`, `QueuedBroadcast` is `QueuedPublish`, `BroadcastStatus` is `QueuedPublishStatus`, and `BroadcastFn` is `PublishFn`, passed as `publishFn`.
- - `db` and `storeName` are `store`, a `PublishQueueStore`: pass `SembastPublishQueueStore(db, storeName: storeName)` of [`dostr_publish_queue_sembast`](https://pub.dev/packages/dostr_publish_queue_sembast).
+ - `db` and `storeName` are `store`, a `PublishQueueStore`: pass `SembastPublishQueueStore(db, storeName: storeName)`, the class to copy from [Storage](#storage). Its default `storeName`, `broadcasts`, is the shim's.
  - `pubkey` is `account`, on `publish`, `get`, `watch`, `republish`, `cancel`, `clearLocalAccountData`, `QueuedPublish` and `QueuedPublish.keyFor`. Stored records keep their `pubkey` field.
  - `maxInaccessibleAttemptsPerRelay` is `maxUnreachableRounds`, and `inaccessibleAttempts` is `QueuedPublish.unreachableRounds`.
  - `PublishFn` takes the event, the relays as `RelayUrl`s and the `account` the event was queued under, and returns the `RelayPublishOutcome` of each relay. `perAttemptTimeout` is `publishTimeout` on `withDostr`: a `PublishFn` bounds its own attempts.

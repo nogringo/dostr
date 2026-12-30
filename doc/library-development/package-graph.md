@@ -2,11 +2,11 @@
 
 # Package graph
 
-The workspace has 42 packages and 78 direct dependencies between them, with no cycle.
+The workspace has 41 packages and 77 direct dependencies between them, with no cycle.
 A package sits one layer above the deepest package it depends on: layer 0, at the bottom, depends on no other package of the workspace.
 
 An arrow from A to B means that A depends on B.
-The graph draws 57 of the 78 dependencies and leaves out those a longer path already implies: `dostr_flutter` depends on `dostr_core`, but no arrow goes from one to the other since `dostr_flutter` reaches it through `dostr_fetchers`.
+The graph draws 56 of the 77 dependencies and leaves out those a longer path already implies: `dostr_flutter` depends on `dostr_core`, but no arrow goes from one to the other since `dostr_flutter` reaches it through `dostr_fetchers`.
 Names drop their `dostr_` prefix.
 The table lists every direct dependency.
 
@@ -54,7 +54,6 @@ Run `dart run tool/package_graph.dart` after changing a dependency between packa
 | 3 | `dostr_mock_relay` | `dostr_bip340`, `dostr_event_store`, `dostr_negentropy`, `dostr_nip01`, `dostr_nip44`, `dostr_relay_url` | 0 |
 | 3 | `dostr_nip46` | `dostr_core` | 1 |
 | 3 | `dostr_nip77` | `dostr_core`, `dostr_negentropy` | 0 |
-| 3 | `dostr_publish_queue` | `dostr_core`, `dostr_url_set` | 1 |
+| 3 | `dostr_publish_queue` | `dostr_core`, `dostr_url_set` | 0 |
 | 3 | `dostr_upload_queue_sembast` | `dostr_upload_queue` | 0 |
 | 4 | `dostr_flutter` | `dostr_accounts`, `dostr_bip340`, `dostr_core`, `dostr_fetchers`, `dostr_nip01`, `dostr_nip05`, `dostr_nip07`, `dostr_nip19`, `dostr_nip46`, `dostr_nip55`, `dostr_noble`, `dostr_signer`, `dostr_string_color` | 0 |
-| 4 | `dostr_publish_queue_sembast` | `dostr_publish_queue` | 0 |

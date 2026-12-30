@@ -16,8 +16,8 @@ Future<void> main() async {
 
   final queue = PublishQueue.withDostr(
     relayManager,
-    // Keeps nothing across runs: dostr_publish_queue_sembast keeps the queue in
-    // a database.
+    // Keeps nothing across runs: implement PublishQueueStore on your database
+    // to keep the queue.
     store: MemoryPublishQueueStore(),
     relayListFn: fetcherUrlListFn(
       nip65: nip65,
