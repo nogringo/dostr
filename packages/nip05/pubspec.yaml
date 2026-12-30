@@ -1,6 +1,6 @@
 name: dostr_nip05
 description: NIP-05 identifiers for Nostr, to resolve a name@domain address to a pubkey and its relays and verify it, with caching and request deduplication.
-version: 0.1.0
+version: 0.1.1
 homepage: https://github.com/nogringo/dostr
 repository: https://github.com/nogringo/dostr
 

@@ -1,3 +1,7 @@
+## 0.1.1
+
+ - `resolve` and `check` complete in a `testWidgets` on the web, where the read of the `nostr.json` never ended.
+
 ## 0.1.0
 
  - Initial release, moved out of the `ndk` package. `Nip05Usecase` is now `Nip05Resolver`, and takes an optional `Nip05Cache` as `cache` instead of `database`: without one, it keeps what it resolved in memory, until it is older than both `validDuration` and `notFoundDuration`. `Nip05Model` is gone: `Nip05HttpRepositoryImpl`, now `HttpNip05Repository`, returns a `Nip05`, and takes an `http.Client` as `client` instead of an `HttpRequestDS` as `httpDS`. The constants are in lowerCamelCase: `NIP_05_VALID_DURATION` is `nip05ValidDuration`.

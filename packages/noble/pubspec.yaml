@@ -1,6 +1,6 @@
 name: dostr_noble
 description: Fast BIP-340 signer and verifier for Nostr events on the web, with @noble/curves through JS interop.
-version: 0.1.0
+version: 0.1.1
 homepage: https://github.com/nogringo/dostr
 repository: https://github.com/nogringo/dostr
 
