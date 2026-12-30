@@ -176,7 +176,7 @@ A request without `auth` is `AuthPolicy.never()`.
 `dostr_core` never picks an identity on its own, neither the logged-in account nor the author of the event it publishes.
 To authenticate as the logged-in account, name it: `AuthPolicy.allow(accounts.getLoggedAccount()!)`.
 
-The `RelayManager` can take `accounts`, an `AuthAccounts` such as `Accounts` from [`dostr_accounts`](https://pub.dev/packages/dostr_accounts).
+The `RelayManager` can take `accounts`, an `AuthAccounts` you implement on the accounts of your app, see [`dostr_signer`](https://pub.dev/packages/dostr_signer#accounts-and-authentication).
 A connection bound to a pubkey it holds signs its AUTH with that account, rather than with the signer of the `AuthPolicy`.
 
 ### AuthHandler

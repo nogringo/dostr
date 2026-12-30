@@ -20,23 +20,35 @@ final signed = await signer.sign(
 
 External signers expose `pendingRequests`, `pendingRequestsStream` and `cancelRequest(id)`, and throw `SignerRequestRejectedException` or `SignerRequestCancelledException`, both a `SignerRequestException`.
 
-## Accounts (`dostr_accounts`)
+## Accounts
+
+`dostr_signer`, which `dostr_core` exports, gives the `AuthAccounts` interface: implement it on the accounts of the app.
 
 ```dart
-import 'package:dostr_accounts/dostr_accounts.dart';
 import 'package:dostr_bip340/dostr_bip340.dart';
+import 'package:dostr_core/dostr_core.dart';
 
-final accounts = Accounts(const Bip340SignerFactory());
+class AppAccounts implements AuthAccounts {
+  final Map<String, NostrSigner> signers = {};
+  String? loggedPubkey;
 
-accounts.loginPrivateKey(privkey: privkey); // derives the pubkey
-accounts.loginPublicKey(pubkey: otherPubkey); // read-only
-accounts.loginExternalSigner(signer: nip46Signer);
-accounts.switchAccount(pubkey: pubkey);
-await accounts.logout(); // disposes of the signer
+  @override
+  NostrSigner? getLoggedAccount() => signers[loggedPubkey];
 
-final signed = await accounts.sign(event);
-accounts.authStateChanges.listen((account) {}); // null when logged out
-accounts.accountsStream.listen((all) {});
+  @override
+  NostrSigner? getAccount(String pubkey) => signers[pubkey];
+}
+
+final signer = const Bip340SignerFactory().create(privkey); // or an external signer
+final accounts = AppAccounts();
+accounts.signers[signer.publicKey] = signer;
+accounts.loggedPubkey = signer.publicKey;
+
+final signed = await accounts.getLoggedAccount()!.sign(event);
+
+// logout
+accounts.loggedPubkey = null;
+await accounts.signers.remove(signer.publicKey)?.dispose();
 ```
 
-Pass `accounts` to `RelayManager(accounts: ..., authHandler: ...)` so relays asking for NIP-42 authentication can be answered as the logged account.
+A request without `auth` stays anonymous. To answer a relay that asks for NIP-42 authentication as the logged account, name it: `auth: AuthPolicy.allow(accounts.getLoggedAccount()!)`.

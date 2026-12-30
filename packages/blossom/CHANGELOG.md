@@ -1,3 +1,7 @@
+## 0.1.3
+
+ - The README no longer asks for `dostr_accounts`, which is not on pub.dev. Its Usage names the account of a write with `auth`, and `accounts` takes any `AuthAccounts` of `dostr_signer`, as before.
+
 ## 0.1.2
 
  - `Blossom.getBlobStream` and `BlossomRepository.getBlobStream` take a `resumeFrom`, which reads the start of the blob a download that was cut left: `BlobStream.data` is then what comes after it, asked with a `Range` header (BUD-01) from any server that has the blob, and the hash is checked over both. A server that does not send a part of a blob sends it whole, and its start is dropped. A class that implements `BlossomRepository` has to take the parameter too.

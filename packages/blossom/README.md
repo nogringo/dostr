@@ -10,7 +10,6 @@ It signs through [`dostr_signer`](https://pub.dev/packages/dostr_signer), which 
 ```yaml
 dependencies:
   dostr_blossom: ^0.1.1
-  dostr_accounts: ^0.1.0
   dostr_bip340: ^0.1.0
   dostr_core: ^0.1.0
   dostr_fetchers: ^0.1.0
@@ -18,12 +17,10 @@ dependencies:
 
 ## Usage
 
-`Blossom` takes the logged account from an `AuthAccounts`, such as the `Accounts` of [`dostr_accounts`](https://pub.dev/packages/dostr_accounts): a write goes to that account's server list.
-It signs as that account only where you say so, with `auth` or an `authHandler`, see [Server authentication](#server-authentication-bud-11).
+Name the account of a write with `auth`: the write goes to that account's server list, signed as that account.
 Here the fetchers of [`dostr_fetchers`](https://pub.dev/packages/dostr_fetchers) read a user's server list from their write relays:
 
 ```dart
-import 'package:dostr_accounts/dostr_accounts.dart';
 import 'package:dostr_bip340/dostr_bip340.dart';
 import 'package:dostr_blossom/dostr_blossom.dart';
 import 'package:dostr_core/dostr_core.dart';
@@ -39,9 +36,7 @@ final reqs = RelayReqs(
 final nip65 = Nip65Fetcher(reqs: reqs);
 final serverLists = BlossomServersFetcher(reqs: reqs, nip65Fetcher: nip65);
 
-final accounts = Accounts(const Bip340SignerFactory());
 final blossom = Blossom(
-  accounts: accounts,
   signerFactory: const Bip340SignerFactory(),
   getUserServerList: (pubkey) async {
     final serverList = await serverLists.fetch(pubkey);
@@ -61,9 +56,18 @@ final blob = await blossom.getBlob(
   serverUrls: ['https://cdn.example.com', 'https://blossom.example.com'],
 );
 print('${blob.mimeType}, ${blob.data.length} bytes');
+
+// a write to the server list of the account it names, any NostrSigner
+final account = const Bip340SignerFactory().create(privateKey);
+final results = await blossom
+    .uploadBlob(data: bytes, auth: AuthPolicy.require(account))
+    .done;
 ```
 
 A client that only reads needs none of that: `Files(Blossom())` downloads any blob.
+
+An app with a logged account can give `Blossom` its `accounts`, an [`AuthAccounts`](https://pub.dev/packages/dostr_signer#accounts-and-authentication): a write without `auth` then goes to the logged account's server list.
+It is signed as that account only with an `authHandler`, see [Server authentication](#server-authentication-bud-11).
 
 More in [example/](example/).
 
@@ -211,8 +215,6 @@ A server that only takes uploads from the pubkeys it knows refuses it, and nobod
 To upload a blob you can delete later, name the account, or give `Blossom` an `authHandler`:
 
 ```dart
-final account = accounts.getLoggedAccount()!;
-
 final results = await blossom
     .uploadBlob(data: bytes, auth: AuthPolicy.require(account))
     .done;
@@ -684,6 +686,7 @@ Future<void> report({
 ## Publishing a server list
 
 `BlossomUserServerList` publishes the logged account's server list, the most trusted server first.
+Its `accounts` is an [`AuthAccounts`](https://pub.dev/packages/dostr_signer#accounts-and-authentication), an interface to implement on the accounts of your app.
 It takes a `publish` that signs an event as the logged account and sends it to its author's write relays:
 
 ```dart
@@ -691,7 +694,7 @@ final publishes = RelayPublishes(relayManager: relayManager);
 
 final serverList = BlossomUserServerList(
   publish: (event) async {
-    final signed = await accounts.sign(event);
+    final signed = await accounts.getLoggedAccount()!.sign(event);
     final relayList = await nip65.fetch(signed.pubkey);
     return publishes
         .publish(

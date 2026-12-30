@@ -27,11 +27,9 @@ if (await signerApp.isAppInstalled()) {
     publicKey: login.pubkey,
     signerApp: Nip55SignerApp(package: login.package),
   );
-  accounts.loginExternalSigner(signer: signer);
+  final signed = await signer.sign(event);
 }
 ```
-
-`accounts` is an `Accounts` from [`dostr_accounts`](https://pub.dev/packages/dostr_accounts).
 
 `login()` asks the signer app for the user's public key and pre-authorizes `Nip55SignerApp.defaultPermissions`, so later requests can be answered silently, without opening the signer app.
 Pass your own list of `Nip55Permission` to ask for other ones.

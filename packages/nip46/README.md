@@ -38,7 +38,7 @@ final connection = await bunkers.connectWithBunkerUrl(
 final signer = await bunkers.createSigner(connection);
 ```
 
-Log the signer in with `accounts.loginExternalSigner(signer: signer)`, where `accounts` is an `Accounts` from [`dostr_accounts`](https://pub.dev/packages/dostr_accounts).
+`signer` is a `NostrSigner`: sign with `signer.sign(event)`, or give it to what takes one, such as `AuthPolicy.allow(signer)`.
 `connectWithBunkerUrl` throws a `SignerRequestRejectedException` when the bunker refuses, and a `SignerRequestFailedException` when no relay takes the request.
 It waits for the bunker's answer until a `cancel` future completes, see [Cancelling](#cancelling).
 `authCallback` only gets https urls: a `bunker://` url can come from anyone, and the challenge often goes straight to a launcher.
@@ -105,7 +105,6 @@ Keep it in secure storage, as you would a private key: whoever holds it can send
 
 ```dart
 final signer = await bunkers.createSigner(BunkerConnection.fromJson(stored));
-accounts.loginExternalSigner(signer: signer);
 ```
 
 Store the user's pubkey too, and `Nip46Signer(connection: ..., publicKey: ...)` restores the signer without asking the bunker again.

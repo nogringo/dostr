@@ -8,7 +8,7 @@ Everything runs on @noble, without the Web Crypto API, so it also works on a pag
 Pure Dart, no Flutter needed.
 The JS bundle is embedded and injected into the page the first time a class needs it, so there is nothing to add to `index.html`.
 
-[`dostr_flutter`](https://pub.dev/packages/dostr_flutter) depends on it and exports it, so Flutter apps that already use `dostr_flutter` don't need to add it.
+[`dostr_flutter`](https://github.com/nogringo/dostr/tree/master/packages/flutter) depends on it and exports it, so Flutter apps that already use `dostr_flutter` don't need to add it.
 
 ## Install
 

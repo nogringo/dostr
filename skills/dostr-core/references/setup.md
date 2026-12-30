@@ -30,8 +30,8 @@ Keep one `RelayManager` per app: it owns the connections.
 | Parameter | Default | Purpose |
 |-----------|---------|---------|
 | `nostrTransportFactory` | required | Opens the sockets. `webSocketTransportFactory(compressionEnabled: false)` saves memory on native |
-| `accounts` | null | `AuthAccounts` (e.g. `Accounts` from `dostr_accounts`) a request without `auth` may authenticate as |
-| `authHandler` | null | Asked before a pubkey is revealed to a relay (NIP-42). Without it, a request without `auth` stays anonymous |
+| `accounts` | null | `AuthAccounts` of the app, see [accounts.md](accounts.md). A connection bound to one of its pubkeys signs its AUTH with that account |
+| `authHandler` | null | Asked before a pubkey is revealed to a relay (NIP-42). Without it, `AuthPolicy.allow` and `require` authenticate wherever a relay asks |
 | `allowReconnect` | true | Reconnect dropped connections with backoff |
 | `reconnectMaximumDelay` | 4 s | Caps the doubling reconnect wait |
 | `reconnectGiveUpAfter` | 1 h | Ends the requests of a connection that did not come back; null keeps trying |

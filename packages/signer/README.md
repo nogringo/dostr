@@ -83,7 +83,7 @@ To keep the plaintexts, implement `DecryptionCache` on your database: store each
 | `Nip07Signer` | [`dostr_nip07`](https://pub.dev/packages/dostr_nip07) | Browser extension (NIP-07) | Yes |
 | `Nip55Signer` | [`dostr_nip55`](https://pub.dev/packages/dostr_nip55) | Android signer app (NIP-55), Flutter plugin | Yes |
 
-To keep several accounts and switch between them, see [`dostr_accounts`](https://pub.dev/packages/dostr_accounts).
+To keep several accounts and switch between them, see [Accounts and authentication](#accounts-and-authentication).
 
 ## Pending requests
 
@@ -155,7 +155,7 @@ Dispose a signer when done: `await signer.dispose()`.
 
 ## Accounts and authentication
 
-- `AuthAccounts`: the accounts a request may authenticate as, each one the `NostrSigner` of its pubkey, and the logged-in one. `Accounts` from [`dostr_accounts`](https://pub.dev/packages/dostr_accounts) implements it.
+- `AuthAccounts`: the accounts a request may authenticate as, each one the `NostrSigner` of its pubkey, and the logged-in one. Implement it on the accounts of your app, as below.
 - `AuthPolicy`: what one operation may reveal. `never()` stays anonymous, `allow(signer)` authenticates when asked, `require(signer)` authenticates upfront and fails if it cannot.
 - `AuthHandler`: asked before a pubkey is revealed on a url. Answering false keeps it from being revealed there.
 
@@ -165,6 +165,27 @@ final policy = AuthPolicy.allow(signer);
 Future<bool> onlyMyRelay(String url, String pubkey) async =>
     url == 'wss://relay.example.com';
 ```
+
+An `AuthAccounts` to copy, which keeps several accounts and the logged one:
+
+```dart
+class AppAccounts implements AuthAccounts {
+  final Map<String, NostrSigner> signers = {};
+  String? loggedPubkey;
+
+  @override
+  NostrSigner? getLoggedAccount() => signers[loggedPubkey];
+
+  @override
+  NostrSigner? getAccount(String pubkey) => signers[pubkey];
+}
+
+final accounts = AppAccounts();
+accounts.signers[signer.publicKey] = signer;
+accounts.loggedPubkey = signer.publicKey;
+```
+
+Dispose of a signer once you remove it.
 
 ## Coming from `ndk`
 

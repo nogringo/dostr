@@ -1,6 +1,6 @@
 # dostr_secp256k1
 
-The secp256k1 curve in pure Dart, with no Nostr in it: the point arithmetic and the [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki) Schnorr signatures under [`dostr_bip340`](https://pub.dev/packages/dostr_bip340), the [NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md) key agreement of [`dostr_nip44`](https://pub.dev/packages/dostr_nip44) and the blind signatures of [`dostr_cashu_protocol`](https://pub.dev/packages/dostr_cashu_protocol).
+The secp256k1 curve in pure Dart, with no Nostr in it: the point arithmetic and the [BIP-340](https://github.com/bitcoin/bips/blob/master/bip-0340.mediawiki) Schnorr signatures under [`dostr_bip340`](https://pub.dev/packages/dostr_bip340), the [NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md) key agreement of [`dostr_nip44`](https://pub.dev/packages/dostr_nip44) and the blind signatures of [`dostr_cashu_protocol`](https://github.com/nogringo/dostr/tree/master/packages/cashu_protocol).
 
 To sign Nostr events or encrypt, use those packages: they take keys in hex.
 Add this one on its own to work with bytes and curve points directly, or to build another scheme on the curve.

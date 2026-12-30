@@ -13,7 +13,7 @@ dependencies:
   dostr_nip07: ^0.1.2
 ```
 
-[`dostr_flutter`](https://pub.dev/packages/dostr_flutter) depends on it and exports it, so Flutter apps that use it don't need to add it.
+[`dostr_flutter`](https://github.com/nogringo/dostr/tree/master/packages/flutter) depends on it and exports it, so Flutter apps that use it don't need to add it.
 
 ## Usage
 
@@ -22,11 +22,9 @@ import 'package:dostr_nip07/dostr_nip07.dart';
 
 if (await Nip07Signer.waitForExtension()) {
   final signer = await Nip07Signer.connect();
-  accounts.loginExternalSigner(signer: signer);
+  final signed = await signer.sign(event);
 }
 ```
-
-`accounts` is an `Accounts` from [`dostr_accounts`](https://pub.dev/packages/dostr_accounts).
 
 An extension may add `window.nostr` a moment after the page loads.
 `waitForExtension` waits for it, up to one second by default, where `isAvailable` only tells whether it is there now.

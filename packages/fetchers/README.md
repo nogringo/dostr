@@ -102,7 +102,7 @@ To keep the checks, implement `LookupCheckStore` on your database, one check per
 ## Private relays
 
 A NIP-37 private relay list, kind 10013, holds its `relay` tags encrypted to its owner with NIP-44, so only the owner's signer reads them.
-`PrivateRelaysFetcher` fetches it from the owner's write relays like the other lists, and `relaysOf` decrypts it with the signer `signerOf` gives for the owner, such as `Accounts.getAccount` of `dostr_accounts`:
+`PrivateRelaysFetcher` fetches it from the owner's write relays like the other lists, and `relaysOf` decrypts it with the signer `signerOf` gives for the owner, such as the `getAccount` of an `AuthAccounts`:
 
 ```dart
 final privateRelays = PrivateRelaysFetcher(

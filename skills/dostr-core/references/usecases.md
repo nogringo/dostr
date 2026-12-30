@@ -12,7 +12,7 @@ There is no facade: each feature is its own package, built from the parts it nee
 | Events and verification interface | `dostr_nip01` | `Nip01Event`, `Filter`, `EventVerifier` |
 | Event storage, by relay rules | `dostr_event_store` | `EventStore`, `MemoryEventStore` |
 | Signing and verification | `dostr_bip340`, `dostr_rust_verifier`, `dostr_noble` | `Bip340Signer`, `Bip340EventVerifier`, `RustEventVerifier`, `WebSigner`, `WebEventVerifier` |
-| Accounts | `dostr_accounts` | `Accounts` |
+| Accounts | `dostr_signer` | `AuthAccounts`, an interface to implement |
 | Remote signing (NIP-46) | `dostr_nip46` | `Bunkers`, `Nip46Signer` |
 | Browser extension (NIP-07) | `dostr_nip07` | `Nip07Signer` |
 | Android signer app (NIP-55) | `dostr_nip55` | `Nip55Signer` |
@@ -27,3 +27,13 @@ There is no facade: each feature is its own package, built from the parts it nee
 | Blossom files | `dostr_blossom` | `Blossom`, `Files` |
 
 Each package README has its standalone setup.
+
+`dostr_zaps` is not on pub.dev. Add it from GitHub:
+
+```yaml
+dependencies:
+  dostr_zaps:
+    git:
+      url: https://github.com/nogringo/dostr.git
+      path: packages/zaps
+```
