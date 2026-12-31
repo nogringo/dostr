@@ -11,24 +11,34 @@ import 'backoff.dart';
 class CutOffProbes {
   final Duration interval;
   final Map<RelayUrl, int> _relayAt = {};
-  final Set<RelayUrl> _relaysTried = {};
   final Map<String, int> _recordAt = {};
+
+  /// The relays being tried on each record.
+  final Map<String, List<RelayUrl>> _tries = {};
 
   CutOffProbes(this.interval);
 
   /// Whether [relay], cut off as unreachable, is due for a try at [now]: not
   /// being tried, and not found silent less than [interval] ago.
   bool relayDue(RelayUrl relay, int now) =>
-      !_relaysTried.contains(relay) &&
+      !_tries.values.any((relays) => relays.contains(relay)) &&
       waitOver(_relayAt[relay] ?? now, now, interval);
 
-  /// Runs [probe], a try of [relay], which is not due again meanwhile.
-  Future<void> tryRelay(RelayUrl relay, Future<void> Function() probe) async {
-    _relaysTried.add(relay);
+  /// Whether relays are being tried on the record at [key].
+  bool trying(String key) => _tries.containsKey(key);
+
+  /// Runs [probe], a try of [relays] on the record at [key]. Neither they nor
+  /// the record are due again meanwhile.
+  Future<void> run(
+    String key,
+    List<RelayUrl> relays,
+    Future<void> Function() probe,
+  ) async {
+    _tries[key] = relays;
     try {
       await probe();
     } finally {
-      _relaysTried.remove(relay);
+      _tries.remove(key);
     }
   }
 
@@ -48,6 +58,7 @@ class CutOffProbes {
   /// [interval] after its last attempt, then after each try. Marks them
   /// tried when they are.
   bool takeRecord(String key, int? lastAttemptAt, int now) {
+    if (trying(key)) return false;
     final at = _recordAt[key] ??=
         (lastAttemptAt ?? now) + interval.inMilliseconds;
     if (!waitOver(at, now, interval)) return false;

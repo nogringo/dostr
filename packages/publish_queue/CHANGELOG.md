@@ -1,3 +1,7 @@
+## 0.1.3
+
+ - The relays an event was cut off from are tried again together, and even while the event is being sent to another relay. They were tried one at a time, so with a `maxBackoff` no longer than `tickInterval`, only the first was ever tried: the event never reached another one that came back.
+
 ## 0.1.2
 
  - The README no longer asks for `dostr_publish_queue_sembast`, which was never published and no longer exists. Its Storage section gives the `SembastPublishQueueStore` of that package to copy into an app, which loads the same stored queues.

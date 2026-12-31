@@ -668,41 +668,45 @@ class PublishQueue {
     }
     for (final record in due.toAttempt) {
       if (_disposed) return;
-      if (_isInFlight(record.key)) continue;
+      if (_isAttempted(record.key)) continue;
       _background(_attempt(record.key));
     }
     if (!_connectivity.knownOffline) _probeCutOff(now);
   }
 
   /// Tries each relay cut off as unreachable whose wait is over on the oldest
-  /// record that cut it off and has no attempt in flight, and the relays each
-  /// record cut off for asking an identity once their wait is over.
+  /// record that cut it off and has no try under way, and the relays each
+  /// record cut off for asking an identity once their wait is over. The relays
+  /// to try on the same record go together, so that none holds up the others.
   void _probeCutOff(int now) {
+    if (_disposed) return;
     final relays = _store.cutOff();
     final records = _store.identityCutOff();
     _probes.retain(relays.keys, [for (final record in records) record.key]);
+    final toTry = <String, List<RelayUrl>>{};
     for (final MapEntry(key: relay, value: keys) in relays.entries) {
-      if (_disposed) return;
       if (!_probes.relayDue(relay, now) ||
           _unreachable.waiting(relay, now) != null) {
         continue;
       }
-      final key = keys.where((key) => !_isInFlight(key)).firstOrNull;
-      if (key == null) continue;
-      _background(_probes.tryRelay(relay, () => _probe(key, [relay])));
+      final key = keys.where((key) => !_probes.trying(key)).firstOrNull;
+      if (key != null) (toTry[key] ??= []).add(relay);
     }
     for (final record in records) {
-      if (_disposed) return;
-      if (_isInFlight(record.key) ||
-          !_probes.takeRecord(record.key, record.lastAttemptAt, now)) {
-        continue;
+      if (_probes.takeRecord(record.key, record.lastAttemptAt, now)) {
+        (toTry[record.key] ??= []).addAll(record.identityCutOff);
       }
-      _background(_probe(record.key, record.identityCutOff));
+    }
+    for (final MapEntry(:key, value: relays) in toTry.entries) {
+      _background(_probes.run(key, relays, () => _probe(key, relays)));
     }
   }
 
-  bool _isInFlight(String key) =>
-      _preparing.contains(key) || _sending.containsKey(key);
+  /// Whether an attempt at the record at [key] is under way, tries of the
+  /// relays it cut off aside: they leave its backoff alone.
+  bool _isAttempted(String key) =>
+      _preparing.contains(key) ||
+      (_sending[key]?.any((sending) => !sending.isProbe) ?? false);
 
   /// Attempts the record at [key] now, or once the attempt preparing to send
   /// it has picked its relays. With [askAgain], a relay it is being sent to is
@@ -738,11 +742,10 @@ class PublishQueue {
       });
 
   /// Sends the record at [key] to [relays] alone, relays it cut off, to learn
-  /// whether they take the event now.
-  Future<void> _probe(String key, List<RelayUrl> relays) => _exclusively(
-    key,
-    (prepared) => _withSlot(() => _push(key, prepared, probe: relays)),
-  );
+  /// whether they take the event now. It overlaps an attempt at the record,
+  /// which owes it to none of them.
+  Future<void> _probe(String key, List<RelayUrl> relays) =>
+      _tracked(() => _withSlot(() => _push(key, () {}, probe: relays)));
 
   /// Runs [work] on the record at [key], unless other work on it is still
   /// preparing. [work] calls `prepared` once the relays it sends to are in
@@ -845,7 +848,9 @@ class PublishQueue {
     final forced = <RelayUrl>[];
     final owed = <RelayUrl>[];
     if (probe != null) {
-      probed.addAll(cutOffRelays(record).where(probe.contains));
+      probed.addAll(
+        cutOffRelays(record).where(probe.toSet().difference(inFlight).contains),
+      );
       if (probed.isEmpty) return;
     } else {
       final forcedNow = record.forcedRelays ?? const <RelayUrl>[];
@@ -890,7 +895,11 @@ class PublishQueue {
       return;
     }
 
-    final sending = Sending(sent, pushes: record.pushes);
+    final sending = Sending(
+      sent,
+      pushes: record.pushes,
+      isProbe: probe != null,
+    );
     (_sending[key] ??= {}).add(sending);
     prepared();
     try {
