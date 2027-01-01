@@ -16,7 +16,7 @@ The other renames and API changes:
  - `pubkey` is `account`, on `upload`, `enqueue`, `get`, `watch`, `reupload`, `remove`, `sync`, `clearLocalAccountData`, `QueuedUpload` and `QueuedUpload.keyFor`. Stored records keep their `pubkey` field.
  - `UploadQueueStore` keeps maps of JSON-compatible values, and the queue does the rest: it has no `name`, `update`, `watch` or `watchPending`. `SembastUploadQueueStore(db, storeName: storeName)` of [`dostr_upload_queue_sembast`](https://pub.dev/packages/dostr_upload_queue_sembast) reads the queue the shim stored, and `InMemoryUploadQueueStore` is `MemoryUploadQueueStore`.
  - The shim pinned under `blossom_upload_queue_shim:<name>`, the name of its store. Pass `pinHolder: 'blossom_upload_queue_shim:blob_uploads'`, or your `storeName` in place of `blob_uploads`, so the queue releases the pins of the records the shim queued.
- - `sync(concurrency:)` is `maxConcurrentUploads` on the constructor, 4 by default, which caps every attempt, not only those of `sync`.
+ - `sync(concurrency:)` is `maxConcurrentUploads` on the constructor, 4 by default, which caps the blobs sent to each server at once, whatever sends them, not only the attempts of `sync`.
  - The shim kept settled records until removed. The queue removes them 30 days after they settled: pass `removeSettledAfter: null` to keep them.
  - The shim retried every failure forever, a signature the signer turned down included. The queue settles a record once its signer turns the signature down, and gives up on a server that failed for `giveUpAfter` and at least 12 times while online, 7 days by default: pass `giveUpAfter: null` to keep retrying.
  - `watchPending` takes no `pubkey`: filter on `QueuedUpload.account`.

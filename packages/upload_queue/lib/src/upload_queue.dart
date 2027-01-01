@@ -178,12 +178,12 @@ class UploadQueue {
   /// or [reupload] for that blob, end that wait. A server that answers 401, 402
   /// or 403 to the BUD-06 check cost no upload, and keeps to [maxBackoff].
   ///
-  /// [maxConcurrentUploads] caps the attempts sending at once. The others
-  /// wait their turn once signed, so a signer waiting on its user holds back
-  /// no other record. An attempt streams its blob to each server with
-  /// [BlossomCache.getStream], so it holds the blob in memory only when the
-  /// cache or the HTTP client does: in a browser, `package:http` reads each
-  /// request body whole.
+  /// [maxConcurrentUploads] caps the blobs sent to each server at once. The
+  /// others wait their turn for that server once signed, so a slow server
+  /// holds back no other, and a signer waiting on its user no other record.
+  /// Each upload streams its blob with [BlossomCache.getStream], so it holds
+  /// the blob in memory only when the cache or the HTTP client does: in a
+  /// browser, `package:http` reads each request body whole.
   ///
   /// An upload is aborted once [stallTimeout] passes without the client
   /// taking a byte of the blob or the server answering. Null lets it wait as
@@ -537,7 +537,7 @@ class UploadQueue {
   ///
   /// Meant for user-triggered syncs, paired with [enqueue]. Records awaiting
   /// a [reupload] are included, and an attempt already in flight is awaited
-  /// rather than duplicated. They take their turn within
+  /// rather than duplicated. They take their turn for each server within
   /// `maxConcurrentUploads`, in the order they were queued, but a record
   /// whose signer has not answered lets the others go first. Narrowed to the
   /// records queued under [account] when given.
@@ -837,7 +837,14 @@ class UploadQueue {
     if (sending == null) return;
     _sending[key] = inFlight..add(sending);
     try {
-      await _runner.run(sending);
+      await _runner.run(
+        sending,
+        onRecorded: () {
+          if (!sending.askedAgain) return;
+          sending.askedAgain = false;
+          _background(_attempt(key));
+        },
+      );
     } finally {
       inFlight.remove(sending);
       if (inFlight.isEmpty) _sending.remove(key);

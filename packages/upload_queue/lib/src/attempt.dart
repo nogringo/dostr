@@ -12,10 +12,6 @@ const _minFailures = 12;
 
 /// What one attempt at a record did, server by server.
 final class Attempt {
-  /// The servers the record still owed when the attempt started, save those
-  /// another attempt was sending it to.
-  final List<BlossomServerUrl> owed;
-
   /// The servers left out while they wait out their backoff.
   final Map<BlossomServerUrl, ServerWait> waiting;
 
@@ -52,7 +48,6 @@ final class Attempt {
   final int startedAt;
 
   const Attempt({
-    required this.owed,
     required this.waiting,
     required this.sent,
     required this.saved,
@@ -69,8 +64,9 @@ final class Attempt {
 /// [current] once [attempt] is recorded: the error of each server still owed
 /// an answer, the status, and when to try again. A record that `enqueue` or
 /// `reupload` [madeDue] during the attempt stays due. Another attempt at the
-/// record may have been recorded since this one started, or be in flight,
-/// sending to the servers of [elsewhere]: this one does not answer for them.
+/// record may have been recorded since this one started, or be in flight, and
+/// servers of this one may still wait their turn: it does not answer for these
+/// servers, [elsewhere].
 ///
 /// The servers of the attempt still owed are cut off, which settles the record
 /// if it owes no other, when the signer refused, or when the attempt ran
@@ -112,11 +108,7 @@ QueuedUpload recordAttempt(
 
   final settled = current.answeredByAll;
   final left = {
-    for (final server in {
-      ...attempt.owed,
-      ...attempt.waiting.keys,
-      ...attempt.sent,
-    })
+    for (final server in {...attempt.waiting.keys, ...attempt.sent})
       if (!elsewhere.contains(server) &&
           (remaining.contains(server) ||
               (current.forcedServers?.contains(server) ?? false)))
@@ -165,7 +157,8 @@ QueuedUpload recordAttempt(
   } else if (owes) {
     final waits = [
       for (final server in {...remaining, ...?current.forcedServers})
-        denied[server] ?? attempt.waiting[server]?.retryAt,
+        if (!elsewhere.contains(server))
+          denied[server] ?? attempt.waiting[server]?.retryAt,
     ];
     final delay = attempt.offline ? initialBackoff : backoff(onlineFailures);
     nextAttemptAt = waits.contains(null)

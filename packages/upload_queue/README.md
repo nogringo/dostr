@@ -10,7 +10,7 @@ A Blossom upload sends a blob to the servers you pick once. If the network is do
  - **Signed by the right account.** A record queued under an account is signed by it on every attempt, and waits while it cannot sign. One signature covers up to 32 blobs of an account with the same servers, so a remote signer is asked once for a batch of uploads. A signature its signer turns down stops the upload rather than asking again. One queued under none is signed by a throwaway key.
  - **Gives up in the end.** A server that keeps failing while online is given up on after `giveUpAfter`, 7 days by default, and at least 12 failed attempts, so that the queue releases the blob's pin.
  - **Sent once, if you like.** With `mirrorMinSize`, a large blob leaves the device once: its other servers mirror it from the first (BUD-13, else BUD-04).
- - **Bounded.** At most `maxConcurrentUploads` attempts send at once, and one whose signer has not answered holds back none of them. Each one streams its blob from the cache to every server, so a cache that overrides `getStream` keeps a large blob out of memory. In a browser, `package:http` still reads each request body whole.
+ - **Bounded.** Each server gets at most `maxConcurrentUploads` blobs at once, so a slow server holds back none of the others, and neither does a signer that has not answered. Each upload streams its blob from the cache, so a cache that overrides `getStream` keeps a large blob out of memory. In a browser, `package:http` still reads each request body whole.
 
 [Semantics](doc/semantics.md) gives the exact rules: refusals, giving up, the endpoints, the BUD-06 check, mirroring, pins, removal and the device clock. Coming from `blossom_upload_queue_shim_for_ndk`? See [Migration](doc/migration.md).
 
@@ -199,7 +199,7 @@ UploadQueue(
   initialBackoff: const Duration(seconds: 5),       // backoff floor
   maxBackoff: const Duration(minutes: 30),          // backoff ceiling
   maxDeniedBackoff: const Duration(hours: 12),      // backoff ceiling of a server that took the whole blob to answer with an error, such as a 400, 403 or 500
-  maxConcurrentUploads: 4,                          // attempts sending at once, the others wait their turn
+  maxConcurrentUploads: 4,                          // blobs sent to each server at once, the others wait their turn
   checkUploadMinSize: 1024 * 1024,                  // BUD-06 check before sending blobs this big, or any to a server that denied one
   checkUploadTimeout: const Duration(seconds: 30),  // abort a BUD-06 check after this
   stallTimeout: defaultStallTimeout,                // abort an upload without progress for this, 5 minutes, none in a browser

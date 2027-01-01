@@ -10,7 +10,7 @@
  - The queue pins under `pinHolder`, `dostr_upload_queue` by default, in place of a holder named after its store.
  - `pubkey` is `account` throughout the API. Stored records keep their `pubkey` field.
  - `upload` and `enqueue` take the sha256 as their first argument, as `get`, `watch`, `reupload` and `remove` do.
- - `maxConcurrentUploads`, 4 by default, caps every attempt at once, in place of the `concurrency` of `sync`, which capped only its own. Due records take their turn in the order they were queued. A record waiting for its signature takes no slot, so a remote signer that does not answer holds back no other record.
+ - `maxConcurrentUploads`, 4 by default, caps the blobs sent to each server at once, in place of the `concurrency` of `sync`, which capped only its own attempts, whatever their servers. Due records take their turn for each server in the order they were queued, so a slow server holds back neither the blobs for the others nor their retries. A record waiting for its signature takes no slot, so a remote signer that does not answer holds back no other record.
  - An attempt streams the blob from the cache to each server with `BlossomCache.getStream`, so a cache that reads its storage in chunks keeps a large blob out of memory. The chunks over 64 KB are cut, so the progress of a blob the cache gives whole is followed too.
  - `watchPending` spans every account, and with `listAll` gives the records in the order they were queued.
  - `QueuedUpload` holds its servers as `BlossomServerUrl`s, normalized by `BlossomServerUrl.tryParse`, and drops urls that are not http or https urls. Its lists and maps cannot be changed.

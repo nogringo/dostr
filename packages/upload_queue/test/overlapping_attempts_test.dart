@@ -176,16 +176,23 @@ void main() {
     expect(uploadedTo(), ['https://slow', 'https://other']);
   });
 
-  test('each attempt takes an upload slot', () async {
+  test('each attempt takes an upload slot of its servers', () async {
     queue = queueWith(maxConcurrentUploads: 1);
+    final [another] = await putBlobs(cache, 1);
     await uploadSlowly();
+    await queue.upload(another, serverSet: _slow);
     await queue.upload(sha, serverSet: _other);
+    await waitFor(queue, sha, (r) => r.ackedServers.isNotEmpty);
     await settle();
-    expect(uploadedTo(), ['https://slow']);
+    expect(uploadedTo(), ['https://slow', 'https://other']);
 
     slow.complete();
-    await delivered();
-    expect(uploadedTo(), ['https://slow', 'https://other']);
+    await waitFor(
+      queue,
+      another,
+      (r) => r.status == QueuedUploadStatus.delivered,
+    );
+    expect(uploadedTo(), ['https://slow', 'https://other', 'https://slow']);
   });
 
   test('remove aborts them all', () async {

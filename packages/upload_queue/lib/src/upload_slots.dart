@@ -1,31 +1,49 @@
 import 'dart:async';
 import 'dart:collection';
 
-/// At most [limit] uploads at once, handed out in the order they were
-/// asked for.
+import 'package:dostr_blossom_url/dostr_blossom_url.dart';
+
+/// At most [limit] uploads at once to each server, handed out in the order
+/// they were asked for. Each server has its own, so that a slow one holds back
+/// none of the others.
 class UploadSlots {
   final int limit;
-  int _held = 0;
-  final Queue<Completer<void Function()>> _waiting = Queue();
+  final Map<BlossomServerUrl, _ServerSlots> _servers = {};
 
   UploadSlots(this.limit);
 
-  /// Completes with the function that gives the slot back, once one is free.
-  Future<void Function()> acquire() {
-    if (_held < limit) {
-      _held++;
-      return Future.value(_release);
+  /// Whether a slot of [server] is free.
+  bool isFree(BlossomServerUrl server) => (_servers[server]?.held ?? 0) < limit;
+
+  /// Completes with the function that gives the slot back, once one of
+  /// [server] is free. One [resumed] goes before those that had none yet.
+  Future<void Function()> acquire(
+    BlossomServerUrl server, {
+    bool resumed = false,
+  }) {
+    final slots = _servers[server] ??= _ServerSlots();
+    if (slots.held < limit) {
+      slots.held++;
+      return Future.value(() => _release(server));
     }
     final waiter = Completer<void Function()>();
-    _waiting.add(waiter);
+    (resumed ? slots.resuming : slots.waiting).add(waiter);
     return waiter.future;
   }
 
-  void _release() {
-    if (_waiting.isEmpty) {
-      _held--;
-    } else {
-      _waiting.removeFirst().complete(_release);
+  void _release(BlossomServerUrl server) {
+    final slots = _servers[server]!;
+    final next = slots.resuming.isNotEmpty ? slots.resuming : slots.waiting;
+    if (next.isNotEmpty) {
+      next.removeFirst().complete(() => _release(server));
+    } else if (--slots.held == 0) {
+      _servers.remove(server);
     }
   }
+}
+
+class _ServerSlots {
+  int held = 0;
+  final Queue<Completer<void Function()>> waiting = Queue();
+  final Queue<Completer<void Function()>> resuming = Queue();
 }

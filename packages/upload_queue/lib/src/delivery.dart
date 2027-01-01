@@ -18,9 +18,12 @@ final class Stops {
   final Set<void Function()> _abortsOffline = {};
   bool _wentOffline = false;
 
-  /// Whether going offline aborted a request of the attempt, which then
-  /// counts as offline.
+  /// Whether going offline aborted a request of the attempt since [resume],
+  /// which then counts as offline.
   bool get wentOffline => _wentOffline;
+
+  /// Requests go out again after none was in flight.
+  void resume() => _wentOffline = false;
 
   void cancel() {
     if (!cancelled.isCompleted) cancelled.complete();
@@ -40,6 +43,16 @@ final class Stops {
 /// header of the kind 24242 event authorizing its upload, and whether that
 /// event covers other blobs too.
 typedef Authorized = ({int size, String header, bool shared});
+
+/// Runs [requests] once [server] can take them, unless the attempt is to leave
+/// it out or is cancelled by then. One [resumed] goes before the blobs that
+/// server was not asked about yet.
+typedef InTurn =
+    Future<void> Function(
+      BlossomServerUrl server,
+      Future<void> Function() requests, {
+      bool resumed,
+    });
 
 /// The requests of the attempts of an `UploadQueue`: signs their
 /// authorization, asks the servers which endpoints they take (BUD-01) and
@@ -78,6 +91,10 @@ class Delivery {
   /// throwaway keys: they are asked before they are sent another one, whatever
   /// its size.
   final Set<(String? account, BlossomServerUrl)> _denying = {};
+
+  /// Completed as each upload in progress of a blob to mirror ends, by record
+  /// key.
+  final Map<String, Set<Future<void>>> _uploading = {};
 
   /// [activeOf] gives the records still to send of an account, in the order
   /// they were queued, which an authorization of that account may cover.
@@ -129,19 +146,19 @@ class Delivery {
     null => false,
   };
 
-  /// Sends [record]'s blob to [targets] with [authorized], each as soon as it
-  /// told the endpoints it takes and, when the blob is large or the server
-  /// denied it or the last one, answered the check, so that a silent server
-  /// holds back none of the others. Hands each server's answer to [onAnswer] as
-  /// soon as it comes back, with whether the blob was uploaded for it, and the
-  /// bytes each upload sent so far to [onProgress]. Returns early once [stops]
-  /// cancels it.
+  /// Sends [record]'s blob to [targets] with [authorized], each [inTurn] and as
+  /// soon as it told the endpoints it takes and, when the blob is large or the
+  /// server denied it or the last one, answered the check, so that a silent
+  /// server holds back none of the others. Gives what completes once each of
+  /// them is done with, or fails with a [MissingBlob]. Hands each server's
+  /// answer to [onAnswer] as soon as it comes back, with whether the blob was
+  /// uploaded for it, and the bytes each upload sent so far to [onProgress].
   ///
   /// A blob of at least `mirrorMinSize` bytes is mirrored to [targets] from
-  /// [sources], servers that hold it already, or else from the first target
+  /// [sources], the servers that hold it by then, or else from the first target
   /// ready for it once it took the upload. A target that does not mirror it
-  /// gets the upload.
-  Future<void> send(
+  /// gets the upload. Waiting for an upload to mirror it from takes no turn.
+  Map<BlossomServerUrl, Future<void>> send(
     QueuedUpload record,
     List<BlossomServerUrl> targets,
     Authorized authorized,
@@ -152,9 +169,10 @@ class Delivery {
       required bool uploaded,
     })
     onAnswer, {
-    List<BlossomServerUrl> sources = const [],
+    required InTurn inTurn,
+    required List<BlossomServerUrl> Function() sources,
     void Function(BlossomServerUrl server, int sent)? onProgress,
-  }) async {
+  }) {
     final size = authorized.size;
     final account = record.account;
 
@@ -212,41 +230,47 @@ class Delivery {
       return answer;
     }
 
-    Future<void> uploadOnceReady(BlossomServerUrl server) async {
-      if (await ready(server)) await upload(server);
-    }
-
     if (!mirrors(size)) {
-      await Future.wait(targets.map(uploadOnceReady));
-      return;
+      return {
+        for (final server in targets)
+          server: inTurn(server, () async {
+            if (await ready(server)) await upload(server);
+          }),
+      };
     }
 
-    /// Uploads the blob to [server], and gives the url to mirror it from, or
-    /// none when that failed.
-    Future<List<String>> uploadFirst(BlossomServerUrl server) async {
-      final answer = await upload(server);
-      return [
-        if (answer != null && answer.isSuccess)
-          answer.url ?? blossom.blobUrl(server, record.sha256),
-      ];
-    }
+    final key = record.key;
 
-    Future<List<String>>? from = sources.isEmpty
-        ? null
-        : Future.value([
-            for (final server in sources)
-              blossom.blobUrl(server, record.sha256),
-          ]);
+    /// The url the first upload of this attempt gave the blob, or none when it
+    /// failed.
+    List<String>? uploaded;
 
-    Future<void> mirrorOrUpload(BlossomServerUrl server) async {
-      if (!await ready(server)) return;
-      final source = from;
-      if (source == null) {
-        await (from = uploadFirst(server));
-        return;
+    Future<void> uploadToMirror(BlossomServerUrl server) async {
+      final ended = Completer<void>();
+      (_uploading[key] ??= {}).add(ended.future);
+      try {
+        final answer = await upload(server);
+        uploaded ??= [
+          if (answer != null && answer.isSuccess)
+            answer.url ?? blossom.blobUrl(server, record.sha256),
+        ];
+      } finally {
+        final others = _uploading[key]!..remove(ended.future);
+        if (others.isEmpty) _uploading.remove(key);
+        ended.complete();
       }
-      final urls = await source;
-      if (stops.cancelled.isCompleted) return;
+    }
+
+    /// Has [server] mirror the blob, or uploads it there, unless uploads in
+    /// progress may give where to mirror it from: gives these then.
+    Future<Set<Future<void>>?> sendOrWait(BlossomServerUrl server) async {
+      var urls = [...?uploaded];
+      if (urls.isEmpty) {
+        urls = [
+          for (final source in sources())
+            blossom.blobUrl(source, record.sha256),
+        ];
+      }
       if (urls.isNotEmpty) {
         final answer = await _mirror(
           record,
@@ -255,15 +279,33 @@ class Delivery {
           authorized.header,
           stops,
         );
-        if (answer == null) return;
+        if (answer == null) return null;
         if (answer.isSuccess || answer.isRefusal) {
-          return answered(server, answer);
+          await answered(server, answer);
+          return null;
         }
+      } else if (uploaded == null) {
+        if (_uploading[key] case final uploads?) return {...uploads};
       }
-      await upload(server);
+      await uploadToMirror(server);
+      return null;
     }
 
-    await Future.wait(targets.map(mirrorOrUpload));
+    Future<void> sendInTurns(BlossomServerUrl server) async {
+      Set<Future<void>>? uploads;
+      await inTurn(server, () async {
+        if (await ready(server)) uploads = await sendOrWait(server);
+      });
+      while (uploads != null && !stops.cancelled.isCompleted) {
+        await Future.any([...uploads!, stops.cancelled.future]);
+        uploads = null;
+        await inTurn(server, resumed: true, () async {
+          uploads = await sendOrWait(server);
+        });
+      }
+    }
+
+    return {for (final server in targets) server: sendInTurns(server)};
   }
 
   /// Sends [record]'s blob to [server], aborted once it makes no progress for

@@ -12,15 +12,11 @@ final class Sending {
   /// The record as it was when the attempt started.
   final QueuedUpload record;
 
-  /// The servers the record owed then, save those another attempt was sending
-  /// it to.
-  final List<BlossomServerUrl> owed;
-
   /// The servers left out while they wait out their backoff.
   final Map<BlossomServerUrl, ServerWait> waiting;
 
-  /// The servers it sends the blob to: the owed servers and those `reupload`
-  /// forced, save those [waiting].
+  /// The servers it still sends the blob to: the owed servers and those
+  /// `reupload` forced, save those [waiting] and those it has recorded.
   final Set<BlossomServerUrl> targets;
 
   /// The attempts in flight at the record, this one included, as they come and
@@ -31,23 +27,17 @@ final class Sending {
 
   final Stops stops = Stops();
 
-  /// Whether the signer answered, so that only the servers are left to wait
-  /// for.
-  bool authorized = false;
-
-  /// Whether `enqueue` or `reupload` made the record due meanwhile, so that
-  /// this attempt does not put it off by a backoff.
+  /// Whether `enqueue` or `reupload` made the record due since the attempt was
+  /// last recorded, so that it does not put it off by a backoff.
   bool madeDue = false;
 
   /// Whether a call asked for one of [targets] again meanwhile.
   bool askedAgain = false;
 
-  final Completer<void> _stored = Completer();
   final Completer<void> _done = Completer();
 
   Sending({
     required this.record,
-    required this.owed,
     required this.waiting,
     required this.targets,
     required this.inFlight,
@@ -57,15 +47,8 @@ final class Sending {
   Iterable<Sending> get others =>
       inFlight.where((sending) => !identical(sending, this));
 
-  /// Completes once a server of [targets] took the blob, never if none does.
-  Future<void> get firstStored => _stored.future;
-
   /// Completes once the attempt is recorded or abandoned.
   Future<void> get done => _done.future;
-
-  void markStored() {
-    if (!_stored.isCompleted) _stored.complete();
-  }
 
   void markDone() => _done.complete();
 
