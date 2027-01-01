@@ -103,8 +103,8 @@ class DostrFlutter {
   }
 
   /// The auth challenges of the bunker accounts: https urls where the user
-  /// approves a request. `NPendingRequests` shows the latest one while
-  /// requests wait.
+  /// approves a request. The request has its own as its `authUrl`, which
+  /// `NPendingRequests` shows until the request ends.
   Stream<String> get bunkerAuthUrls => _bunkerAuthUrls.stream;
 
   /// Adds [url] to [bunkerAuthUrls]. It is the `authCallback` of the bunker

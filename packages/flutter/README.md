@@ -105,7 +105,7 @@ Each widget takes the `DostrFlutter` as `dostrFlutter`.
 - `NUserProfile`: the banner, picture, name and NIP-05 of a profile, with a logout button on the logged account.
 - `NPicture`, `NName` and `NBanner`: the picture, name or banner alone. Without a picture, `NPicture` shows an initial on the pubkey's String Color, `StringColor.fromHex(pubkey).toColor()`.
 - `NSwitchAccount`: the accounts, with a tap to switch and a logout for the others. Give it `onAddAccount` to show an add account button.
-- `NPendingRequests`: a floating panel of the requests waiting on the logged account's external signer, where the user can cancel them. While they wait, it also shows the latest of `bunkerAuthUrls`, which opens on tap. It is a `Positioned`, so put it in a `Stack` over your content.
+- `NPendingRequests`: a floating panel of the requests waiting on the logged account's external signer, where the user can cancel them. It also shows the `authUrl` of each request that has one, the page where the user approves it on the bunker, which opens on tap. It is a `Positioned`, so put it in a `Stack` over your content.
 
 The profile widgets show the logged account unless given a `pubkey`.
 Pass a `metadata` (`Metadata.fromEvent(event)`) when you already have the profile, to skip the fetch.
