@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'backoff.dart';
 import 'queued_upload.dart';
@@ -28,6 +29,12 @@ final class _Summary {
     this.sequence,
     this.settledAt,
   );
+
+  /// By [createdAt], then [sequence]: the order the records were queued in.
+  static int inQueueOrder(_Summary a, _Summary b) {
+    final byCreation = a.createdAt.compareTo(b.createdAt);
+    return byCreation != 0 ? byCreation : a.sequence.compareTo(b.sequence);
+  }
 }
 
 /// The records of an [UploadQueueStore], read once. The records still to
@@ -44,9 +51,14 @@ class QueueStore {
   /// The summary of every stored record that could be read.
   final Map<String, _Summary> _summaries = {};
 
-  /// The records still to send, whole: pending, or with a push queued by
-  /// `reupload`.
-  final Map<String, QueuedUpload> _active = {};
+  /// The records still to send, whole, in the order they were queued:
+  /// pending, or with a push queued by `reupload`.
+  final SplayTreeMap<_Summary, QueuedUpload> _active = SplayTreeMap(
+    _Summary.inQueueOrder,
+  );
+
+  /// Grows each time a record that was or becomes pending is written.
+  int _pendingRevision = 0;
 
   int _nextSequence = 0;
 
@@ -78,7 +90,10 @@ class QueueStore {
   /// The record at [key] if it is still to send: pending, or with a push
   /// queued by `reupload`. Reads the records in memory: call it once they are
   /// loaded.
-  QueuedUpload? toSend(String key) => _active[key];
+  QueuedUpload? toSend(String key) => switch (_summaries[key]) {
+    final summary? => _active[summary],
+    null => null,
+  };
 
   /// Writes the record [build] makes of the one stored at [key], or of null,
   /// atomic with the other writes, then runs [afterStored]. Returns the
@@ -155,7 +170,7 @@ class QueueStore {
     final deleted = {
       for (final MapEntry(:key, :value) in _summaries.entries)
         if (value.settledAt case final settledAt?
-            when settledAt < settledBefore && !_active.containsKey(key))
+            when settledAt < settledBefore && !_active.containsKey(value))
           key: (sha256: value.sha256, account: value.account),
     };
     await _remove(deleted.keys.toList());
@@ -190,7 +205,7 @@ class QueueStore {
   }) async {
     await _ensureLoaded();
     return (
-      toAttempt: _inQueueOrder([
+      toAttempt: [
         for (final record in _active.values)
           if (record.toAttempt &&
               record.isDue(
@@ -199,13 +214,13 @@ class QueueStore {
                 longestDeniedWait: longestDeniedWait,
               ))
             record,
-      ]),
-      toResolve: _inQueueOrder([
+      ],
+      toResolve: [
         for (final record in _active.values)
           if (record.nextResolutionAt case final end?
               when waitOver(end, now, longestWait))
             record,
-      ]),
+      ],
     );
   }
 
@@ -213,20 +228,21 @@ class QueueStore {
   /// queued. Only those queued under [account] when it is given.
   Future<List<QueuedUpload>> findActive({String? account}) async {
     await _ensureLoaded();
-    return _inQueueOrder([
+    return [
       for (final record in _active.values)
         if (account == null || record.account == account) record,
-    ]);
+    ];
   }
 
   /// Every record, those not to send read again from the backend.
   Future<List<QueuedUpload>> findAll() => _serialized(() async {
-    final records = <QueuedUpload>[];
+    final records = SplayTreeMap<_Summary, QueuedUpload>(_Summary.inQueueOrder);
     await for (final MapEntry(:key, :value) in _backend.readAll()) {
-      if (!_summaries.containsKey(key)) continue;
-      records.add(_active[key] ?? queuedUploadFromMap(value));
+      if (_summaries[key] case final summary?) {
+        records[summary] = _active[summary] ?? queuedUploadFromMap(value);
+      }
     }
-    return _inQueueOrder(records);
+    return records.values.toList();
   });
 
   /// A live snapshot of the record at [key], null while there is none.
@@ -257,32 +273,26 @@ class QueueStore {
 
   /// A live snapshot of the pending records, in the order they were queued.
   Stream<List<QueuedUpload>> watchPending() {
-    var shown = <String>{};
-    List<QueuedUpload> pending() {
-      final records = _inQueueOrder([
+    int? shown;
+    StreamSubscription<Map<String, QueuedUpload?>>? changes;
+    late final StreamController<List<QueuedUpload>> controller;
+    void show() {
+      if (controller.isClosed || shown == _pendingRevision) return;
+      shown = _pendingRevision;
+      controller.add([
         for (final record in _active.values)
           if (record.status == QueuedUploadStatus.pending) record,
       ]);
-      shown = {for (final r in records) r.key};
-      return records;
     }
 
-    StreamSubscription<Map<String, QueuedUpload?>>? changes;
-    late final StreamController<List<QueuedUpload>> controller;
     controller = StreamController<List<QueuedUpload>>(
       onListen: () {
-        changes = _changes.stream.listen((written) {
-          final concerned = written.entries.any(
-            (entry) =>
-                shown.contains(entry.key) ||
-                entry.value?.status == QueuedUploadStatus.pending,
-          );
-          if (concerned) controller.add(pending());
-        }, onDone: controller.close);
+        changes = _changes.stream.listen(
+          (_) => show(),
+          onDone: controller.close,
+        );
         _ensureLoaded().then(
-          (_) {
-            if (!controller.isClosed) controller.add(pending());
-          },
+          (_) => show(),
           onError: (Object error, StackTrace stackTrace) {
             if (!controller.isClosed) controller.addError(error, stackTrace);
           },
@@ -299,7 +309,7 @@ class QueueStore {
   /// The record at [key]: in memory while still to send, read from the
   /// backend otherwise.
   Future<QueuedUpload?> _read(String key) async {
-    if (_active[key] case final record?) return record;
+    if (toSend(key) case final record?) return record;
     if (!_summaries.containsKey(key)) return null;
     final map = await _backend.read(key);
     return map == null ? null : queuedUploadFromMap(map);
@@ -357,8 +367,9 @@ class QueueStore {
     if (keys.isEmpty) return;
     await _backend.delete(keys);
     for (final key in keys) {
-      _summaries.remove(key);
-      _active.remove(key);
+      if (_summaries.remove(key) case final summary?) {
+        _notePending(_active.remove(summary));
+      }
       _unreadable.remove(key);
     }
     _changed({for (final key in keys) key: null});
@@ -366,7 +377,7 @@ class QueueStore {
 
   void _set(QueuedUpload record) {
     final key = record.key;
-    _summaries[key] = _Summary(
+    final summary = _summaries[key] = _Summary(
       record.sha256,
       record.account,
       record.createdAt,
@@ -374,27 +385,21 @@ class QueueStore {
       record.toSend ? null : record.deliveredAt,
     );
     if (record.toSend) {
-      _active[key] = record;
+      _notePending(_active[summary], record);
+      _active[summary] = record;
     } else {
-      _active.remove(key);
+      _notePending(_active.remove(summary));
+    }
+  }
+
+  void _notePending(QueuedUpload? before, [QueuedUpload? after]) {
+    if (before?.status == QueuedUploadStatus.pending ||
+        after?.status == QueuedUploadStatus.pending) {
+      _pendingRevision++;
     }
   }
 
   void _changed(Map<String, QueuedUpload?> written) {
     if (!_changes.isClosed) _changes.add(written);
-  }
-
-  /// By [QueuedUpload.createdAt], and at the same time in the order they
-  /// were first read or stored.
-  List<QueuedUpload> _inQueueOrder(List<QueuedUpload> records) {
-    int order(QueuedUpload a, QueuedUpload b) {
-      final (first, second) = (_summaries[a.key]!, _summaries[b.key]!);
-      final byCreation = first.createdAt.compareTo(second.createdAt);
-      return byCreation != 0
-          ? byCreation
-          : first.sequence.compareTo(second.sequence);
-    }
-
-    return records..sort(order);
   }
 }

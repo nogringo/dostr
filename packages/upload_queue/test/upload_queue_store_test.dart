@@ -249,6 +249,54 @@ void main() {
     await queue.dispose();
   });
 
+  test('records are listed by creation, whatever the order they were written '
+      'in', () async {
+    fake.fail('https://b');
+    var clock = 2000;
+    UploadQueue newClockedQueue() => newQueue(
+      cache: cache,
+      store: store,
+      httpClient: fake.client,
+      now: () => clock,
+    );
+    List<String?> accountsOf(List<QueuedUpload> records) => [
+      for (final r in records) r.account,
+    ];
+    const b = UrlSet.explicit(['https://b']);
+
+    final before = newClockedQueue();
+    await before.enqueue(sha, serverSet: b, account: bob);
+    clock = 1000;
+    await before.upload(sha, serverSet: _a, account: alice);
+    await waitFor(
+      before,
+      sha,
+      (r) => r.status == QueuedUploadStatus.delivered,
+      account: alice,
+    );
+    expect(accountsOf(await before.watchPending().first), [bob]);
+    await before.enqueue(sha, serverSet: b, account: alice);
+    expect(accountsOf(await before.watchPending().first), [alice, bob]);
+    await before.dispose();
+
+    final after = newClockedQueue();
+    expect(accountsOf(await after.watchPending().first), [alice, bob]);
+    expect(accountsOf(await after.listAll()), [alice, bob]);
+    await after.dispose();
+  });
+
+  test('watchPending gives no list for a push of a settled record', () async {
+    final queue = queueWith();
+    await queue.upload(sha, serverSet: _a);
+    await waitFor(queue, sha, (r) => r.status == QueuedUploadStatus.delivered);
+
+    final pending = queue.watchPending().toList();
+    await queue.reupload(sha);
+    await waitFor(queue, sha, (r) => r.attempts == 2);
+    await queue.dispose();
+    expect(await pending, [isEmpty]);
+  });
+
   test('dispose waits for the writes the caller did not await', () async {
     final queue = queueWith();
     await queue.enqueue(sha, serverSet: _a);

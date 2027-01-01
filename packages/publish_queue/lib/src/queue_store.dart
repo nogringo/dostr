@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:dostr_core/dostr_core.dart' show RelayUrl;
 
@@ -37,9 +38,14 @@ class QueueStore {
   /// The summary of every stored record that could be read.
   final Map<String, RecordSummary> _summaries = {};
 
-  /// The records still to send, whole: pending, or with a push queued by
-  /// `republish`.
-  final Map<String, QueuedPublish> _active = {};
+  /// The records still to send, whole, in the order they were queued:
+  /// pending, or with a push queued by `republish`.
+  final SplayTreeMap<RecordSummary, QueuedPublish> _active = SplayTreeMap(
+    RecordSummary.inQueueOrder,
+  );
+
+  /// Grows each time a record that was or becomes pending is written.
+  int _pendingRevision = 0;
 
   int _nextSequence = 0;
 
@@ -89,7 +95,10 @@ class QueueStore {
   /// The record at [key] if it is still to send: pending, or with a push
   /// queued by `republish`. Reads the records in memory: call it once they are
   /// loaded.
-  QueuedPublish? toSend(String key) => _active[key];
+  QueuedPublish? toSend(String key) => switch (_summaries[key]) {
+    final summary? => _active[summary],
+    null => null,
+  };
 
   /// Writes the record [build] makes of the one stored at [key], or of null,
   /// atomic with the other writes. At [now], a pending record that a
@@ -181,7 +190,7 @@ class QueueStore {
     if (set == null && owed.every(held.contains)) return Coverage.held;
     final pending = [
       for (final other in newer)
-        if (_active[other.key] case final version?
+        if (_active[other] case final version?
             when version.status == QueuedPublishStatus.pending)
           version,
     ];
@@ -220,7 +229,7 @@ class QueueStore {
     final targets = <String, QueuedPublish>{};
     for (final target in deletionTargets(deletion.event)) {
       for (final key in {...?_byId[target], ...?_byAddress[target]}) {
-        final record = _active[key];
+        final record = toSend(key);
         if (record == null || !deletes(deletion.event, record.event)) continue;
         if (cancelled(record, now, deletedBy: deletion.id) case final next?) {
           targets[key] = next;
@@ -252,15 +261,13 @@ class QueueStore {
   /// first. Reads the summaries in memory: call it once they are loaded.
   Map<RelayUrl, List<String>> cutOff() => {
     for (final MapEntry(key: relay, value: keys) in _cutOff.entries)
-      relay: _inQueueOrder(keys),
+      relay: [for (final summary in _inQueueOrder(keys)) summary.key],
   };
 
   /// The summaries of the records that cut relays off for asking an
   /// identity, oldest first. Reads the summaries in memory: call it once
   /// they are loaded.
-  List<RecordSummary> identityCutOff() => [
-    for (final key in _inQueueOrder(_identityCutOff)) _summaries[key]!,
-  ];
+  List<RecordSummary> identityCutOff() => _inQueueOrder(_identityCutOff);
 
   /// Deletes the record at [key] and returns it, or null if there is none or
   /// it could not be read.
@@ -278,7 +285,7 @@ class QueueStore {
     () => _remove([
       for (final summary in _summaries.values)
         if (summary.settledAt case final settledAt?
-            when settledAt < settledBefore && !_active.containsKey(summary.key))
+            when settledAt < settledBefore && !_active.containsKey(summary))
           summary.key,
     ]),
   );
@@ -307,29 +314,32 @@ class QueueStore {
   findDue({required int now, required Duration longestWait}) async {
     await _ensureLoaded();
     return (
-      toAttempt: _recordsInQueueOrder([
+      toAttempt: [
         for (final record in _active.values)
           if (record.toAttempt &&
               waitOver(record.nextAttemptAt, now, longestWait))
             record,
-      ]),
-      toResolve: _recordsInQueueOrder([
+      ],
+      toResolve: [
         for (final record in _active.values)
           if (record.nextResolutionAt case final end?
               when waitOver(end, now, longestWait))
             record,
-      ]),
+      ],
     );
   }
 
   /// Every record, those not to send read again from the backend.
   Future<List<QueuedPublish>> findAll() => _serialized(() async {
-    final records = <QueuedPublish>[];
+    final records = SplayTreeMap<RecordSummary, QueuedPublish>(
+      RecordSummary.inQueueOrder,
+    );
     await for (final MapEntry(:key, :value) in _backend.readAll()) {
-      if (!_summaries.containsKey(key)) continue;
-      records.add(_active[key] ?? queuedPublishFromMap(value));
+      if (_summaries[key] case final summary?) {
+        records[summary] = _active[summary] ?? queuedPublishFromMap(value);
+      }
     }
-    return _recordsInQueueOrder(records);
+    return records.values.toList();
   });
 
   /// A live snapshot of the record at [key], null while there is none.
@@ -358,45 +368,28 @@ class QueueStore {
     return controller.stream;
   }
 
+  /// A live snapshot of the pending records, in the order they were queued.
   Stream<List<QueuedPublish>> watchPending() {
-    var shown = <String>{};
-    return _watch(
-      (written) => written.entries.any(
-        (entry) =>
-            shown.contains(entry.key) ||
-            entry.value?.status == QueuedPublishStatus.pending,
-      ),
-      () {
-        final pending = _recordsInQueueOrder([
-          for (final record in _active.values)
-            if (record.status == QueuedPublishStatus.pending) record,
-        ]);
-        shown = {for (final r in pending) r.key};
-        return pending;
-      },
-    );
-  }
-
-  /// Ends the streams of [watch] and [watchPending].
-  Future<void> close() => _changes.close();
-
-  /// [read] once listened to, then after every write [concerns], until
-  /// [close].
-  Stream<T> _watch<T>(
-    bool Function(Map<String, QueuedPublish?> written) concerns,
-    T Function() read,
-  ) {
+    int? shown;
     StreamSubscription<Map<String, QueuedPublish?>>? changes;
-    late final StreamController<T> controller;
-    controller = StreamController<T>(
+    late final StreamController<List<QueuedPublish>> controller;
+    void show() {
+      if (controller.isClosed || shown == _pendingRevision) return;
+      shown = _pendingRevision;
+      controller.add([
+        for (final record in _active.values)
+          if (record.status == QueuedPublishStatus.pending) record,
+      ]);
+    }
+
+    controller = StreamController<List<QueuedPublish>>(
       onListen: () {
-        changes = _changes.stream.listen((written) {
-          if (concerns(written)) controller.add(read());
-        }, onDone: controller.close);
+        changes = _changes.stream.listen(
+          (_) => show(),
+          onDone: controller.close,
+        );
         _ensureLoaded().then(
-          (_) {
-            if (!controller.isClosed) controller.add(read());
-          },
+          (_) => show(),
           onError: (Object error, StackTrace stackTrace) {
             if (!controller.isClosed) controller.addError(error, stackTrace);
           },
@@ -407,10 +400,13 @@ class QueueStore {
     return controller.stream;
   }
 
+  /// Ends the streams of [watch] and [watchPending].
+  Future<void> close() => _changes.close();
+
   /// The record at [key]: in memory while still to send, read from the
   /// backend otherwise.
   Future<QueuedPublish?> _read(String key) async {
-    if (_active[key] case final record?) return record;
+    if (toSend(key) case final record?) return record;
     if (!_summaries.containsKey(key)) return null;
     return _decoded(await _backend.read(key));
   }
@@ -483,8 +479,10 @@ class QueueStore {
     if (keys.isEmpty) return;
     await _backend.delete(keys);
     for (final key in keys) {
-      if (_summaries.remove(key) case final summary?) _unindex(summary);
-      if (_active.remove(key) case final record?) _drop(_byId, record.id, key);
+      if (_summaries.remove(key) case final summary?) {
+        _unindex(summary);
+        _forget(summary);
+      }
       _unreadable.remove(key);
     }
     _changed({for (final key in keys) key: null});
@@ -502,10 +500,25 @@ class QueueStore {
     _index(summary);
     if (record.status == QueuedPublishStatus.pending ||
         record.forcedRelays != null) {
-      _active[key] = record;
+      _notePending(_active[summary], record);
+      _active[summary] = record;
       (_byId[record.id] ??= {}).add(key);
-    } else if (_active.remove(key) != null) {
-      _drop(_byId, record.id, key);
+    } else {
+      _forget(summary);
+    }
+  }
+
+  void _forget(RecordSummary summary) {
+    final record = _active.remove(summary);
+    if (record == null) return;
+    _notePending(record);
+    _drop(_byId, record.id, summary.key);
+  }
+
+  void _notePending(QueuedPublish? before, [QueuedPublish? after]) {
+    if (before?.status == QueuedPublishStatus.pending ||
+        after?.status == QueuedPublishStatus.pending) {
+      _pendingRevision++;
     }
   }
 
@@ -552,19 +565,7 @@ class QueueStore {
         null => const [],
       };
 
-  /// By [QueuedPublish.createdAt], and at the same time in the order they
-  /// were first read or stored.
-  int _inOrder(String a, String b) {
-    final (first, second) = (_summaries[a]!, _summaries[b]!);
-    final byCreation = first.createdAt.compareTo(second.createdAt);
-    return byCreation != 0
-        ? byCreation
-        : first.sequence.compareTo(second.sequence);
-  }
-
-  List<String> _inQueueOrder(Iterable<String> keys) =>
-      keys.toList()..sort(_inOrder);
-
-  List<QueuedPublish> _recordsInQueueOrder(List<QueuedPublish> records) =>
-      records..sort((a, b) => _inOrder(a.key, b.key));
+  List<RecordSummary> _inQueueOrder(Iterable<String> keys) =>
+      [for (final key in keys) _summaries[key]!]
+        ..sort(RecordSummary.inQueueOrder);
 }

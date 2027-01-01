@@ -83,4 +83,10 @@ final class RecordSummary {
       identityCutOff: cutOff(CutOff.identity),
     );
   }
+
+  /// By [createdAt], then [sequence]: the order the records were queued in.
+  static int inQueueOrder(RecordSummary a, RecordSummary b) {
+    final byCreation = a.createdAt.compareTo(b.createdAt);
+    return byCreation != 0 ? byCreation : a.sequence.compareTo(b.sequence);
+  }
 }

@@ -1,6 +1,7 @@
 ## 0.1.4
 
  - `onError` gets the errors of `onlineSignal`, which were uncaught errors of the zone even with `onError`, and ended a Dart program.
+ - Listening to `watchPending` no longer slows a long queue down. Each write sorted every pending entry again for the listener: queuing 2,000 events took 6 seconds of CPU, and now takes 60 milliseconds.
 
 ## 0.1.3
 

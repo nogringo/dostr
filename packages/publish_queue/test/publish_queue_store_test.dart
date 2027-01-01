@@ -227,6 +227,55 @@ void main() {
     await queue.dispose();
   });
 
+  test('records are listed by creation, whatever the order they were written '
+      'in', () async {
+    var clock = 2000;
+    PublishQueue newClockedQueue() =>
+        PublishQueue(publishFn: fake.fn, store: store, now: () => clock);
+    List<String> idsOf(List<QueuedPublish> records) => [
+      for (final r in records) r.id,
+    ];
+    final first = makeEvent(seed: 1);
+    final second = makeEvent(seed: 2);
+    const b = UrlSet.explicit(['wss://b']);
+
+    final before = newClockedQueue();
+    await before.publish(second, relaySet: b);
+    clock = 1000;
+    await before.publish(first, relaySet: _relays);
+    await waitFor(
+      before,
+      first.id,
+      (r) => r.status == QueuedPublishStatus.delivered,
+    );
+    expect(idsOf(await before.watchPending().first), [second.id]);
+    await before.publish(first, relaySet: b);
+    expect(idsOf(await before.watchPending().first), [first.id, second.id]);
+    await before.dispose();
+
+    final after = newClockedQueue();
+    expect(idsOf(await after.watchPending().first), [first.id, second.id]);
+    expect(idsOf(await after.listAll()), [first.id, second.id]);
+    await after.dispose();
+  });
+
+  test('watchPending gives no list for a push of a settled record', () async {
+    final queue = newQueue();
+    final event = makeEvent();
+    await queue.publish(event, relaySet: _relays);
+    await waitFor(
+      queue,
+      event.id,
+      (r) => r.status == QueuedPublishStatus.delivered,
+    );
+
+    final pending = queue.watchPending().toList();
+    await queue.republish(event.id);
+    await waitFor(queue, event.id, (r) => r.attempts == 2);
+    await queue.dispose();
+    expect(await pending, [isEmpty]);
+  });
+
   test('dispose waits for the writes the caller did not await', () async {
     fake.gate = Completer<Map<RelayUrl, RelayPublishOutcome>>();
     final queue = newQueue();
