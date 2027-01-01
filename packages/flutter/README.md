@@ -90,7 +90,6 @@ To answer NIP-42 authentication, give the same `Accounts` to the `RelayManager`,
 
 The widgets read their texts from `AppLocalizations` in `package:dostr_flutter/l10n/app_localizations.dart`, and throw when its delegate is missing.
 Add `dostr_flutter.AppLocalizations.delegate` next to `GlobalMaterialLocalizations.delegates` from `material_ui`, which covers the Material, Cupertino and widgets texts.
-Don't use `AppLocalizations.localizationsDelegates`: gen-l10n fills it with the `flutter_localizations` delegates, which `material_ui` widgets don't read.
 See Flutter's [internationalization guide](https://docs.flutter.dev/ui/accessibility-and-internationalization/internationalization).
 
 It ships 13 locales: `de`, `en`, `es`, `fi`, `fr`, `it`, `ja`, `pl`, `pt`, `pt_BR`, `ru`, `sk` and `zh`.
