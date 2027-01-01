@@ -74,9 +74,9 @@ class Delivery {
   /// The servers that answered a BUD-04 mirror request as if they lacked it.
   final Set<BlossomServerUrl> _withoutLegacyMirror = {};
 
-  /// The servers that last answered 401, 402 or 403 to a blob of an account,
-  /// null for the throwaway keys: they are asked before they are sent another
-  /// one, whatever its size.
+  /// The servers that denied the last blob of an account, null for the
+  /// throwaway keys: they are asked before they are sent another one, whatever
+  /// its size.
   final Set<(String? account, BlossomServerUrl)> _denying = {};
 
   /// [activeOf] gives the records still to send of an account, in the order
@@ -131,10 +131,10 @@ class Delivery {
 
   /// Sends [record]'s blob to [targets] with [authorized], each as soon as it
   /// told the endpoints it takes and, when the blob is large or the server
-  /// denied the last one, answered the check, so that a silent server holds
-  /// back none of the others. Hands each server's answer to [onAnswer] as soon
-  /// as it comes back, with whether the blob was uploaded for it, and the bytes
-  /// each upload sent so far to [onProgress]. Returns early once [stops]
+  /// denied it or the last one, answered the check, so that a silent server
+  /// holds back none of the others. Hands each server's answer to [onAnswer] as
+  /// soon as it comes back, with whether the blob was uploaded for it, and the
+  /// bytes each upload sent so far to [onProgress]. Returns early once [stops]
   /// cancels it.
   ///
   /// A blob of at least `mirrorMinSize` bytes is mirrored to [targets] from
@@ -163,7 +163,7 @@ class Delivery {
       blossom.BlossomAnswer answer, {
       bool uploaded = false,
     }) {
-      if (answer.isDenial) {
+      if (answer.isDenial || (uploaded && answer.isUploadDenial)) {
         _denying.add((account, server));
       } else if (answer.isSuccess) {
         _denying.remove((account, server));
@@ -181,12 +181,17 @@ class Delivery {
       return onAnswer(server, answer, uploaded: uploaded);
     }
 
+    bool checks(BlossomServerUrl server) =>
+        size >= _checkMinSize ||
+        _denying.contains((account, server)) ||
+        record.denials.containsKey(server);
+
     /// Whether [server] is to get the blob, once it was asked what it takes.
     Future<bool> ready(BlossomServerUrl server) async {
       final (stopped, _) = await (
-        size < _checkMinSize && !_denying.contains((account, server))
-            ? Future<blossom.BlossomAnswer?>.value()
-            : _check(record, server, size, authorized.header, stops),
+        checks(server)
+            ? _check(record, server, size, authorized.header, stops)
+            : Future<blossom.BlossomAnswer?>.value(),
         _discover(record, server, stops),
       ).wait;
       if (stops.cancelled.isCompleted) return false;

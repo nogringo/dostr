@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:blossom_cache/blossom_cache.dart';
 import 'package:dostr_signer/dostr_signer.dart';
@@ -306,7 +307,7 @@ void main() {
         sha,
         (r) => r.failingAttempts == failures,
       );
-      clock = failed.nextAttemptAt;
+      clock = [failed.nextAttemptAt, ...failed.deniedUntil.values].reduce(max);
       await queue.retryNow();
     }
     final gaveUp = await waitFor(

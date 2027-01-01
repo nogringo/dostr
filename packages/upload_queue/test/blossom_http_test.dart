@@ -2,6 +2,22 @@ import 'package:dostr_upload_queue/src/blossom_http.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('isUploadDenial leaves out acks, refusals and unavailable servers', () {
+    bool denial(int? status) =>
+        BlossomAnswer(statusCode: status).isUploadDenial;
+
+    for (final status in [302, 400, 401, 402, 403, 404, 405, 409, 500, 507]) {
+      expect(denial(status), isTrue, reason: '$status');
+    }
+    for (final status in [null, 200, 413, 415, 429, 502, 503, 504]) {
+      expect(denial(status), isFalse, reason: '$status');
+    }
+    expect(
+      const BlossomAnswer(statusCode: 409, hashMismatch: true).isUploadDenial,
+      isFalse,
+    );
+  });
+
   group('retryDelay', () {
     final now = DateTime.utc(2015, 10, 21, 7, 27).millisecondsSinceEpoch;
 

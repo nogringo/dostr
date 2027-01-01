@@ -850,7 +850,7 @@ void main() {
     int sentTo(String server) =>
         fake.uploads.where((upload) => upload.url.origin == server).length;
 
-    for (final status in [401, 402, 403]) {
+    for (final status in [400, 401, 402, 403, 404, 500, 507]) {
       test('with a $status waits up to maxDeniedBackoff', () async {
         fake.answer('https://a', status);
         await queue.enqueue(sha, serverSet: _a);
@@ -872,11 +872,25 @@ void main() {
         final delivered = (await queue.get(sha))!;
         expect(delivered.status, QueuedUploadStatus.delivered);
         expect(delivered.deniedUntil, isEmpty);
+        expect(delivered.denials, isEmpty);
       });
     }
 
+    test('is not put off for its failures before that', () async {
+      fake.fail('https://a');
+      await queue.enqueue(sha, serverSet: _a);
+      expect((await failLong()).denials, isEmpty);
+
+      fake.answer('https://a', 500);
+      await queue.sync();
+      final denied = (await queue.get(sha))!;
+      expect(denied.onlineFailures, greaterThan(1));
+      expect(denied.denials, {'https://a': 1});
+      expect(denied.nextAttemptAt - clock, 30000, reason: 'initialBackoff');
+    });
+
     test('holds back no other server', () async {
-      fake.answer('https://b', 500);
+      fake.answer('https://b', 503);
       await queue.enqueue(sha, serverSet: _ab);
       final failed = await failLong();
       final end = clock + maxDeniedBackoff.inMilliseconds;
@@ -928,6 +942,7 @@ void main() {
 
       final queued = await queue.enqueue(sha, serverSet: _a);
       expect(queued.deniedUntil, isEmpty);
+      expect(queued.denials, isEmpty);
       await retryAfter(Duration.zero);
       expect(fake.uploads, hasLength(21));
 

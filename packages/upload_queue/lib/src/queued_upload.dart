@@ -111,11 +111,17 @@ class QueuedUpload {
   /// `enqueue` try those again. [rejectionCauses] tells them apart.
   final Map<BlossomServerUrl, String> rejectedServers;
 
-  /// Wall-clock millis (since epoch) at which each server that took the whole
-  /// blob only to answer 401, 402 or 403 may be sent it again. The attempts
+  /// Wall-clock millis (since epoch) at which each server that denied the blob
+  /// may be sent it again: it took the whole blob only to answer with an error,
+  /// other than a refusal for good or a 429, 502, 503 or 504. The attempts
   /// leave it out until then. Cleared when `enqueue` or `reupload` makes the
   /// record due.
   final Map<BlossomServerUrl, int> deniedUntil;
+
+  /// How many times each server denied the blob, see [deniedUntil], since
+  /// `enqueue` or `reupload` last made the record due. Drives the backoff
+  /// before it is sent the blob again.
+  final Map<BlossomServerUrl, int> denials;
 
   /// Number of delivery attempts that have completed (success or failure)
   /// since the record was created.
@@ -189,6 +195,7 @@ class QueuedUpload {
     required Map<BlossomServerUrl, String> lastErrors,
     required Map<BlossomServerUrl, String> rejectedServers,
     required Map<BlossomServerUrl, int> deniedUntil,
+    required Map<BlossomServerUrl, int> denials,
     required this.attempts,
     required this.onlineFailures,
     required this.failingSince,
@@ -206,6 +213,7 @@ class QueuedUpload {
        lastErrors = _FrozenMap.of(lastErrors),
        rejectedServers = _FrozenMap.of(rejectedServers),
        deniedUntil = _FrozenMap.of(deniedUntil),
+       denials = _FrozenMap.of(denials),
        forcedServers = forcedServers == null
            ? null
            : _FrozenList.of(forcedServers),
@@ -257,6 +265,7 @@ class QueuedUpload {
       _sameMap(other.lastErrors, lastErrors) &&
       _sameMap(other.rejectedServers, rejectedServers) &&
       _sameMap(other.deniedUntil, deniedUntil) &&
+      _sameMap(other.denials, denials) &&
       other.attempts == attempts &&
       other.onlineFailures == onlineFailures &&
       other.failingSince == failingSince &&
@@ -320,6 +329,7 @@ QueuedUpload newQueuedUpload({
   lastErrors: const {},
   rejectedServers: const {},
   deniedUntil: const {},
+  denials: const {},
   attempts: 0,
   onlineFailures: 0,
   failingSince: null,
@@ -352,6 +362,7 @@ QueuedUpload queuedUploadFromMap(Map<String, Object?> map) {
     lastErrors: _serverMap(map['lastErrors']),
     rejectedServers: _serverMap(map['rejectedServers']),
     deniedUntil: _serverMap(map['deniedUntil']),
+    denials: _serverMap(map['denials']),
     attempts: map['attempts'] as int,
     onlineFailures: (map['onlineFailures'] as int?) ?? 0,
     failingSince: map['failingSince'] as int?,
@@ -405,6 +416,7 @@ extension QueuedUploadInternals on QueuedUpload {
     Map<BlossomServerUrl, String>? lastErrors,
     Map<BlossomServerUrl, String>? rejectedServers,
     Map<BlossomServerUrl, int>? deniedUntil,
+    Map<BlossomServerUrl, int>? denials,
     int? attempts,
     int? onlineFailures,
     int? failingSince,
@@ -438,6 +450,7 @@ extension QueuedUploadInternals on QueuedUpload {
       lastErrors: lastErrors ?? this.lastErrors,
       rejectedServers: rejectedServers ?? this.rejectedServers,
       deniedUntil: deniedUntil ?? this.deniedUntil,
+      denials: denials ?? this.denials,
       attempts: attempts ?? this.attempts,
       onlineFailures: onlineFailures ?? this.onlineFailures,
       failingSince: clearFailingSince
@@ -513,6 +526,7 @@ extension QueuedUploadInternals on QueuedUpload {
       'lastErrors': lastErrors,
       'rejectedServers': rejectedServers,
       'deniedUntil': deniedUntil,
+      'denials': denials,
       'attempts': attempts,
       'onlineFailures': onlineFailures,
       'failingSince': failingSince,

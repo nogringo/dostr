@@ -76,6 +76,11 @@ class BlossomAnswer {
       statusCode == 503 ||
       statusCode == 504;
 
+  /// To an upload, an answer that the server did not keep the blob, though it
+  /// took it whole and may keep it later: a denial, or any other error but
+  /// those of [isUnavailable].
+  bool get isUploadDenial => !isSuccess && !isRefusal && !isUnavailable;
+
   /// Not found (404), method not allowed (405) or not implemented (501): to a
   /// mirror request, the server lacks that endpoint.
   bool get isUnsupported =>

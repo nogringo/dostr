@@ -754,11 +754,11 @@ void main() {
       await queue.dispose();
     });
 
-    for (final status in [401, 402, 403]) {
+    for (final status in [400, 401, 402, 403, 404, 500, 507]) {
       test('a $status to an upload has the next ones checked', () async {
         fake
           ..answer(_a, status)
-          ..answerCheck(_a, status);
+          ..answerCheck(_a, 403);
         final queue = queueWith(checkUploadMinSize: blobBytes().length + 1);
         final [other] = await putBlobs(cache, 1);
 
@@ -769,7 +769,7 @@ void main() {
 
         for (var i = 0; i < 3; i++) {
           final record = (await queue.sync()).failed.single;
-          expect(record.lastErrors, {_a: 'HTTP $status'});
+          expect(record.lastErrors, {_a: 'HTTP 403'});
         }
         expect(fake.uploads, hasLength(1), reason: 'its bytes are not resent');
         expect(fake.checkCalls, hasLength(3));
@@ -787,6 +787,22 @@ void main() {
         await queue.dispose();
       });
     }
+
+    test('a blob denied before a restart is checked after it', () async {
+      fake
+        ..answer(_a, 400)
+        ..answerCheck(_a, 403);
+      for (var launch = 0; launch < 3; launch++) {
+        final queue = queueWith(checkUploadMinSize: blobBytes().length + 1);
+        if (launch == 0) {
+          await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
+        }
+        await queue.sync();
+        await queue.dispose();
+      }
+      expect(fake.uploads, hasLength(1));
+      expect(fake.checkCalls, hasLength(2));
+    });
   });
 
   group('requests', () {

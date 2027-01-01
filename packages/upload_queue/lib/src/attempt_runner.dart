@@ -33,7 +33,7 @@ class AttemptRunner {
   final Duration _initialBackoff;
   final Duration? _giveUpAfter;
   final Duration Function(int failures) _backoff;
-  final Duration Function(int failures) _deniedBackoff;
+  final Duration Function(int denials) _deniedBackoff;
   final Duration _longestDeniedWait;
   final int Function() _now;
   final AfterStored _releasePinIfDone;
@@ -51,7 +51,7 @@ class AttemptRunner {
     required Duration initialBackoff,
     required Duration? giveUpAfter,
     required Duration Function(int failures) backoff,
-    required Duration Function(int failures) deniedBackoff,
+    required Duration Function(int denials) deniedBackoff,
     required Duration longestDeniedWait,
     required int Function() now,
     required AfterStored releasePinIfDone,
@@ -161,7 +161,7 @@ class AttemptRunner {
         (current) => recordAnswer(current, server, answer, record.pushes),
       );
       answers[server] = answer;
-      if (uploaded && answer.isDenial) denied.add(server);
+      if (uploaded && answer.isUploadDenial) denied.add(server);
       if (answer.isSuccess) sending.markStored();
     }
 

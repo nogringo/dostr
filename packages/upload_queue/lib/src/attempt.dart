@@ -27,8 +27,8 @@ final class Attempt {
   /// came back.
   final Set<BlossomServerUrl> saved;
 
-  /// The servers of [saved] the whole blob was uploaded to for a 401, 402 or
-  /// 403.
+  /// The servers of [saved] the whole blob was uploaded to for a
+  /// [BlossomAnswer.isUploadDenial].
   final Set<BlossomServerUrl> denied;
 
   /// What failed the attempt before the servers not [saved] could answer.
@@ -84,8 +84,10 @@ final class Attempt {
 /// which counted then.
 ///
 /// A server that denied the blob once it was sent whole is left out for
-/// [deniedBackoff]. The record is due after [backoff], or, when every server
-/// it owes is left out, once the first of their waits ends.
+/// [deniedBackoff], which grows with its own denials: a 500 as it comes back
+/// from a long outage is a first denial. The record is due after [backoff],
+/// or, when every server it owes is left out, once the first of their waits
+/// ends.
 QueuedUpload recordAttempt(
   QueuedUpload current,
   Attempt attempt, {
@@ -95,7 +97,7 @@ QueuedUpload recordAttempt(
   required Duration initialBackoff,
   required Duration? giveUpAfter,
   required Duration Function(int failures) backoff,
-  required Duration Function(int failures) deniedBackoff,
+  required Duration Function(int denials) deniedBackoff,
 }) {
   final errors = {...current.lastErrors};
   for (final server in attempt.sent) {
@@ -146,11 +148,14 @@ QueuedUpload recordAttempt(
       : null;
   final failingAttempts =
       (counting ? current.failingAttempts : 0) + (failingOnline ? 1 : 0);
-  final denied = {
+  final denials = {
     if (!madeDue)
       for (final server in attempt.denied)
-        if (left.contains(server))
-          server: now + deniedBackoff(onlineFailures).inMilliseconds,
+        if (left.contains(server)) server: (current.denials[server] ?? 0) + 1,
+  };
+  final denied = {
+    for (final MapEntry(key: server, value: count) in denials.entries)
+      server: now + deniedBackoff(count).inMilliseconds,
   };
   final int nextAttemptAt;
   if (!current.owesServers) {
@@ -178,6 +183,7 @@ QueuedUpload recordAttempt(
         if (!attempt.sent.contains(server)) server: end,
       ...denied,
     },
+    denials: {...current.denials, ...denials},
     attempts: tried ? current.attempts + 1 : null,
     onlineFailures: onlineFailures,
     failingSince: failingSince,
@@ -240,6 +246,10 @@ QueuedUpload _cutOff(
       for (final MapEntry(:key, :value) in record.deniedUntil.entries)
         if (!cut.contains(key)) key: value,
     },
+    denials: {
+      for (final MapEntry(:key, :value) in record.denials.entries)
+        if (!cut.contains(key)) key: value,
+    },
     forcedServers: forced,
     clearForcedServers: forced.isEmpty,
   );
@@ -279,6 +289,7 @@ QueuedUpload? recordAnswer(
         : null,
     lastErrors: errors..remove(server),
     rejectedServers: rejected,
+    denials: Map.of(current.denials)..remove(server),
     forcedServers: forced,
     clearForcedServers: forced != null && forced.isEmpty,
   );

@@ -170,12 +170,13 @@ class UploadQueue {
   /// both when it started and when it ended. An attempt [onlineSignal] shows
   /// offline is retried after [initialBackoff] without growing the backoff.
   ///
-  /// A server that took a whole blob only to answer 401, 402 or 403 is sent it
-  /// again after a backoff that grows up to [maxDeniedBackoff] instead, 12
-  /// hours by default, since such an answer holds until the account or the
-  /// server's terms change. [sync], and [upload], [enqueue] or [reupload] for
-  /// that blob, end that wait. A server that gives that answer to the BUD-06
-  /// check cost no upload, and keeps to [maxBackoff].
+  /// A server denies a blob when it takes it whole only to answer with an
+  /// error, other than a refusal for good or those above: a 401, 402 or 403,
+  /// but also a 400, 404 or 500. It is sent the blob again after a backoff that
+  /// grows each time it does, up to [maxDeniedBackoff] instead, 12 hours by
+  /// default, since each try costs an upload. [sync], and [upload], [enqueue]
+  /// or [reupload] for that blob, end that wait. A server that answers 401, 402
+  /// or 403 to the BUD-06 check cost no upload, and keeps to [maxBackoff].
   ///
   /// [maxConcurrentUploads] caps the attempts sending at once. The others
   /// wait their turn once signed, so a signer waiting on its user holds back
@@ -192,9 +193,9 @@ class UploadQueue {
   /// Blobs of at least [checkUploadMinSize] bytes are first checked with
   /// BUD-06 (`HEAD /upload`), so a server that refuses one for good, or
   /// denies it with a 401, 402 or 403, never receives its bytes. Smaller ones
-  /// are checked too with a server that denied the last one. The check is only
-  /// a hint: when it fails, gets no answer within [checkUploadTimeout], or a
-  /// server does not support it, the upload goes ahead.
+  /// are checked too with a server that denied them or the last one. The check
+  /// is only a hint: when it fails, gets no answer within [checkUploadTimeout],
+  /// or a server does not support it, the upload goes ahead.
   ///
   /// Blobs of at least [mirrorMinSize] bytes leave the device once: the
   /// servers that do not hold them yet are asked to mirror them from those
