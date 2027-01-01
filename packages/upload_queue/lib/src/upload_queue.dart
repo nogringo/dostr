@@ -60,8 +60,8 @@ class _Lookup {
 ///    refused it for good, with an HTTP 413 or 415, a 409 to `PUT /<sha256>`,
 ///    or by storing another blob in its place. It stops on its own when the
 ///    signer of the record's account turns the signature down, and after
-///    `giveUpAfter` and 12 failures while online, or without the blob in the
-///    cache.
+///    `giveUpAfter` and 12 failures while online, or without the blob
+///    readable in the cache.
 ///  - Settled records are removed `removeSettledAfter` after they settled,
 ///    30 days by default. Null keeps them for `reupload` until `remove`,
 ///    `removeSettled`, `clearLocalAccountData` or `clearAllLocalData`

@@ -38,7 +38,7 @@ final class Attempt {
   /// signature down, or the app cancelling the request.
   final bool signerRefused;
 
-  /// Whether [error] is the blob missing from the cache.
+  /// Whether [error] is the blob missing from the cache, or unreadable in it.
   final bool blobMissing;
 
   /// Whether the device was offline during the attempt, as far as the queue
@@ -76,12 +76,12 @@ final class Attempt {
 /// if it owes no other, when the signer refused, or when the attempt ran
 /// online [giveUpAfter] after the first one that left a server owed and is at
 /// least the twelfth to do so, unless its server set is still to resolve. An
-/// attempt that found the blob missing from the cache counts as online, since
-/// no network brings it back. So does one that only skipped servers found
-/// unreachable while online, or the records queued last for a dead server
-/// would never count, but not one that skipped a server asking for fewer
-/// requests, which may take the blob in its turn, or one that denied the blob,
-/// which counted then.
+/// attempt that found the blob missing from the cache, or unreadable in it,
+/// counts as online, since no network brings it back. So does one that only
+/// skipped servers found unreachable while online, or the records queued last
+/// for a dead server would never count, but not one that skipped a server
+/// asking for fewer requests, which may take the blob in its turn, or one that
+/// denied the blob, which counted then.
 ///
 /// A server that denied the blob once it was sent whole is left out for
 /// [deniedBackoff], which grows with its own denials: a 500 as it comes back

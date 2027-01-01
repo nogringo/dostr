@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:blossom_cache/blossom_cache.dart';
 import 'package:dostr_upload_queue/dostr_upload_queue.dart';
@@ -742,6 +743,65 @@ void main() {
       });
     }
 
+    final readFailures = <String, _GetStream>{
+      'whose stream fails': (_) async => Stream.error(StateError('bad disk')),
+      'whose stream fails midway': (bytes) async => () async* {
+        yield bytes.sublist(0, 4);
+        throw StateError('bad disk');
+      }(),
+      'that gives no stream': (_) async => throw StateError('bad disk'),
+    };
+    for (final MapEntry(key: name, value: getStream) in readFailures.entries) {
+      test('a blob $name is not blamed on the server', () async {
+        fake.ackAll(['https://a']);
+        cache = _FaultyCache({sha: getStream});
+        await cache.put(blobBytes());
+        final [other] = await putBlobs(cache, 1);
+        final online = StreamController<bool>();
+        final queue = queueWith(
+          maxConcurrentUploads: 1,
+          onlineSignal: online.stream,
+        );
+
+        queue.start();
+        online.add(true);
+        await queue.enqueue(sha, serverSet: _a);
+        await queue.enqueue(other, serverSet: _a);
+        final report = await queue.sync();
+
+        expect(report.delivered.single.sha256, other);
+        final failed = report.failed.single;
+        expect(failed.lastErrors, {
+          'https://a': 'blob bytes unreadable in cache: Bad state: bad disk',
+        });
+        expect(failed.attempts, 1);
+
+        await queue.dispose();
+        await online.close();
+      });
+    }
+
+    test('a blob unreadable for one server still goes to the others', () async {
+      fake.ackAll(['https://a', 'https://b']);
+      var reads = 0;
+      cache = _FaultyCache({
+        sha: (bytes) async => reads++ == 0
+            ? Stream.error(StateError('bad disk'))
+            : Stream.value(bytes),
+      });
+      await cache.put(blobBytes());
+      final queue = queueWith();
+
+      await queue.enqueue(sha, serverSet: _ab);
+      final failed = (await queue.sync()).failed.single;
+      expect(failed.ackedServers, hasLength(1));
+      expect(failed.lastErrors.keys, failed.remainingServers);
+
+      expect((await queue.sync()).delivered, hasLength(1));
+
+      await queue.dispose();
+    });
+
     test('without a sign of being online, each record tries it', () async {
       fake.fail('https://a');
       final queue = queueWith();
@@ -1114,6 +1174,26 @@ void main() {
       await queue.dispose();
     });
 
+    test('a blob the cache fails to read counts too', () async {
+      var clock = 1700000000000;
+      cache = _FaultyCache({
+        sha: (_) async => Stream.error(StateError('bad disk')),
+      });
+      await cache.put(blobBytes());
+      final queue = queueWith(now: () => clock);
+
+      await queue.enqueue(sha, serverSet: _a);
+      await failMore(queue, 11);
+      clock += week.inMilliseconds;
+      final cut = (await queue.sync()).rejected.single;
+      expect(cut.rejectedServers, {
+        'https://a':
+            'gave-up: blob bytes unreadable in cache: Bad state: bad disk',
+      });
+
+      await queue.dispose();
+    });
+
     test('attempts not known to run online never count', () async {
       var clock = 1700000000000;
       fake.fail('https://a');
@@ -1280,6 +1360,25 @@ void main() {
       await queue.dispose();
     });
   });
+}
+
+typedef _GetStream = Future<Stream<List<int>>> Function(Uint8List bytes);
+
+/// Reads the blobs of [faults] through them.
+class _FaultyCache extends MemoryBlossomCache {
+  _FaultyCache(this.faults);
+
+  final Map<String, _GetStream> faults;
+
+  @override
+  Future<Stream<List<int>>?> getStream(
+    String sha256, {
+    int start = 0,
+    int? end,
+  }) async => switch (faults[sha256]) {
+    null => super.getStream(sha256, start: start, end: end),
+    final fault => fault((await get(sha256))!),
+  };
 }
 
 /// Draws the longest backoff each time.

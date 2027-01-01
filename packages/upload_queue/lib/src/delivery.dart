@@ -269,7 +269,8 @@ class Delivery {
   /// Sends [record]'s blob to [server], aborted once it makes no progress for
   /// `stallTimeout`: at `PUT /<sha256>` when the server takes it, at
   /// `PUT /upload` otherwise, or when the path upload finds it lacking.
-  /// Resolves to null when [stops] cancels it.
+  /// Resolves to null when [stops] cancels it. Throws a [MissingBlob] when the
+  /// cache fails to read the blob, which tells nothing of the server.
   Future<blossom.BlossomAnswer?> _upload(
     QueuedUpload record,
     BlossomServerUrl server,
@@ -301,12 +302,14 @@ class Delivery {
     required bool path,
   }) => _send(
     (abort, progress) async {
-      final body = await _cache.getStream(record.sha256);
-      if (body == null) throw const MissingBlob();
-      return blossom.upload(
+      final body = await _read(record.sha256);
+      MissingBlob? unreadable;
+      final answer = await blossom.upload(
         _client,
         server,
-        body: body,
+        body: body.handleError(
+          (Object error) => throw unreadable = MissingBlob(error),
+        ),
         size: authorized.size,
         sha256: record.sha256,
         contentType: record.contentType,
@@ -318,6 +321,9 @@ class Delivery {
           onProgress?.call(sent);
         },
       );
+      // Whatever the answer, the server did not get the whole blob.
+      if (unreadable case final failure?) throw failure;
+      return answer;
     },
     stops,
     idle: switch (_stallTimeout) {
@@ -328,6 +334,16 @@ class Delivery {
       null => null,
     },
   );
+
+  Future<Stream<List<int>>> _read(String sha256) async {
+    final Stream<List<int>>? body;
+    try {
+      body = await _cache.getStream(sha256);
+    } catch (e) {
+      throw MissingBlob(e);
+    }
+    return body ?? (throw const MissingBlob());
+  }
 
   /// Has [server] fetch [record]'s blob [from] the servers that hold it:
   /// with BUD-13, or BUD-04 for a server that lacks it, as its `OPTIONS` or
@@ -603,10 +619,15 @@ class Delivery {
   }
 }
 
-/// The blob of a record is no longer in the cache.
+/// The blob of a record is no longer in the cache, or cannot be read from it.
 class MissingBlob implements Exception {
-  const MissingBlob();
+  const MissingBlob([this.cause]);
+
+  /// What reading the blob failed with, or null when the cache lacks it.
+  final Object? cause;
 
   @override
-  String toString() => 'blob bytes missing from cache';
+  String toString() => cause == null
+      ? 'blob bytes missing from cache'
+      : 'blob bytes unreadable in cache: $cause';
 }
