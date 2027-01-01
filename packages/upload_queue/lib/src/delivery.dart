@@ -492,10 +492,10 @@ class Delivery {
   ) => Future.any<T?>([work, cancellation.future.then((_) => null)]);
 
   /// Asks [server], unless it told already, which endpoints it takes at
-  /// `/<sha256>` (BUD-01). A server without an answer is asked again at the
-  /// next attempt, and one without a usable answer keeps the endpoints of
-  /// BUD-02 and the mirror requests that find out. Returns early once
-  /// [stops] cancels the attempt.
+  /// `/<sha256>` (BUD-01). A server that gives no answer, or is busy or
+  /// broken, is asked again at the next attempt, and one without a usable
+  /// answer keeps the endpoints of BUD-02 and the mirror requests that find
+  /// out. Returns early once [stops] cancels the attempt.
   Future<void> _discover(
     QueuedUpload record,
     BlossomServerUrl server,
@@ -515,9 +515,9 @@ class Delivery {
             error: 'no answer within ${_checkTimeout.inSeconds}s',
           ),
         ).then((answer) {
-          if (answer?.statusCode == null) {
+          if (answer == null || answer.isPassing) {
             _discoveries.remove(server);
-          } else if (answer!.methods case final methods?) {
+          } else if (answer.methods case final methods?) {
             _pathUpload[server] = methods.contains('PUT');
             _pathMirror[server] = methods.contains('POST');
           }

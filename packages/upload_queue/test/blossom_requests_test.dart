@@ -613,6 +613,47 @@ void main() {
 
       await queue.dispose();
     });
+
+    for (final status in [429, 500, 502, 503, 504, 521]) {
+      test('a server answering $status to OPTIONS is asked again', () async {
+        fake.answer(_a, status);
+        fake.optionsResponders[_a] = () => http.Response('', status);
+        final queue = queueWith();
+
+        await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
+        expect((await queue.sync()).failed, hasLength(1));
+        fake
+          ..advertise([_a], 'OPTIONS, PUT')
+          ..ackAll([_a]);
+        expect((await queue.sync()).delivered, hasLength(1));
+
+        expect(fake.options, hasLength(2));
+        expect(uploadPaths(), ['/upload', '/$sha']);
+
+        await queue.dispose();
+      });
+    }
+
+    for (final status in [404, 501]) {
+      test(
+        'a server answering $status to OPTIONS is not asked again',
+        () async {
+          fake.ackAll([_a]);
+          fake.optionsResponders[_a] = () => http.Response('', status);
+          final queue = queueWith();
+          final [other] = await putBlobs(cache, 1);
+
+          await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
+          await queue.sync();
+          await queue.enqueue(other, serverSet: const UrlSet.explicit([_a]));
+          await queue.sync();
+
+          expect(fake.options, hasLength(1));
+
+          await queue.dispose();
+        },
+      );
+    }
   });
 
   group('BUD-06 check', () {

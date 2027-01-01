@@ -76,6 +76,14 @@ class BlossomAnswer {
       statusCode == 503 ||
       statusCode == 504;
 
+  /// No answer, or one saying the server is busy (429) or broken (5xx but
+  /// 501): it tells nothing of the endpoints the server takes.
+  bool get isPassing => switch (statusCode) {
+    null || 429 => true,
+    501 => false,
+    final code => code >= 500,
+  };
+
   /// To an upload, an answer that the server did not keep the blob, though it
   /// took it whole and may keep it later: a denial, or any other error but
   /// those of [isUnavailable].
