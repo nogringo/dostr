@@ -97,6 +97,9 @@ class UploadQueue {
 
   /// The longest wait the queue sets, see [waitOver].
   final Duration _longestWait;
+
+  /// The longest wait the queue sets for a server that denied a blob.
+  final Duration _longestDeniedWait;
   final Duration? _removeSettledAfter;
   final void Function(Object error, StackTrace stackTrace)? _onError;
   final int Function() _now;
@@ -167,6 +170,13 @@ class UploadQueue {
   /// both when it started and when it ended. An attempt [onlineSignal] shows
   /// offline is retried after [initialBackoff] without growing the backoff.
   ///
+  /// A server that took a whole blob only to answer 401, 402 or 403 is sent it
+  /// again after a backoff that grows up to [maxDeniedBackoff] instead, 12
+  /// hours by default, since such an answer holds until the account or the
+  /// server's terms change. [sync], and [upload], [enqueue] or [reupload] for
+  /// that blob, end that wait. A server that gives that answer to the BUD-06
+  /// check cost no upload, and keeps to [maxBackoff].
+  ///
   /// [maxConcurrentUploads] caps the attempts sending at once. The others
   /// wait their turn once signed, so a signer waiting on its user holds back
   /// no other record. An attempt streams its blob to each server with
@@ -207,8 +217,9 @@ class UploadQueue {
   /// records until removed.
   ///
   /// The queue schedules with the wall clock of [now]. A wait that ends
-  /// further ahead than the longer of [initialBackoff] and [maxBackoff] means
-  /// the clock was set back, and is over.
+  /// further ahead than the longer of [initialBackoff] and [maxBackoff], or
+  /// [maxDeniedBackoff] for a server that denied the blob, means the clock was
+  /// set back, and is over.
   ///
   /// [onError] gets the errors of the work the queue does in the background,
   /// such as a write the store refuses: the record stays as last stored and
@@ -227,6 +238,7 @@ class UploadQueue {
     Duration tickInterval = const Duration(seconds: 30),
     Duration initialBackoff = const Duration(seconds: 5),
     Duration maxBackoff = const Duration(minutes: 30),
+    Duration maxDeniedBackoff = const Duration(hours: 12),
     int maxConcurrentUploads = 4,
     int checkUploadMinSize = 1024 * 1024,
     Duration checkUploadTimeout = const Duration(seconds: 30),
@@ -251,6 +263,9 @@ class UploadQueue {
        _pinHolder = pinHolder,
        _tickInterval = tickInterval,
        _longestWait = initialBackoff > maxBackoff ? initialBackoff : maxBackoff,
+       _longestDeniedWait = initialBackoff > maxDeniedBackoff
+           ? initialBackoff
+           : maxDeniedBackoff,
        _removeSettledAfter = removeSettledAfter,
        _onError = onError,
        _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
@@ -262,6 +277,13 @@ class UploadQueue {
       );
     }
     final draws = random ?? Random();
+    Duration Function(int failures) backoffUpTo(Duration max) =>
+        (failures) => computeBackoff(
+          attempts: failures,
+          initial: initialBackoff,
+          max: max,
+          random: draws,
+        );
     _runner = AttemptRunner(
       store: _store,
       delivery: Delivery(
@@ -284,12 +306,9 @@ class UploadQueue {
       serverListFn: serverListFn,
       initialBackoff: initialBackoff,
       giveUpAfter: giveUpAfter,
-      backoff: (failures) => computeBackoff(
-        attempts: failures,
-        initial: initialBackoff,
-        max: maxBackoff,
-        random: draws,
-      ),
+      backoff: backoffUpTo(maxBackoff),
+      deniedBackoff: backoffUpTo(maxDeniedBackoff),
+      longestDeniedWait: _longestDeniedWait,
       now: _now,
       releasePinIfDone: _releasePinIfDone,
     );
@@ -509,8 +528,8 @@ class UploadQueue {
   }
 
   /// Attempts every pending record once, ignoring the backoff, that of the
-  /// servers found unreachable included, and the online signal, and
-  /// completes when every attempt has finished. A record whose server set is
+  /// servers found unreachable or that denied a blob included, and the online
+  /// signal, and completes when every attempt has finished. A record whose server set is
   /// still to resolve is sent to the servers it knows, and to the others once
   /// the set gives them.
   ///
@@ -542,7 +561,7 @@ class UploadQueue {
       for (final record in attempted)
         Future.wait([
           for (final sending in [...?_sending[record.key]]) sending.done,
-          _reported(_attempt(record.key)),
+          _reported(_attempt(record.key, evenDenied: true)),
           _reported(_resolve(record)),
         ]).whenComplete(() => finished.add(record.key)),
     ]);
@@ -745,7 +764,11 @@ class UploadQueue {
   }
 
   Future<void> _attemptDue() async {
-    final due = await _store.findDue(now: _now(), longestWait: _longestWait);
+    final due = await _store.findDue(
+      now: _now(),
+      longestWait: _longestWait,
+      longestDeniedWait: _longestDeniedWait,
+    );
     for (final record in due.toResolve) {
       if (_disposed) return;
       _background(_resolve(record));
@@ -785,8 +808,13 @@ class UploadQueue {
 
   /// Sends the record at [key] to the servers it owes and those `reupload`
   /// forced, save those an attempt in flight is sending it to. When a call
-  /// [requested] it, these are asked again once that attempt is done.
-  Future<void> _attempt(String key, {bool requested = false}) async {
+  /// [requested] it, these are asked again once that attempt is done. The
+  /// servers that denied the blob wait out their backoff unless [evenDenied].
+  Future<void> _attempt(
+    String key, {
+    bool requested = false,
+    bool evenDenied = false,
+  }) async {
     // No await from this read until the servers are in _sending, or two
     // attempts pick the same.
     final record = _store.toSend(key);
@@ -803,7 +831,7 @@ class UploadQueue {
         other.askedAgain |= other.isAskedBy(record);
       }
     }
-    final sending = _runner.prepare(record, inFlight);
+    final sending = _runner.prepare(record, inFlight, evenDenied: evenDenied);
     if (sending == null) return;
     _sending[key] = inFlight..add(sending);
     try {
@@ -838,7 +866,11 @@ class UploadQueue {
       }
       if (resolved != null &&
           resolved.pendingServerSet == null &&
-          _isDue(resolved.nextAttemptAt)) {
+          resolved.isDue(
+            _now(),
+            longestWait: _longestWait,
+            longestDeniedWait: _longestDeniedWait,
+          )) {
         await _attempt(key);
       }
     } finally {

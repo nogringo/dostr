@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:blossom_cache/blossom_cache.dart';
 import 'package:dostr_upload_queue/dostr_upload_queue.dart';
@@ -33,6 +34,7 @@ void main() {
     Stream<bool>? onlineSignal,
     Duration? giveUpAfter = const Duration(days: 7),
     Duration? removeSettledAfter = const Duration(days: 30),
+    Random? random,
     int Function()? now,
   }) => newQueue(
     cache: cache,
@@ -45,6 +47,7 @@ void main() {
     onlineSignal: onlineSignal,
     giveUpAfter: giveUpAfter,
     removeSettledAfter: removeSettledAfter,
+    random: random,
     now: now,
   );
 
@@ -762,6 +765,140 @@ void main() {
     });
   });
 
+  group('a server that denied the blob sent whole', () {
+    const maxBackoff = Duration(minutes: 30);
+    const maxDeniedBackoff = Duration(hours: 12);
+    late int clock;
+    late UploadQueue queue;
+
+    setUp(() {
+      clock = 1700000000000;
+      fake
+        ..answer('https://a', 403)
+        ..answerCheck('https://a', 404);
+      queue = queueWith(random: _LongestWaits(), now: () => clock);
+    });
+
+    tearDown(() => queue.dispose());
+
+    /// Syncs [sha] until its backoffs are as long as they get.
+    Future<QueuedUpload> failLong() async {
+      for (var i = 0; i < 20; i++) {
+        await queue.sync();
+      }
+      return (await queue.get(sha))!;
+    }
+
+    Future<void> retryAfter(Duration wait) async {
+      clock += wait.inMilliseconds;
+      await queue.retryNow();
+      await Future.delayed(const Duration(milliseconds: 20));
+    }
+
+    int sentTo(String server) =>
+        fake.uploads.where((upload) => upload.url.origin == server).length;
+
+    for (final status in [401, 402, 403]) {
+      test('with a $status waits up to maxDeniedBackoff', () async {
+        fake.answer('https://a', status);
+        await queue.enqueue(sha, serverSet: _a);
+        await queue.sync();
+        final first = (await queue.get(sha))!;
+        expect(first.nextAttemptAt - clock, 30000, reason: 'initialBackoff');
+
+        final denied = await failLong();
+        final end = clock + maxDeniedBackoff.inMilliseconds;
+        expect(denied.deniedUntil, {'https://a': end});
+        expect(denied.nextAttemptAt, end);
+        expect(fake.uploads, hasLength(21));
+
+        await retryAfter(maxDeniedBackoff - const Duration(milliseconds: 1));
+        expect(fake.uploads, hasLength(21));
+
+        fake.ackAll(['https://a']);
+        await retryAfter(const Duration(milliseconds: 1));
+        final delivered = (await queue.get(sha))!;
+        expect(delivered.status, QueuedUploadStatus.delivered);
+        expect(delivered.deniedUntil, isEmpty);
+      });
+    }
+
+    test('holds back no other server', () async {
+      fake.answer('https://b', 500);
+      await queue.enqueue(sha, serverSet: _ab);
+      final failed = await failLong();
+      final end = clock + maxDeniedBackoff.inMilliseconds;
+      expect(failed.deniedUntil, {'https://a': end});
+      expect(failed.nextAttemptAt - clock, maxBackoff.inMilliseconds);
+
+      await retryAfter(maxBackoff);
+      expect((sentTo('https://a'), sentTo('https://b')), (20, 21));
+
+      fake.ackAll(['https://b']);
+      await retryAfter(maxBackoff);
+      expect((sentTo('https://a'), sentTo('https://b')), (20, 22));
+      final left = (await queue.get(sha))!;
+      expect(left.lastErrors, {'https://a': 'HTTP 403'});
+      expect(left.nextAttemptAt, end, reason: 'only the denial is left');
+    });
+
+    test('keeps to maxBackoff once the check says so', () async {
+      fake.answerCheck('https://a', 403);
+      await queue.enqueue(sha, serverSet: _a);
+      final denied = await failLong();
+
+      expect(fake.uploads, hasLength(1));
+      expect(denied.deniedUntil, isEmpty);
+      expect(denied.nextAttemptAt - clock, maxBackoff.inMilliseconds);
+    });
+
+    test('waits for a push too', () async {
+      fake.ackAll(['https://a']);
+      await queue.enqueue(sha, serverSet: _a);
+      await queue.sync();
+      fake.answer('https://a', 403);
+      await queue.reupload(sha);
+      await waitFor(queue, sha, (r) => r.attempts == 2);
+      final denied = await failLong();
+      expect(denied.forcedServers, ['https://a']);
+      expect(denied.nextAttemptAt, denied.deniedUntil['https://a']);
+
+      await retryAfter(maxBackoff);
+      expect(fake.uploads, hasLength(22));
+      await retryAfter(maxDeniedBackoff - maxBackoff);
+      expect(fake.uploads, hasLength(23));
+    });
+
+    test('is sent it at once by sync, enqueue and reupload', () async {
+      await queue.enqueue(sha, serverSet: _a);
+      await failLong();
+      expect(fake.uploads, hasLength(20), reason: 'sync');
+
+      final queued = await queue.enqueue(sha, serverSet: _a);
+      expect(queued.deniedUntil, isEmpty);
+      await retryAfter(Duration.zero);
+      expect(fake.uploads, hasLength(21));
+
+      await failLong();
+      await queue.reupload(sha);
+      await waitFor(queue, sha, (r) => r.attempts == 42);
+      expect(fake.uploads, hasLength(42));
+    });
+
+    test('waits across a restart, but not a clock set back', () async {
+      await queue.enqueue(sha, serverSet: _a);
+      await failLong();
+      await queue.dispose();
+
+      queue = queueWith(now: () => clock);
+      await retryAfter(maxBackoff);
+      expect(fake.uploads, hasLength(20));
+
+      await retryAfter(-maxBackoff * 2);
+      expect(fake.uploads, hasLength(21));
+    });
+  });
+
   group('giving up', () {
     const week = Duration(days: 7);
 
@@ -1076,6 +1213,18 @@ void main() {
       await queue.dispose();
     });
   });
+}
+
+/// Draws the longest backoff each time.
+class _LongestWaits implements Random {
+  @override
+  double nextDouble() => 1;
+
+  @override
+  bool nextBool() => throw UnimplementedError();
+
+  @override
+  int nextInt(int max) => throw UnimplementedError();
 }
 
 /// Accepts the first write, then refuses every other one.

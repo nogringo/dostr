@@ -3,6 +3,8 @@ import 'dart:collection';
 import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
 
+import 'backoff.dart';
+
 /// Status of a queued upload.
 enum QueuedUploadStatus {
   /// The queue still sends the blob to at least one server, or still has to
@@ -109,6 +111,12 @@ class QueuedUpload {
   /// `enqueue` try those again. [rejectionCauses] tells them apart.
   final Map<BlossomServerUrl, String> rejectedServers;
 
+  /// Wall-clock millis (since epoch) at which each server that took the whole
+  /// blob only to answer 401, 402 or 403 may be sent it again. The attempts
+  /// leave it out until then. Cleared when `enqueue` or `reupload` makes the
+  /// record due.
+  final Map<BlossomServerUrl, int> deniedUntil;
+
   /// Number of delivery attempts that have completed (success or failure)
   /// since the record was created.
   final int attempts;
@@ -180,6 +188,7 @@ class QueuedUpload {
     required List<BlossomServerUrl> ackedServers,
     required Map<BlossomServerUrl, String> lastErrors,
     required Map<BlossomServerUrl, String> rejectedServers,
+    required Map<BlossomServerUrl, int> deniedUntil,
     required this.attempts,
     required this.onlineFailures,
     required this.failingSince,
@@ -196,6 +205,7 @@ class QueuedUpload {
        ackedServers = _FrozenList.of(ackedServers),
        lastErrors = _FrozenMap.of(lastErrors),
        rejectedServers = _FrozenMap.of(rejectedServers),
+       deniedUntil = _FrozenMap.of(deniedUntil),
        forcedServers = forcedServers == null
            ? null
            : _FrozenList.of(forcedServers),
@@ -246,6 +256,7 @@ class QueuedUpload {
       _sameList(other.ackedServers, ackedServers) &&
       _sameMap(other.lastErrors, lastErrors) &&
       _sameMap(other.rejectedServers, rejectedServers) &&
+      _sameMap(other.deniedUntil, deniedUntil) &&
       other.attempts == attempts &&
       other.onlineFailures == onlineFailures &&
       other.failingSince == failingSince &&
@@ -308,6 +319,7 @@ QueuedUpload newQueuedUpload({
   ackedServers: const [],
   lastErrors: const {},
   rejectedServers: const {},
+  deniedUntil: const {},
   attempts: 0,
   onlineFailures: 0,
   failingSince: null,
@@ -339,6 +351,7 @@ QueuedUpload queuedUploadFromMap(Map<String, Object?> map) {
     ackedServers: _serverList(map['ackedServers']),
     lastErrors: _serverMap(map['lastErrors']),
     rejectedServers: _serverMap(map['rejectedServers']),
+    deniedUntil: _serverMap(map['deniedUntil']),
     attempts: map['attempts'] as int,
     onlineFailures: (map['onlineFailures'] as int?) ?? 0,
     failingSince: map['failingSince'] as int?,
@@ -364,9 +377,9 @@ List<BlossomServerUrl> _serverList(Object? urls) => {
     ?BlossomServerUrl.tryParse(url as String),
 }.toList();
 
-Map<BlossomServerUrl, String> _serverMap(Object? map) => {
+Map<BlossomServerUrl, V> _serverMap<V>(Object? map) => {
   for (final MapEntry(:key, :value) in ((map as Map?) ?? const {}).entries)
-    ?BlossomServerUrl.tryParse(key as String): value as String,
+    ?BlossomServerUrl.tryParse(key as String): value as V,
 };
 
 /// What only the queue does with a record.
@@ -391,6 +404,7 @@ extension QueuedUploadInternals on QueuedUpload {
     List<BlossomServerUrl>? ackedServers,
     Map<BlossomServerUrl, String>? lastErrors,
     Map<BlossomServerUrl, String>? rejectedServers,
+    Map<BlossomServerUrl, int>? deniedUntil,
     int? attempts,
     int? onlineFailures,
     int? failingSince,
@@ -423,6 +437,7 @@ extension QueuedUploadInternals on QueuedUpload {
       ackedServers: ackedServers ?? this.ackedServers,
       lastErrors: lastErrors ?? this.lastErrors,
       rejectedServers: rejectedServers ?? this.rejectedServers,
+      deniedUntil: deniedUntil ?? this.deniedUntil,
       attempts: attempts ?? this.attempts,
       onlineFailures: onlineFailures ?? this.onlineFailures,
       failingSince: clearFailingSince
@@ -459,6 +474,19 @@ extension QueuedUploadInternals on QueuedUpload {
   /// settle. Otherwise a record [toSend] only has its server set to resolve.
   bool get toAttempt => toSend && (pendingServerSet == null || owesServers);
 
+  /// Whether the next attempt is due at [now]. Only the end of a wait of
+  /// [QueuedUpload.deniedUntil] may be as far ahead as [longestDeniedWait],
+  /// any other at most [longestWait], see [waitOver].
+  bool isDue(
+    int now, {
+    required Duration longestWait,
+    required Duration longestDeniedWait,
+  }) => waitOver(
+    nextAttemptAt,
+    now,
+    deniedUntil.containsValue(nextAttemptAt) ? longestDeniedWait : longestWait,
+  );
+
   /// Whether an answer of [server] still counts: it has not accepted the
   /// blob, or a `reupload` pushes to it.
   bool awaitsAnswerFrom(BlossomServerUrl server) =>
@@ -484,6 +512,7 @@ extension QueuedUploadInternals on QueuedUpload {
       'ackedServers': ackedServers,
       'lastErrors': lastErrors,
       'rejectedServers': rejectedServers,
+      'deniedUntil': deniedUntil,
       'attempts': attempts,
       'onlineFailures': onlineFailures,
       'failingSince': failingSince,

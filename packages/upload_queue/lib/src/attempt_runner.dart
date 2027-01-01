@@ -5,6 +5,7 @@ import 'package:dostr_signer/dostr_signer.dart';
 import 'package:dostr_url_set/dostr_url_set.dart';
 
 import 'attempt.dart';
+import 'backoff.dart';
 import 'blossom_http.dart' as blossom;
 import 'connectivity.dart';
 import 'delivery.dart';
@@ -32,6 +33,8 @@ class AttemptRunner {
   final Duration _initialBackoff;
   final Duration? _giveUpAfter;
   final Duration Function(int failures) _backoff;
+  final Duration Function(int failures) _deniedBackoff;
+  final Duration _longestDeniedWait;
   final int Function() _now;
   final AfterStored _releasePinIfDone;
 
@@ -48,6 +51,8 @@ class AttemptRunner {
     required Duration initialBackoff,
     required Duration? giveUpAfter,
     required Duration Function(int failures) backoff,
+    required Duration Function(int failures) deniedBackoff,
+    required Duration longestDeniedWait,
     required int Function() now,
     required AfterStored releasePinIfDone,
   }) : _store = store,
@@ -60,14 +65,20 @@ class AttemptRunner {
        _initialBackoff = initialBackoff,
        _giveUpAfter = giveUpAfter,
        _backoff = backoff,
+       _deniedBackoff = deniedBackoff,
+       _longestDeniedWait = longestDeniedWait,
        _now = now,
        _releasePinIfDone = releasePinIfDone;
 
   /// The attempt to make now at [record], beside those [inFlight]: at the
   /// servers it still owes, but those waiting out their backoff, and at those
-  /// `reupload` forced, save those the others are sending to. Null when that
-  /// leaves none.
-  Sending? prepare(QueuedUpload record, Set<Sending> inFlight) {
+  /// `reupload` forced, save those the others are sending to and those that
+  /// denied the blob, unless [evenDenied]. Null when that leaves none.
+  Sending? prepare(
+    QueuedUpload record,
+    Set<Sending> inFlight, {
+    required bool evenDenied,
+  }) {
     final elsewhere = {for (final other in inFlight) ...other.targets};
     List<BlossomServerUrl> free(List<BlossomServerUrl> servers) => [
       for (final server in servers)
@@ -80,14 +91,18 @@ class AttemptRunner {
           : const [],
     );
     final startedAt = _now();
-    final waiting = {
+    // `reupload` clears deniedUntil, so a server it forced that is listed
+    // there denied that very push.
+    final waiting = <BlossomServerUrl, ServerWait>{
       for (final server in owed)
         if (!forced.contains(server))
           server: ?_unreachable.waiting(server, startedAt),
+      if (!evenDenied)
+        for (final server in {...forced, ...owed})
+          server: ?_deniedWait(record, server, startedAt),
     };
     final targets = {
-      ...forced,
-      for (final server in owed)
+      for (final server in {...forced, ...owed})
         if (!waiting.containsKey(server)) server,
     };
     if (targets.isEmpty && waiting.isEmpty && inFlight.isNotEmpty) return null;
@@ -100,6 +115,21 @@ class AttemptRunner {
       startedAt: startedAt,
     );
   }
+
+  /// The wait of [server] since it denied [record]'s blob, if it is not over
+  /// at [now].
+  ServerWait? _deniedWait(
+    QueuedUpload record,
+    BlossomServerUrl server,
+    int now,
+  ) => switch (record.deniedUntil[server]) {
+    final end? when !waitOver(end, now, _longestDeniedWait) => (
+      error: record.lastErrors[server] ?? 'denied',
+      retryAt: end,
+      unreachable: false,
+    ),
+    _ => null,
+  };
 
   /// Sends the blob to the servers of [sending], then records what the attempt
   /// did, unless its [Sending.stops] cancel it. Only the requests take an
@@ -120,15 +150,18 @@ class AttemptRunner {
     var startedOnline = _connectivity.signal;
     var answersBefore = _connectivity.answers;
     final answers = <BlossomServerUrl, blossom.BlossomAnswer>{};
+    final denied = <BlossomServerUrl>{};
     Future<void> save(
       BlossomServerUrl server,
-      blossom.BlossomAnswer answer,
-    ) async {
+      blossom.BlossomAnswer answer, {
+      required bool uploaded,
+    }) async {
       await _store.update(
         key,
         (current) => recordAnswer(current, server, answer, record.pushes),
       );
       answers[server] = answer;
+      if (uploaded && answer.isDenial) denied.add(server);
       if (answer.isSuccess) sending.markStored();
     }
 
@@ -202,6 +235,7 @@ class AttemptRunner {
       waiting: waiting,
       sent: sent,
       saved: answers.keys.toSet(),
+      denied: denied,
       error: error,
       signerRefused: signerRefused,
       blobMissing: blobMissing,
@@ -220,6 +254,7 @@ class AttemptRunner {
         initialBackoff: _initialBackoff,
         giveUpAfter: _giveUpAfter,
         backoff: _backoff,
+        deniedBackoff: _deniedBackoff,
       ),
       afterStored: _releasePinIfDone,
     );
@@ -254,7 +289,7 @@ class AttemptRunner {
   List<BlossomServerUrl> _stillReachable(
     List<BlossomServerUrl> targets,
     List<BlossomServerUrl>? forced,
-    Map<BlossomServerUrl, UnreachableServer> waiting,
+    Map<BlossomServerUrl, ServerWait> waiting,
   ) {
     final now = _now();
     final reachable = <BlossomServerUrl>[];

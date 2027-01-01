@@ -6,8 +6,9 @@ import 'server_set_resolution.dart';
 
 /// The record of the blob [sha256] queued at [now] under [account] for
 /// [servers], and [pendingSet] when it needs a lookup: a new one, or
-/// [existing] with them merged in, due at once with its backoff reset. The
-/// servers the queue cut off itself are owed the blob again.
+/// [existing] with them merged in, due at once with its backoff reset, that
+/// of the servers that denied the blob included. The servers the queue cut off
+/// itself are owed the blob again.
 QueuedUpload enqueued(
   QueuedUpload? existing, {
   required String sha256,
@@ -40,6 +41,7 @@ QueuedUpload enqueued(
         : joinServerSets(pending, pendingSet),
     resolutionAttempts: pendingSet == null ? null : 0,
     clearResolutionError: pendingSet != null,
+    deniedUntil: const {},
     onlineFailures: 0,
     clearFailingSince: true,
     nextAttemptAt: now,
@@ -66,6 +68,7 @@ QueuedUpload pushedAgain(
       forcedServers: current.servers.isEmpty ? null : List.of(current.servers),
       rejectedServers: const {},
       pushes: {for (final server in current.servers) server: push},
+      deniedUntil: const {},
       onlineFailures: 0,
       clearFailingSince: true,
       nextAttemptAt: now,
@@ -79,6 +82,7 @@ QueuedUpload pushedAgain(
     forcedServers: {...?current.forcedServers, server}.toList(),
     rejectedServers: Map.of(current.rejectedServers)..remove(server),
     pushes: {...current.pushes, server: push},
+    deniedUntil: const {},
     onlineFailures: 0,
     clearFailingSince: true,
     nextAttemptAt: now,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:blossom_cache/blossom_cache.dart';
@@ -50,6 +51,7 @@ UploadQueue newQueue({
   Duration? giveUpAfter = const Duration(days: 7),
   Duration? removeSettledAfter = const Duration(days: 30),
   void Function(Object error, StackTrace stackTrace)? onError,
+  Random? random,
   int Function()? now,
 }) => UploadQueue(
   cache: cache,
@@ -69,6 +71,7 @@ UploadQueue newQueue({
   giveUpAfter: giveUpAfter,
   removeSettledAfter: removeSettledAfter,
   onError: onError,
+  random: random,
   now: now,
 );
 

@@ -92,6 +92,7 @@ void main() {
   test('its lists and maps cannot be changed', () {
     final record = _record().copyWith(
       lastErrors: {_server('https://a'): 'offline'},
+      deniedUntil: {_server('https://a'): 1},
       forcedServers: [_server('https://a')],
     );
     expect(
@@ -100,6 +101,7 @@ void main() {
     );
     expect(() => record.lastErrors.clear(), throwsUnsupportedError);
     expect(() => record.rejectedServers.clear(), throwsUnsupportedError);
+    expect(() => record.deniedUntil.clear(), throwsUnsupportedError);
     expect(() => record.ackedServers.clear(), throwsUnsupportedError);
     expect(() => record.forcedServers!.clear(), throwsUnsupportedError);
   });
@@ -114,6 +116,10 @@ void main() {
     expect(same.hashCode, record.hashCode);
     expect(record.copyWith(attempts: 1), isNot(record));
     expect(record.copyWith(lastErrors: const {}), isNot(record));
+    expect(
+      record.copyWith(deniedUntil: {_server('https://a'): 1}),
+      isNot(record),
+    );
     expect(
       record.copyWith(forcedServers: [_server('https://a')]),
       isNot(record),
@@ -149,6 +155,7 @@ void main() {
           ackedServers: [_server('https://a')],
           lastErrors: {_server('https://b'): 'HTTP 500'},
           rejectedServers: {_server('https://c'): 'HTTP 413: too big'},
+          deniedUntil: {_server('https://b'): 30},
           attempts: 3,
           onlineFailures: 2,
           failingSince: 15,
@@ -172,6 +179,7 @@ void main() {
     expect(restored.ackedServers, original.ackedServers);
     expect(restored.lastErrors, original.lastErrors);
     expect(restored.rejectedServers, original.rejectedServers);
+    expect(restored.deniedUntil, original.deniedUntil);
     expect(restored.attempts, 3);
     expect(restored.onlineFailures, 2);
     expect(restored.failingSince, 15);
@@ -251,6 +259,7 @@ void main() {
     expect(restored.pendingServerSet, isNull);
     expect(restored.resolutionAttempts, 0);
     expect(restored.rejectedServers, isEmpty);
+    expect(restored.deniedUntil, isEmpty);
     expect(restored.status, QueuedUploadStatus.pending);
   });
 }

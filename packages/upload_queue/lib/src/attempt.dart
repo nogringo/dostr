@@ -16,16 +16,20 @@ final class Attempt {
   /// another attempt was sending it to.
   final List<BlossomServerUrl> owed;
 
-  /// The owed servers left out while they wait out their backoff.
-  final Map<BlossomServerUrl, UnreachableServer> waiting;
+  /// The servers left out while they wait out their backoff.
+  final Map<BlossomServerUrl, ServerWait> waiting;
 
-  /// The servers the attempt sent the blob to: those `reupload` forced and
-  /// the owed servers not [waiting].
+  /// The servers the attempt sent the blob to: the owed servers and those
+  /// `reupload` forced, save those [waiting].
   final List<BlossomServerUrl> sent;
 
   /// The servers of [sent] whose answer, or lack of one, was saved as it
   /// came back.
   final Set<BlossomServerUrl> saved;
+
+  /// The servers of [saved] the whole blob was uploaded to for a 401, 402 or
+  /// 403.
+  final Set<BlossomServerUrl> denied;
 
   /// What failed the attempt before the servers not [saved] could answer.
   final String? error;
@@ -52,6 +56,7 @@ final class Attempt {
     required this.waiting,
     required this.sent,
     required this.saved,
+    required this.denied,
     required this.error,
     required this.signerRefused,
     this.blobMissing = false,
@@ -75,7 +80,12 @@ final class Attempt {
 /// no network brings it back. So does one that only skipped servers found
 /// unreachable while online, or the records queued last for a dead server
 /// would never count, but not one that skipped a server asking for fewer
-/// requests, which may take the blob in its turn.
+/// requests, which may take the blob in its turn, or one that denied the blob,
+/// which counted then.
+///
+/// A server that denied the blob once it was sent whole is left out for
+/// [deniedBackoff]. The record is due after [backoff], or, when every server
+/// it owes is left out, once the first of their waits ends.
 QueuedUpload recordAttempt(
   QueuedUpload current,
   Attempt attempt, {
@@ -85,6 +95,7 @@ QueuedUpload recordAttempt(
   required Duration initialBackoff,
   required Duration? giveUpAfter,
   required Duration Function(int failures) backoff,
+  required Duration Function(int failures) deniedBackoff,
 }) {
   final errors = {...current.lastErrors};
   for (final server in attempt.sent) {
@@ -99,7 +110,11 @@ QueuedUpload recordAttempt(
 
   final settled = current.answeredByAll;
   final left = {
-    for (final server in {...attempt.owed, ...attempt.sent})
+    for (final server in {
+      ...attempt.owed,
+      ...attempt.waiting.keys,
+      ...attempt.sent,
+    })
       if (!elsewhere.contains(server) &&
           (remaining.contains(server) ||
               (current.forcedServers?.contains(server) ?? false)))
@@ -111,7 +126,7 @@ QueuedUpload recordAttempt(
       ? current.onlineFailures + 1
       : current.onlineFailures;
   final skippedDead = attempt.waiting.entries.any(
-    (skipped) => left.contains(skipped.key) && !skipped.value.busy,
+    (skipped) => left.contains(skipped.key) && skipped.value.unreachable,
   );
   final failingOnline =
       owes &&
@@ -131,22 +146,38 @@ QueuedUpload recordAttempt(
       : null;
   final failingAttempts =
       (counting ? current.failingAttempts : 0) + (failingOnline ? 1 : 0);
+  final denied = {
+    if (!madeDue)
+      for (final server in attempt.denied)
+        if (left.contains(server))
+          server: now + deniedBackoff(onlineFailures).inMilliseconds,
+  };
   final int nextAttemptAt;
   if (!current.owesServers) {
     nextAttemptAt = attempt.startedAt;
   } else if (madeDue) {
     nextAttemptAt = min(current.nextAttemptAt, now);
-  } else if (tried && owes) {
+  } else if (owes) {
+    final waits = [
+      for (final server in {...remaining, ...?current.forcedServers})
+        denied[server] ?? attempt.waiting[server]?.retryAt,
+    ];
     final delay = attempt.offline ? initialBackoff : backoff(onlineFailures);
-    nextAttemptAt = now + delay.inMilliseconds;
-  } else if (owes && attempt.waiting.isNotEmpty) {
-    nextAttemptAt = attempt.waiting.values.map((w) => w.retryAt).reduce(min);
+    nextAttemptAt = waits.contains(null)
+        ? now + delay.inMilliseconds
+        : waits.nonNulls.reduce(min);
   } else {
     nextAttemptAt = current.nextAttemptAt;
   }
 
   final recorded = current.copyWith(
     lastErrors: errors,
+    deniedUntil: {
+      for (final MapEntry(key: server, value: end)
+          in current.deniedUntil.entries)
+        if (!attempt.sent.contains(server)) server: end,
+      ...denied,
+    },
     attempts: tried ? current.attempts + 1 : null,
     onlineFailures: onlineFailures,
     failingSince: failingSince,
@@ -203,6 +234,10 @@ QueuedUpload _cutOff(
     },
     lastErrors: {
       for (final MapEntry(:key, :value) in record.lastErrors.entries)
+        if (!cut.contains(key)) key: value,
+    },
+    deniedUntil: {
+      for (final MapEntry(:key, :value) in record.deniedUntil.entries)
         if (!cut.contains(key)) key: value,
     },
     forcedServers: forced,

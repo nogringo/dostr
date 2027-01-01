@@ -198,6 +198,7 @@ UploadQueue(
   tickInterval: const Duration(seconds: 30),        // periodic retry scan
   initialBackoff: const Duration(seconds: 5),       // backoff floor
   maxBackoff: const Duration(minutes: 30),          // backoff ceiling
+  maxDeniedBackoff: const Duration(hours: 12),      // backoff ceiling of a server that took the whole blob to answer 401, 402 or 403
   maxConcurrentUploads: 4,                          // attempts sending at once, the others wait their turn
   checkUploadMinSize: 1024 * 1024,                  // BUD-06 check before sending blobs this big, or any to a server that denied one
   checkUploadTimeout: const Duration(seconds: 30),  // abort a BUD-06 check after this

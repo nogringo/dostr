@@ -183,13 +183,21 @@ class QueueStore {
   /// `reupload` push still owes, and those whose server set is to resolve. A
   /// record due further ahead than [longestWait] is due now, see [waitOver].
   Future<({List<QueuedUpload> toAttempt, List<QueuedUpload> toResolve})>
-  findDue({required int now, required Duration longestWait}) async {
+  findDue({
+    required int now,
+    required Duration longestWait,
+    required Duration longestDeniedWait,
+  }) async {
     await _ensureLoaded();
     return (
       toAttempt: _inQueueOrder([
         for (final record in _active.values)
           if (record.toAttempt &&
-              waitOver(record.nextAttemptAt, now, longestWait))
+              record.isDue(
+                now,
+                longestWait: longestWait,
+                longestDeniedWait: longestDeniedWait,
+              ))
             record,
       ]),
       toResolve: _inQueueOrder([

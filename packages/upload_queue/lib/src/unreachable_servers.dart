@@ -2,15 +2,10 @@ import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 
 import 'backoff.dart';
 
-/// A server found unavailable while online: how many rounds in a row, the
-/// last error, when it can be tried again, and whether it only asks for fewer
-/// requests.
-typedef UnreachableServer = ({
-  int failures,
-  String error,
-  int retryAt,
-  bool busy,
-});
+/// Why an attempt leaves a server out: its last error, when it can be tried
+/// again, and whether it is unreachable rather than answering, to ask for
+/// fewer requests or to deny the blob.
+typedef ServerWait = ({String error, int retryAt, bool unreachable});
 
 /// The servers found unavailable while online, unreachable or asking for
 /// fewer requests, shared by every queued blob, so that such a server is
@@ -19,16 +14,15 @@ class UnreachableServers {
   /// The longest wait [failed] is given.
   final Duration longestWait;
 
-  final Map<BlossomServerUrl, UnreachableServer> _servers = {};
+  /// How many rounds in a row each was unavailable, and its wait.
+  final Map<BlossomServerUrl, ({int failures, ServerWait wait})> _servers = {};
 
   UnreachableServers(this.longestWait);
 
-  /// [server] if it waits for its next try at [now].
-  UnreachableServer? waiting(BlossomServerUrl server, int now) =>
-      switch (_servers[server]) {
-        final unreachable?
-            when !waitOver(unreachable.retryAt, now, longestWait) =>
-          unreachable,
+  /// The wait of [server] if it is not over at [now].
+  ServerWait? waiting(BlossomServerUrl server, int now) =>
+      switch (_servers[server]?.wait) {
+        final wait? when !waitOver(wait.retryAt, now, longestWait) => wait,
         _ => null,
       };
 
@@ -50,9 +44,12 @@ class UnreachableServers {
     final pause = wait ?? delay(failures);
     _servers[server] = (
       failures: failures,
-      error: error,
-      retryAt: now + (pause < longestWait ? pause : longestWait).inMilliseconds,
-      busy: busy,
+      wait: (
+        error: error,
+        retryAt:
+            now + (pause < longestWait ? pause : longestWait).inMilliseconds,
+        unreachable: !busy,
+      ),
     );
   }
 

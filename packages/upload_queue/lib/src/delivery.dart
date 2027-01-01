@@ -133,8 +133,9 @@ class Delivery {
   /// told the endpoints it takes and, when the blob is large or the server
   /// denied the last one, answered the check, so that a silent server holds
   /// back none of the others. Hands each server's answer to [onAnswer] as soon
-  /// as it comes back, and the bytes each upload sent so far to [onProgress].
-  /// Returns early once [stops] cancels it.
+  /// as it comes back, with whether the blob was uploaded for it, and the bytes
+  /// each upload sent so far to [onProgress]. Returns early once [stops]
+  /// cancels it.
   ///
   /// A blob of at least `mirrorMinSize` bytes is mirrored to [targets] from
   /// [sources], servers that hold it already, or else from the first target
@@ -145,7 +146,11 @@ class Delivery {
     List<BlossomServerUrl> targets,
     Authorized authorized,
     Stops stops,
-    Future<void> Function(BlossomServerUrl server, blossom.BlossomAnswer answer)
+    Future<void> Function(
+      BlossomServerUrl server,
+      blossom.BlossomAnswer answer, {
+      required bool uploaded,
+    })
     onAnswer, {
     List<BlossomServerUrl> sources = const [],
     void Function(BlossomServerUrl server, int sent)? onProgress,
@@ -155,8 +160,9 @@ class Delivery {
 
     Future<void> answered(
       BlossomServerUrl server,
-      blossom.BlossomAnswer answer,
-    ) {
+      blossom.BlossomAnswer answer, {
+      bool uploaded = false,
+    }) {
       if (answer.isDenial) {
         _denying.add((account, server));
       } else if (answer.isSuccess) {
@@ -172,7 +178,7 @@ class Delivery {
           now: _now(),
         );
       }
-      return onAnswer(server, answer);
+      return onAnswer(server, answer, uploaded: uploaded);
     }
 
     /// Whether [server] is to get the blob, once it was asked what it takes.
@@ -197,7 +203,7 @@ class Delivery {
         stops,
         onProgress == null ? null : (sent) => onProgress(server, sent),
       );
-      if (answer != null) await answered(server, answer);
+      if (answer != null) await answered(server, answer, uploaded: true);
       return answer;
     }
 

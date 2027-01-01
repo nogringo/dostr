@@ -16,11 +16,11 @@ final class Sending {
   /// it to.
   final List<BlossomServerUrl> owed;
 
-  /// The owed servers left out while they wait out their backoff.
-  final Map<BlossomServerUrl, UnreachableServer> waiting;
+  /// The servers left out while they wait out their backoff.
+  final Map<BlossomServerUrl, ServerWait> waiting;
 
-  /// The servers it sends the blob to: those `reupload` forced and the owed
-  /// servers not [waiting].
+  /// The servers it sends the blob to: the owed servers and those `reupload`
+  /// forced, save those [waiting].
   final Set<BlossomServerUrl> targets;
 
   /// The attempts in flight at the record, this one included, as they come and
