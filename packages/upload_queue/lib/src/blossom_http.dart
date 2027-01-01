@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 import 'package:dostr_nip01/dostr_nip01.dart';
@@ -180,7 +181,7 @@ Future<BlossomAnswer> discover(
 /// Sends the [size] bytes of [body] to [server], at `PUT /<sha256>` when
 /// [path] (BUD-13), at `PUT /upload` otherwise (BUD-02), calling
 /// [onProgress] with the bytes the client took so far each time it takes a
-/// chunk. Completing [abort] aborts the request.
+/// chunk, of [_maxChunk] bytes at most. Completing [abort] aborts the request.
 Future<BlossomAnswer> upload(
   http.Client client,
   BlossomServerUrl server, {
@@ -259,15 +260,31 @@ String blobUrl(BlossomServerUrl server, String sha256) => '$server/$sha256';
 
 Uri _uploadEndpoint(BlossomServerUrl server) => Uri.parse('$server/upload');
 
+/// The size of the chunks a `File` is read in.
+const _maxChunk = 64 * 1024;
+
 Stream<List<int>> _counted(
   Stream<List<int>> body,
   void Function(int sent) onProgress,
 ) {
   var sent = 0;
-  return body.map((chunk) {
+  return body.expand(_cut).map((chunk) {
     onProgress(sent += chunk.length);
     return chunk;
   });
+}
+
+/// [chunk] in views of [_maxChunk] bytes at most.
+Iterable<List<int>> _cut(List<int> chunk) sync* {
+  if (chunk.length <= _maxChunk) {
+    yield chunk;
+    return;
+  }
+  final bytes = chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+  for (var start = 0; start < bytes.length; start += _maxChunk) {
+    final end = min(start + _maxChunk, bytes.length);
+    yield Uint8List.sublistView(bytes, start, end);
+  }
 }
 
 /// A PUT that listens to its body only once the client sends it, unlike

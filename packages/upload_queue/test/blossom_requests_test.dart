@@ -1114,6 +1114,35 @@ void main() {
       await queue.dispose();
     });
 
+    test('an upload making progress outlasts stallTimeout when the cache gives '
+        'the blob whole', () async {
+      const chunk = 64 * 1024;
+      final bytes = Uint8List(8 * chunk);
+      final blob = await cache.put(bytes, type: 'image/png');
+      final client = MockClient.streaming((request, body) async {
+        if (request.method == 'PUT') {
+          await for (final taken in body) {
+            await Future.delayed(
+              const Duration(milliseconds: 30) * (taken.length / chunk),
+            );
+          }
+        }
+        return http.StreamedResponse(const Stream.empty(), 200);
+      });
+      final queue = queueWith(
+        httpClient: client,
+        stallTimeout: const Duration(milliseconds: 100),
+      );
+
+      await queue.enqueue(blob.sha256, serverSet: const UrlSet.explicit([_a]));
+      final report = await queue.sync();
+
+      expect(report.failed, isEmpty);
+      expect(report.delivered.single.ackedServers, [_a]);
+
+      await queue.dispose();
+    });
+
     test('dispose aborts an upload without counting the attempt', () async {
       fake
         ..ackAll([_a, _b])
