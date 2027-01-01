@@ -141,4 +141,38 @@ void main() {
     await queue.dispose();
     await signal.close();
   });
+
+  test(
+    'onError gets an error of the signal, which is still followed',
+    () async {
+      final fake = FailingCounter();
+      final signal = StreamController<bool>();
+      final errors = <Object>[];
+      final queue = PublishQueue(
+        publishFn: fake.fn,
+        store: store,
+        initialBackoff: const Duration(milliseconds: 5),
+        onlineSignal: signal.stream,
+        onError: (error, _) => errors.add(error),
+      );
+
+      await queue.publish(
+        _event(),
+        relaySet: const UrlSet.explicit(['wss://a']),
+      );
+      queue.start();
+      signal.add(false);
+      signal.addError(StateError('no connectivity service'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(errors.single, isA<StateError>());
+      final base = fake.calls;
+
+      signal.add(true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(fake.calls, greaterThan(base));
+
+      await queue.dispose();
+      await signal.close();
+    },
+  );
 }

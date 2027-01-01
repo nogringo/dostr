@@ -34,6 +34,7 @@ void main() {
     Stream<bool>? onlineSignal,
     Duration? giveUpAfter = const Duration(days: 7),
     Duration? removeSettledAfter = const Duration(days: 30),
+    void Function(Object error, StackTrace stackTrace)? onError,
     Random? random,
     int Function()? now,
   }) => newQueue(
@@ -47,6 +48,7 @@ void main() {
     onlineSignal: onlineSignal,
     giveUpAfter: giveUpAfter,
     removeSettledAfter: removeSettledAfter,
+    onError: onError,
     random: random,
     now: now,
   );
@@ -534,6 +536,34 @@ void main() {
       expect((await queue.sync()).delivered, isEmpty);
 
       await queue.dispose();
+    });
+
+    test('onError gets an error of the online signal, which is still '
+        'followed', () async {
+      final online = StreamController<bool>();
+      final errors = <Object>[];
+      final queue = queueWith(
+        onlineSignal: online.stream,
+        onError: (error, _) => errors.add(error),
+      );
+
+      queue.start();
+      online.add(false);
+      online.addError(StateError('no connectivity service'));
+      await Future.delayed(const Duration(milliseconds: 10));
+      expect(errors.single, isA<StateError>());
+
+      fake.fail('https://a');
+      await queue.enqueue(sha, serverSet: _a);
+      await queue.sync();
+      expect((await queue.get(sha))!.onlineFailures, 0);
+      online.add(true);
+      await Future.delayed(const Duration(milliseconds: 10));
+      await queue.sync();
+      expect((await queue.get(sha))!.onlineFailures, 1);
+
+      await queue.dispose();
+      await online.close();
     });
 
     test('an upload during an attempt is not put off by it', () async {

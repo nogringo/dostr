@@ -1,3 +1,7 @@
+## 0.1.4
+
+ - `onError` gets the errors of `onlineSignal`, which were uncaught errors of the zone even with `onError`, and ended a Dart program.
+
 ## 0.1.3
 
  - The relays an event was cut off from are tried again together, and even while the event is being sent to another relay. They were tried one at a time, so with a `maxBackoff` no longer than `tickInterval`, only the first was ever tried: the event never reached another one that came back.

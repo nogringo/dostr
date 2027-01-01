@@ -224,8 +224,9 @@ class UploadQueue {
   /// [onError] gets the errors of the work the queue does in the background,
   /// such as a write the store refuses: the record stays as last stored and
   /// is tried again. It also gets a [FormatException] for each stored record
-  /// the queue cannot read, which it skips. Without it, they are uncaught
-  /// errors of the zone.
+  /// the queue cannot read, which it skips, and the errors of [onlineSignal],
+  /// whose latest value still holds. Without it, they are uncaught errors of
+  /// the zone.
   UploadQueue({
     required BlossomCache cache,
     required UploadQueueStore store,
@@ -690,7 +691,7 @@ class UploadQueue {
     if (_tickTimer != null) return;
     _tickTimer = Timer.periodic(_tickInterval, (_) => _periodicTick());
     if (_onlineSignal != null && _onlineSub == null) {
-      _onlineSub = _onlineSignal.listen(_handleOnlineChange);
+      _onlineSub = _onlineSignal.listen(_handleOnlineChange, onError: _onError);
     }
     _periodicTick();
   }
