@@ -44,7 +44,8 @@ class Authorizations {
   /// being signed less than [reuse] ago, or else a new one [sign] makes for
   /// [blob] and the blobs of [others] with the same servers that no
   /// authorization covers yet, up to [maxBlobs]. Plans one authorization of
-  /// an account at a time, so that the records attempted together share it.
+  /// an account at a time, so that the records attempted together share it, and
+  /// gives them out in the order they were asked for.
   ///
   /// It covers [blob] alone for a server that reads only one `x` tag, or to
   /// find out whether one does, see [answered]. [owes] tells whether the
@@ -61,8 +62,14 @@ class Authorizations {
       int signedAt,
     )
     sign,
-  }) {
-    final planned = (_planning[account] ?? Future.value()).then((_) async {
+  }) async {
+    final before = _planning[account];
+    // Chained on the future returned instead, the next plan would run before
+    // the caller gets this one, and the last caller would go first.
+    final planned = Completer<void>();
+    _planning[account] = planned.future;
+    await before;
+    try {
       final at = now();
       final kept = _byAccount[account] ??= [];
       kept.removeWhere((authorization) => !authorization._reusableAt(at));
@@ -108,9 +115,9 @@ class Authorizations {
         ),
       );
       return authorization;
-    });
-    _planning[account] = planned.then((_) {}, onError: (Object _) {});
-    return planned;
+    } finally {
+      planned.complete();
+    }
   }
 
   /// Records that [server] took the blob [sha256] at [now], or answered it

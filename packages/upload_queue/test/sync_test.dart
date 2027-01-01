@@ -267,6 +267,28 @@ void main() {
       await queue.dispose();
     });
 
+    for (final (name, count, slots) in [
+      ('one authorization', 8, 1),
+      ('one authorization, 4 at once,', 8, 4),
+      ('two authorizations', 40, 1),
+    ]) {
+      test('blobs sharing $name go in the order queued', () async {
+        fake.ackAll(['https://a']);
+        final hashes = await putBlobs(cache, count);
+        final queue = queueWith(maxConcurrentUploads: slots);
+
+        for (final hash in hashes) {
+          await queue.enqueue(hash, serverSet: _a, account: alice);
+        }
+        await queue.sync();
+
+        expect(fake.uploads.map((r) => r.headers['x-sha-256']), hashes);
+        expect(accounts.signers[alice]!.signatures, (count / 32).ceil());
+
+        await queue.dispose();
+      });
+    }
+
     test('sync reports in the order records were queued', () async {
       fake.ackAll(['https://a']);
       final hashes = await putBlobs(cache, 3);
