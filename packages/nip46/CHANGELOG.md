@@ -1,3 +1,7 @@
+## 0.2.2
+
+ - The url of an auth challenge is the `authUrl` of the request it is for, in `pendingRequests` and a new list on `pendingRequestsStream`, so an app knows which page to remove once a request ends. `authCallback` still gets every url, also that of a request that is not in `pendingRequests`, such as a ping.
+
 ## 0.2.1
 
  - `Bunkers.createSigner` and `Nip46Signer.connect` no longer give up after 10 minutes: the user may have to approve the request for their pubkey, so they wait as `connectWithBunkerUrl` does. They take a `cancel` future, and once it completes they close their subscription and throw a `BunkerConnectCancelledException`. `timeout` is null by default, and still sets a time limit. `Nip46Signer.defaultConnectTimeout` is deprecated.

@@ -62,6 +62,46 @@ void main() {
       expect(nip44.senderPubkey, 'b');
     });
 
+    test('withAuthUrl adds the url and keeps the rest', () {
+      final sign = PendingSignRequest(
+        id: 'req-008',
+        createdAt: createdAt,
+        signerPubkey: 'a',
+        event: Nip01Event(pubkey: 'a', kind: 1, content: 'hi'),
+      );
+      final encrypt = PendingEncryptRequest.nip04(
+        id: 'req-009',
+        createdAt: createdAt,
+        signerPubkey: 'a',
+        plaintext: 'hello',
+        recipientPubkey: 'b',
+      );
+      final decrypt = PendingDecryptRequest.nip44(
+        id: 'req-010',
+        createdAt: createdAt,
+        signerPubkey: 'a',
+        ciphertext: 'encrypted',
+        senderPubkey: 'b',
+      );
+      const url = 'https://signer.example/approve';
+
+      for (final request in [sign, encrypt, decrypt]) {
+        final challenged = request.withAuthUrl(url);
+        expect(request.authUrl, isNull);
+        expect(challenged.authUrl, url);
+        expect(challenged.id, request.id);
+        expect(challenged.createdAt, request.createdAt);
+        expect(challenged.signerPubkey, request.signerPubkey);
+      }
+      expect(sign.withAuthUrl(url).event, same(sign.event));
+      expect(encrypt.withAuthUrl(url).scheme, EncryptionScheme.nip04);
+      expect(encrypt.withAuthUrl(url).plaintext, 'hello');
+      expect(encrypt.withAuthUrl(url).recipientPubkey, 'b');
+      expect(decrypt.withAuthUrl(url).scheme, EncryptionScheme.nip44);
+      expect(decrypt.withAuthUrl(url).ciphertext, 'encrypted');
+      expect(decrypt.withAuthUrl(url).senderPubkey, 'b');
+    });
+
     test('toString names the request and what it waits for', () {
       final sign = PendingSignRequest(
         id: 'req-006',

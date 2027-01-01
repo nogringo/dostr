@@ -1,6 +1,6 @@
 name: dostr_nip46
 description: NIP-46 remote signing for Nostr, to connect to a bunker with a bunker:// or nostrconnect:// URL and sign and encrypt through it.
-version: 0.2.1
+version: 0.2.2
 homepage: https://github.com/nogringo/dostr
 repository: https://github.com/nogringo/dostr
 
@@ -25,6 +25,8 @@ platforms:
 
 dependencies:
   dostr_core: ^0.1.0
+  # exported by dostr_core, for PendingSignerRequest.authUrl
+  dostr_signer: ^0.2.2
   rxdart: ^0.28.0
 
 dev_dependencies:

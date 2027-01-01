@@ -14,7 +14,7 @@ class _RemoteRequest {
   final completer = Completer<String>();
 
   /// null for a request the user does not approve, such as a ping
-  final PendingSignerRequest? pending;
+  PendingSignerRequest? pending;
 
   bool sent = false;
 
@@ -38,7 +38,9 @@ class Nip46Signer with ConcurrencyLimiterMixin implements NostrSigner {
   final NostrSigner _localSigner;
 
   /// Gets the url of an auth challenge, where the user approves a request,
-  /// and only an https one for a request this signer waits for.
+  /// and only an https one for a request this signer waits for. The request
+  /// has it as its [PendingSignerRequest.authUrl] in [pendingRequests], unless
+  /// it is one the user does not wait on there, such as a ping.
   void Function(String url)? authCallback;
 
   /// When set, [sign] checks the signature of every event the remote signer
@@ -236,7 +238,14 @@ class Nip46Signer with ConcurrencyLimiterMixin implements NostrSigner {
     final error = message['error'];
     if (message['result'] == 'auth_url') {
       final url = httpsAuthUrl(error);
-      if (url != null && _requests.containsKey(id)) authCallback?.call(url);
+      final entry = _requests[id];
+      if (url == null || entry == null) return;
+      final pending = entry.pending;
+      if (pending != null) {
+        entry.pending = pending.withAuthUrl(url);
+        _notifyPendingRequestsChange();
+      }
+      authCallback?.call(url);
       return;
     }
 

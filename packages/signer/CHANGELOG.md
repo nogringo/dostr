@@ -1,3 +1,7 @@
+## 0.2.2
+
+ - `PendingSignerRequest.authUrl` is the page where the user approves the request, once the signer sent one, and null until then. `withAuthUrl` gives the same request with that url, for a signer that gets one.
+
 ## 0.2.1
 
  - `CachedNostrSigner` wraps a signer and keeps what it decrypts with NIP-44 in a `DecryptionCache`, under an opaque key derived from the account pubkey, the sender pubkey and the ciphertext, so that each ciphertext asks the signer once. `decryptNip44FromCache` reads the cache alone, `clearCache` removes the plaintexts of the signer's pubkey, such as on logout, and `MemoryDecryptionCache` keeps the plaintexts until a restart.

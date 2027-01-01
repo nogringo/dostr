@@ -125,6 +125,8 @@ An older bunker may ignore `switch_relays`: like `ping()`, it then throws a `Sig
 
 The remote signer may ask the user to approve each request.
 While it waits, the request is in `pendingRequests` and `pendingRequestsStream`, and `cancelRequest` drops it.
+When the bunker sends an auth challenge, its url is the `authUrl` of the request it is for, on a new list of the stream: show it until the request leaves the list.
+`authCallback` gets that url too, without the request, and is the only one to get the challenge of a `ping()` or a `switchRelays()`, which are not in `pendingRequests`.
 A refusal throws a `SignerRequestRejectedException`, and an answer the signer cannot use, such as an event signed by another pubkey, a `SignerRequestFailedException`.
 A request that every relay refuses or never gets also fails with a `SignerRequestFailedException`, at once.
 A request goes out once a relay serves the subscription that gets its answer: the answer is an ephemeral event, which no relay keeps for a subscription that comes later.

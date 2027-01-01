@@ -331,6 +331,61 @@ void main() {
       expect(challenges, equals([authUrl]));
     });
 
+    test('puts the url of an auth challenge on the request it is for, until '
+        'that one is answered', () async {
+      const signUrl = 'https://signer.example/sign';
+      const encryptUrl = 'https://signer.example/encrypt';
+      remoteSigner.answers['sign_event'] = {
+        'result': 'auth_url',
+        'error': signUrl,
+      };
+      remoteSigner.answers['nip44_encrypt'] = {
+        'result': 'auth_url',
+        'error': encryptUrl,
+      };
+
+      final signing = expectLater(
+        signer.sign(
+          Nip01Event(
+            pubkey: MockRemoteSigner.userPublicKey,
+            kind: 1,
+            content: '',
+          ),
+        ),
+        throwsA(isA<SignerRequestCancelledException>()),
+      );
+      final encrypting = signer.encryptNip44(
+        plaintext: 'hi',
+        recipientPubkey: MockRemoteSigner.signerPublicKey,
+      );
+      final [sign, encrypt] = await signer.pendingRequestsStream
+          .firstWhere(
+            (requests) =>
+                requests.length == 2 &&
+                requests.every((request) => request.authUrl != null),
+          )
+          .timeout(const Duration(seconds: 5));
+      expect(sign, isA<PendingSignRequest>());
+      expect(sign.authUrl, signUrl);
+      expect(encrypt, isA<PendingEncryptRequest>());
+      expect(encrypt.authUrl, encryptUrl);
+
+      // the user approves the second one first
+      remoteSigner.contentsBeforeAnswer = [
+        await Bip340Signer(MockRemoteSigner.signerPrivateKey).encryptNip44(
+          plaintext: jsonEncode({'id': encrypt.id, 'result': 'ciphertext'}),
+          recipientPubkey: Bip340Signer(_clientPrivateKey).publicKey,
+        ),
+      ];
+      await signer.ping();
+      expect(await encrypting, 'ciphertext');
+      expect(signer.pendingRequests.single.id, sign.id);
+      expect(signer.pendingRequests.single.authUrl, signUrl);
+
+      signer.cancelRequest(sign.id);
+      await signing;
+    });
+
     test('drops an auth challenge that is not https', () async {
       remoteSigner.authUrl = 'javascript:alert(1)';
       final challenges = <String>[];

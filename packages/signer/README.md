@@ -102,6 +102,7 @@ final current = signer.pendingRequests;
 ```
 
 A `PendingSignerRequest` has an `id`, a `createdAt` and the `signerPubkey` it waits on.
+Its `authUrl` is the page where the user approves it, once the signer sent one, as a NIP-46 bunker may: the stream then gives a new list.
 It is a sealed class, with what each request waits for:
 
 ```dart

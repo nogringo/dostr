@@ -141,7 +141,7 @@ packages:
       path: "../blossom"
       relative: true
     source: path
-    version: "0.1.2"
+    version: "0.1.3"
   dostr_blossom_url:
     dependency: "direct overridden"
     description:
@@ -197,7 +197,7 @@ packages:
       path: "../nip05"
       relative: true
     source: path
-    version: "0.1.0"
+    version: "0.1.1"
   dostr_nip07:
     dependency: "direct overridden"
     description:
@@ -225,7 +225,7 @@ packages:
       path: "../nip46"
       relative: true
     source: path
-    version: "0.2.1"
+    version: "0.2.2"
   dostr_nip49:
     dependency: "direct main"
     description:
@@ -253,7 +253,7 @@ packages:
       path: "../noble"
       relative: true
     source: path
-    version: "0.1.0"
+    version: "0.1.1"
   dostr_relay_url:
     dependency: "direct overridden"
     description:
@@ -281,7 +281,7 @@ packages:
       path: "../signer"
       relative: true
     source: path
-    version: "0.2.1"
+    version: "0.2.2"
   dostr_string_color:
     dependency: "direct overridden"
     description:
