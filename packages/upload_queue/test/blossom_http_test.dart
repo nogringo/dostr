@@ -26,7 +26,7 @@ void main() {
     });
 
     test('caps a huge number of seconds', () {
-      expect(retryDelay('9' * 30, now), const Duration(seconds: 1 << 32));
+      expect(retryDelay('9' * 30, now), const Duration(seconds: 0x100000000));
     });
   });
 }

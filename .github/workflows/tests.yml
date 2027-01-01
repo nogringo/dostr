@@ -28,6 +28,8 @@ jobs:
             test_command: dart test && dart test -p chrome
           - package: cashu_protocol
             test_command: dart test && dart test -p chrome && dart test -p chrome -c dart2wasm
+          - package: upload_queue
+            test_command: dart test && dart test -p chrome
           - package: blossom
             test_command: dart test && dart test -p chrome test/browser && dart test -p chrome -c dart2wasm test/browser
           - package: nip07

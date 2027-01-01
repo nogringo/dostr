@@ -327,7 +327,7 @@ Duration? retryDelay(String? retryAfter, int now) {
 final _digits = RegExp(r'^\d+$');
 
 /// Far beyond any wait the queue keeps, and far from overflowing a Duration.
-const _maxSeconds = 1 << 32;
+const _maxSeconds = 0x100000000;
 
 /// The IMF-fixdate form of an HTTP date (RFC 9110), the one senders use.
 final _httpDate = RegExp(
