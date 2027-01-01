@@ -298,6 +298,7 @@ class AttemptRunner {
           '$answer',
           answeredAt,
           _backoff,
+          busy: answer.statusCode == 429,
           wait: blossom.retryDelay(answer.retryAfter, answeredAt),
         );
       }

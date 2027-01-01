@@ -3,8 +3,14 @@ import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 import 'backoff.dart';
 
 /// A server found unavailable while online: how many rounds in a row, the
-/// last error, and when it can be tried again.
-typedef UnreachableServer = ({int failures, String error, int retryAt});
+/// last error, when it can be tried again, and whether it only asks for fewer
+/// requests.
+typedef UnreachableServer = ({
+  int failures,
+  String error,
+  int retryAt,
+  bool busy,
+});
 
 /// The servers found unavailable while online, unreachable or asking for
 /// fewer requests, shared by every queued blob, so that such a server is
@@ -29,12 +35,14 @@ class UnreachableServers {
   /// Records that [server] was unavailable at [now]. Failures reported
   /// before its next try belong to the same round and count once. [delay]
   /// gives the wait after a number of failures, unless the server asked for
-  /// [wait], which stops at [longestWait].
+  /// [wait], which stops at [longestWait]. A [busy] server answered, asking
+  /// for fewer requests.
   void failed(
     BlossomServerUrl server,
     String error,
     int now,
     Duration Function(int failures) delay, {
+    required bool busy,
     Duration? wait,
   }) {
     if (waiting(server, now) != null) return;
@@ -44,6 +52,7 @@ class UnreachableServers {
       failures: failures,
       error: error,
       retryAt: now + (pause < longestWait ? pause : longestWait).inMilliseconds,
+      busy: busy,
     );
   }
 

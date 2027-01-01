@@ -181,9 +181,10 @@ class UploadQueue {
   ///
   /// Blobs of at least [checkUploadMinSize] bytes are first checked with
   /// BUD-06 (`HEAD /upload`), so a server that refuses one for good, or
-  /// denies it with a 401, 402 or 403, never receives its bytes. The check is
-  /// only a hint: when it fails, gets no answer within [checkUploadTimeout],
-  /// or a server does not support it, the upload goes ahead.
+  /// denies it with a 401, 402 or 403, never receives its bytes. Smaller ones
+  /// are checked too with a server that denied the last one. The check is only
+  /// a hint: when it fails, gets no answer within [checkUploadTimeout], or a
+  /// server does not support it, the upload goes ahead.
   ///
   /// Blobs of at least [mirrorMinSize] bytes leave the device once: the
   /// servers that do not hold them yet are asked to mirror them from those
@@ -197,8 +198,9 @@ class UploadQueue {
   /// attempt known to run online fails them that long after the first one
   /// that did, 7 days by default, so that its pin is released. It takes 12
   /// such attempts at least, since that time also passes while the app is
-  /// closed or the device offline. The record settles as
-  /// [QueuedUploadStatus.rejected]. Null retries forever.
+  /// closed or the device offline. An attempt that skips an unreachable server
+  /// counts too, one that skips a server answering 429 does not. The record
+  /// settles as [QueuedUploadStatus.rejected]. Null retries forever.
   ///
   /// [removeSettledAfter] removes each record once it settled longer ago, as
   /// [removeSettled] does, at each tick: 30 days by default. Null keeps the
@@ -273,6 +275,7 @@ class UploadQueue {
         mirrorMinSize: mirrorMinSize,
         now: _now,
         activeOf: (account) => _store.findActive(account: account),
+        toSend: _store.toSend,
       ),
       connectivity: _connectivity,
       unreachable: _unreachable,

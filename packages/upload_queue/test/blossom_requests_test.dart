@@ -324,25 +324,72 @@ void main() {
       await queue.dispose();
     });
 
-    test('a 401 to a shared one gives the record one of its own', () async {
+    test('a server refusing the account costs one signature more', () async {
       fake.answer(_a, 401);
       final queue = queueWith();
-      final hashes = await queueBlobs(queue, 2);
+      await queueBlobs(queue, 5);
 
-      expect((await queue.sync()).failed, hasLength(2));
-      expect(accounts.signers[alice]!.signatures, 1);
+      for (var i = 0; i < 5; i++) {
+        expect((await queue.sync()).failed, hasLength(5));
+      }
+
+      expect(accounts.signers[alice]!.signatures, 2);
+      expect(
+        {
+          for (final call in fake.calls)
+            call.header: blobsOf(call.authorization).length,
+        }.values,
+        [5, 1],
+      );
 
       fake.ackAll([_a]);
+      expect((await queue.sync()).delivered, hasLength(5));
+      expect(accounts.signers[alice]!.signatures, 2);
+
+      await queue.dispose();
+    });
+
+    test('a server reading one blob of it gets one per blob', () async {
+      fake
+        ..ackAll([_a])
+        ..readingOneTag.add(_a);
+      final queue = queueWith();
+      final hashes = await queueBlobs(queue, 4);
+
+      expect((await queue.sync()).delivered, hasLength(1));
+      expect((await queue.sync()).delivered, hasLength(1));
       expect((await queue.sync()).delivered, hasLength(2));
 
-      expect(accounts.signers[alice]!.signatures, 3);
-      final retries = fake.calls.sublist(2);
-      expect(
-        [for (final call in retries) blobsOf(call.authorization)],
-        unorderedEquals([
-          for (final hash in hashes) [hash],
-        ]),
-      );
+      expect(accounts.signers[alice]!.signatures, 4);
+      final acked = {
+        for (final call in fake.calls)
+          if (blobsOf(call.authorization).first == call.sha256) call.sha256,
+      };
+      expect(acked, unorderedEquals(hashes));
+
+      await queue.dispose();
+    });
+
+    test('another record asks when the one asking alone is removed', () async {
+      fake
+        ..ackAll([_a])
+        ..readingOneTag.add(_a);
+      final queue = queueWith();
+      await queueBlobs(queue, 3);
+
+      final failed = {
+        for (final record in (await queue.sync()).failed) record.sha256,
+      };
+      final asking = fake.checkCalls
+          .map((call) => call.sha256!)
+          .firstWhere(failed.contains);
+      await queue.remove(asking, account: alice);
+
+      final report = await queue.sync();
+      expect({
+        for (final record in report.delivered) record.sha256,
+      }, failed.difference({asking}));
+      expect(accounts.signers[alice]!.signatures, 2);
 
       await queue.dispose();
     });
@@ -706,6 +753,40 @@ void main() {
 
       await queue.dispose();
     });
+
+    for (final status in [401, 402, 403]) {
+      test('a $status to an upload has the next ones checked', () async {
+        fake
+          ..answer(_a, status)
+          ..answerCheck(_a, status);
+        final queue = queueWith(checkUploadMinSize: blobBytes().length + 1);
+        final [other] = await putBlobs(cache, 1);
+
+        await queue.enqueue(sha, serverSet: const UrlSet.explicit([_a]));
+        await queue.sync();
+        expect(fake.uploads, hasLength(1));
+        expect(fake.checkCalls, isEmpty);
+
+        for (var i = 0; i < 3; i++) {
+          final record = (await queue.sync()).failed.single;
+          expect(record.lastErrors, {_a: 'HTTP $status'});
+        }
+        expect(fake.uploads, hasLength(1), reason: 'its bytes are not resent');
+        expect(fake.checkCalls, hasLength(3));
+
+        fake
+          ..ackAll([_a])
+          ..checkResponders.remove(_a);
+        expect((await queue.sync()).delivered, hasLength(1));
+        expect(fake.checkCalls, hasLength(4));
+
+        await queue.enqueue(other, serverSet: const UrlSet.explicit([_a]));
+        expect((await queue.sync()).delivered, hasLength(1));
+        expect(fake.checkCalls, hasLength(4), reason: 'it takes blobs again');
+
+        await queue.dispose();
+      });
+    }
   });
 
   group('requests', () {

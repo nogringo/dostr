@@ -822,6 +822,51 @@ void main() {
       await queue.dispose();
     });
 
+    /// Queues [sha] and [other] for a server answering [status], then has
+    /// [sha] try it and [other] skip it [rounds] times, over a week.
+    Future<UploadQueue> skipFor(int rounds, String other, int status) async {
+      var clock = 1700000000000;
+      fake.answer('https://b', status);
+      final queue = queueWith(maxConcurrentUploads: 1, now: () => clock);
+      await queue.enqueue(sha, serverSet: _b);
+      await queue.enqueue(other, serverSet: _b);
+      for (var i = 1; i <= rounds; i++) {
+        if (i == rounds) clock += week.inMilliseconds;
+        await queue.retryNow();
+        await waitFor(queue, sha, (r) => r.attempts == i);
+        await waitFor(queue, other, (r) => r.nextAttemptAt > clock);
+        clock += const Duration(minutes: 30).inMilliseconds;
+      }
+      return queue;
+    }
+
+    test('a record skipping a dead server gives up on it too', () async {
+      final [other] = await putBlobs(cache, 1);
+      final queue = await skipFor(12, other, 503);
+
+      expect(fake.uploads, hasLength(12));
+      final cut = (await queue.get(other))!;
+      expect(cut.attempts, 0);
+      expect(cut.failingAttempts, 12);
+      expect(cut.rejectedServers, {'https://b': 'gave-up: HTTP 503'});
+      expect((await cache.head(other))!.pinned, isFalse);
+
+      await queue.dispose();
+    });
+
+    test('a record skipping a server answering 429 does not', () async {
+      final [other] = await putBlobs(cache, 1);
+      final queue = await skipFor(12, other, 429);
+
+      expect((await queue.get(sha))!.status, QueuedUploadStatus.rejected);
+      final kept = (await queue.get(other))!;
+      expect(kept.status, QueuedUploadStatus.pending);
+      expect(kept.failingSince, isNull);
+      expect(kept.failingAttempts, 0);
+
+      await queue.dispose();
+    });
+
     test('a push failing online for giveUpAfter keeps its ack', () async {
       var clock = 1700000000000;
       fake.ackAll(['https://a']);

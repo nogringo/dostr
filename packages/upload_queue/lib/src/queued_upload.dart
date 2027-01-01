@@ -124,8 +124,9 @@ class QueuedUpload {
   final int? failingSince;
 
   /// Attempts known to run online that left a server owed since
-  /// [failingSince], that one included. The queue gives up once `giveUpAfter`
-  /// passed and there were 12 of them.
+  /// [failingSince], that one included, and those that skipped a server found
+  /// unreachable. The queue gives up once `giveUpAfter` passed and there were
+  /// 12 of them.
   final int failingAttempts;
 
   /// Wall-clock millis (since epoch) of the first attempt for this record,

@@ -72,7 +72,10 @@ final class Attempt {
 /// online [giveUpAfter] after the first one that left a server owed and is at
 /// least the twelfth to do so, unless its server set is still to resolve. An
 /// attempt that found the blob missing from the cache counts as online, since
-/// no network brings it back.
+/// no network brings it back. So does one that only skipped servers found
+/// unreachable while online, or the records queued last for a dead server
+/// would never count, but not one that skipped a server asking for fewer
+/// requests, which may take the blob in its turn.
 QueuedUpload recordAttempt(
   QueuedUpload current,
   Attempt attempt, {
@@ -107,8 +110,15 @@ QueuedUpload recordAttempt(
   final onlineFailures = tried && owes && !attempt.offline
       ? current.onlineFailures + 1
       : current.onlineFailures;
+  final skippedDead = attempt.waiting.entries.any(
+    (skipped) => left.contains(skipped.key) && !skipped.value.busy,
+  );
   final failingOnline =
-      tried && owes && (attempt.online || attempt.blobMissing) && !madeDue;
+      owes &&
+      !madeDue &&
+      (tried
+          ? attempt.online || attempt.blobMissing
+          : skippedDead && !attempt.offline);
   // A start ahead of now means the clock was set back.
   final counting = switch (current.failingSince) {
     final since? => since <= now,

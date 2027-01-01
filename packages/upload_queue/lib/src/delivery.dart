@@ -56,6 +56,7 @@ class Delivery {
   final int? _mirrorMinSize;
   final int Function() _now;
   final Future<List<QueuedUpload>> Function(String account) _activeOf;
+  final QueuedUpload? Function(String key) _toSend;
   final Authorizations _authorizations = Authorizations();
 
   /// The `OPTIONS /<sha256>` of each server, so that one is asked once
@@ -73,8 +74,14 @@ class Delivery {
   /// The servers that answered a BUD-04 mirror request as if they lacked it.
   final Set<BlossomServerUrl> _withoutLegacyMirror = {};
 
+  /// The servers that last answered 401, 402 or 403 to a blob of an account,
+  /// null for the throwaway keys: they are asked before they are sent another
+  /// one, whatever its size.
+  final Set<(String? account, BlossomServerUrl)> _denying = {};
+
   /// [activeOf] gives the records still to send of an account, in the order
   /// they were queued, which an authorization of that account may cover.
+  /// [toSend] gives the record of a key while it is still to send.
   Delivery({
     required BlossomCache cache,
     required http.Client client,
@@ -86,6 +93,7 @@ class Delivery {
     required int? mirrorMinSize,
     required int Function() now,
     required Future<List<QueuedUpload>> Function(String account) activeOf,
+    required QueuedUpload? Function(String key) toSend,
   }) : _cache = cache,
        _client = client,
        _accounts = accounts,
@@ -95,7 +103,8 @@ class Delivery {
        _stallTimeout = stallTimeout,
        _mirrorMinSize = mirrorMinSize,
        _now = now,
-       _activeOf = activeOf;
+       _activeOf = activeOf,
+       _toSend = toSend;
 
   /// Authorizes the upload of [record]'s blob to [targets], once the blob is
   /// found in the cache, so that no signer is asked for a blob that is gone.
@@ -121,11 +130,11 @@ class Delivery {
   };
 
   /// Sends [record]'s blob to [targets] with [authorized], each as soon as it
-  /// told the endpoints it takes and, when the blob is large, answered the
-  /// check, so that a silent server holds back none of the others. Hands each
-  /// server's answer to [onAnswer] as soon as it comes back, and the bytes
-  /// each upload sent so far to [onProgress]. Returns early once [stops]
-  /// cancels it.
+  /// told the endpoints it takes and, when the blob is large or the server
+  /// denied the last one, answered the check, so that a silent server holds
+  /// back none of the others. Hands each server's answer to [onAnswer] as soon
+  /// as it comes back, and the bytes each upload sent so far to [onProgress].
+  /// Returns early once [stops] cancels it.
   ///
   /// A blob of at least `mirrorMinSize` bytes is mirrored to [targets] from
   /// [sources], servers that hold it already, or else from the first target
@@ -142,13 +151,26 @@ class Delivery {
     void Function(BlossomServerUrl server, int sent)? onProgress,
   }) async {
     final size = authorized.size;
+    final account = record.account;
 
     Future<void> answered(
       BlossomServerUrl server,
       blossom.BlossomAnswer answer,
     ) {
-      if (answer.statusCode == 401 && authorized.shared) {
-        _authorizations.alone(record.key);
+      if (answer.isDenial) {
+        _denying.add((account, server));
+      } else if (answer.isSuccess) {
+        _denying.remove((account, server));
+      }
+      if (account != null && (answer.isSuccess || answer.statusCode == 401)) {
+        _authorizations.answered(
+          account,
+          record.sha256,
+          server,
+          accepted: answer.isSuccess,
+          shared: authorized.shared,
+          now: _now(),
+        );
       }
       return onAnswer(server, answer);
     }
@@ -156,7 +178,7 @@ class Delivery {
     /// Whether [server] is to get the blob, once it was asked what it takes.
     Future<bool> ready(BlossomServerUrl server) async {
       final (stopped, _) = await (
-        size < _checkMinSize
+        size < _checkMinSize && !_denying.contains((account, server))
             ? Future<blossom.BlossomAnswer?>.value()
             : _check(record, server, size, authorized.header, stops),
         _discover(record, server, stops),
@@ -373,13 +395,18 @@ class Delivery {
       _authorizations.cover(
         account,
         (
-          key: record.key,
           sha256: record.sha256,
           servers: record.servers.toSet(),
           targets: targets.toSet(),
         ),
         now: _now,
         others: () => _coverable(account),
+        owes: (sha256, server) => switch (_toSend(
+          QueuedUpload.keyFor(sha256: sha256, account: account),
+        )) {
+          null => false,
+          final record => _targetsOf(record).contains(server),
+        },
         sign: (sha256s, targets, signedAt) async => _sign(
           _accounts?.getAccount(account) ??
               (throw StateError('no account $account to sign with')),
@@ -412,13 +439,17 @@ class Delivery {
         for (final record in active)
           if ((record.nextAttemptAt <= now) == due)
             (
-              key: record.key,
               sha256: record.sha256,
               servers: record.servers.toSet(),
-              targets: {...record.remainingServers, ...?record.forcedServers},
+              targets: _targetsOf(record),
             ),
     ];
   }
+
+  static Set<BlossomServerUrl> _targetsOf(QueuedUpload record) => {
+    ...record.remainingServers,
+    ...?record.forcedServers,
+  };
 
   /// The header of the authorization of [sha256s] on [servers] that [signer]
   /// signs as [pubkey] at [signedAt].

@@ -2,10 +2,9 @@ import 'dart:async';
 
 import 'package:dostr_blossom_url/dostr_blossom_url.dart';
 
-/// A blob an authorization may cover: the key of its record, its sha256, all
-/// the servers of its record, and [targets], those of them it still goes to.
+/// A blob an authorization may cover: its sha256, all the servers of its
+/// record, and [targets], those of them it still goes to.
 typedef Coverage = ({
-  String key,
   String sha256,
   Set<BlossomServerUrl> servers,
   Set<BlossomServerUrl> targets,
@@ -37,21 +36,25 @@ class Authorizations {
   final Map<String, List<Authorization>> _byAccount = {};
   final Map<String, Future<void>> _planning = {};
 
-  /// Keys of the records a server answered 401 to an authorization covering
-  /// other blobs too, in case it reads only one `x` tag: theirs cover them
-  /// alone.
-  final Set<String> _alone = {};
+  /// The servers that answered 401 to an authorization of an account covering
+  /// several blobs.
+  final Map<(String account, BlossomServerUrl), _Suspect> _suspects = {};
 
   /// An authorization of [account] covering [blob] at [now]: one signed or
   /// being signed less than [reuse] ago, or else a new one [sign] makes for
   /// [blob] and the blobs of [others] with the same servers that no
   /// authorization covers yet, up to [maxBlobs]. Plans one authorization of
   /// an account at a time, so that the records attempted together share it.
+  ///
+  /// It covers [blob] alone for a server that reads only one `x` tag, or to
+  /// find out whether one does, see [answered]. [owes] tells whether the
+  /// account still owes a blob to a server.
   Future<Authorization> cover(
     String account,
     Coverage blob, {
     required int Function() now,
     required Future<List<Coverage>> Function() others,
+    required bool Function(String sha256, BlossomServerUrl server) owes,
     required Future<String> Function(
       List<String> sha256s,
       Set<BlossomServerUrl> targets,
@@ -63,7 +66,8 @@ class Authorizations {
       final at = now();
       final kept = _byAccount[account] ??= [];
       kept.removeWhere((authorization) => !authorization._reusableAt(at));
-      final alone = _alone.contains(blob.key);
+      _reviewSuspects(account, blob, at, owes);
+      final alone = _isApart(account, blob) || _isAsking(account, blob);
       for (final authorization in kept) {
         if (authorization._covers(blob) && (!alone || !authorization.shared)) {
           return authorization;
@@ -74,10 +78,16 @@ class Authorizations {
       if (!alone) {
         for (final other in await others()) {
           if (sha256s.length == maxBlobs) break;
-          if (_alone.contains(other.key) ||
+          // A blob asking a suspect also joins the shared ones, for later.
+          final asking = _isAsking(account, other);
+          if (_isApart(account, other) ||
               sha256s.contains(other.sha256) ||
               !_sameServers(other.servers, blob.servers) ||
-              kept.any((authorization) => authorization._covers(other))) {
+              kept.any(
+                (authorization) =>
+                    authorization._covers(other) &&
+                    (authorization.shared || !asking),
+              )) {
             continue;
           }
           sha256s.add(other.sha256);
@@ -103,11 +113,94 @@ class Authorizations {
     return planned;
   }
 
-  /// The record of [key] gets authorizations covering its blob alone.
-  void alone(String key) => _alone.add(key);
+  /// Records that [server] took the blob [sha256] at [now], or answered it
+  /// 401, with an authorization of [account] that is [shared] with other blobs
+  /// or not.
+  ///
+  /// A 401 to a shared one comes from a server that refuses the account, or
+  /// that reads only one `x` tag. So that blob gets one covering it alone:
+  /// once it is taken, the others each get theirs too, and once it is refused,
+  /// they all go on sharing. What that told holds for [reuse].
+  void answered(
+    String account,
+    String sha256,
+    BlossomServerUrl server, {
+    required bool accepted,
+    required bool shared,
+    required int now,
+  }) {
+    final suspect = _suspects[(account, server)];
+    if (!shared) {
+      if (suspect == null || suspect.readsOneTag != null) return;
+      suspect.readsOneTag = accepted;
+      if (!accepted) {
+        // Kept, it would expire apart from the shared ones, and be signed
+        // again on its own each time.
+        _byAccount[account]?.removeWhere(
+          (kept) => !kept.shared && kept._sha256s.contains(sha256),
+        );
+      }
+    } else if (!accepted &&
+        (suspect == null || !_isRecent(suspect.since, now))) {
+      _suspects[(account, server)] = _Suspect(sha256, now);
+    }
+  }
+
+  /// Forgets the suspects among the targets of [blob] that are due another
+  /// look at [now], and has it ask those the blob asking is not owed to
+  /// anymore.
+  void _reviewSuspects(
+    String account,
+    Coverage blob,
+    int now,
+    bool Function(String sha256, BlossomServerUrl server) owes,
+  ) {
+    for (final server in blob.targets) {
+      final suspect = _suspects[(account, server)];
+      if (suspect == null) continue;
+      if (!_isRecent(suspect.since, now)) {
+        _suspects.remove((account, server));
+      } else if (suspect.readsOneTag == null && !owes(suspect.asking, server)) {
+        suspect.asking = blob.sha256;
+      }
+    }
+  }
+
+  /// Whether a target of [blob] reads only one `x` tag.
+  bool _isApart(String account, Coverage blob) => blob.targets.any(
+    (server) => _suspects[(account, server)]?.readsOneTag ?? false,
+  );
+
+  /// Whether [blob] asks one of its targets whether it does.
+  bool _isAsking(String account, Coverage blob) => blob.targets.any(
+    (server) => switch (_suspects[(account, server)]) {
+      _Suspect(readsOneTag: null, :final asking) => asking == blob.sha256,
+      _ => false,
+    },
+  );
+
+  /// Whether what dates from [since] still holds at [now]. A clock set back
+  /// before it starts over rather than trust it.
+  static bool _isRecent(int since, int now) =>
+      since <= now && now - since < reuse.inMilliseconds;
 
   static bool _sameServers(Set<BlossomServerUrl> a, Set<BlossomServerUrl> b) =>
       a.length == b.length && a.containsAll(b);
+}
+
+/// A server that answered 401 to an authorization covering several blobs.
+final class _Suspect {
+  /// The sha256 of the blob sent to it with an authorization covering it
+  /// alone, to find out.
+  String asking;
+
+  final int since;
+
+  /// Whether it reads only one `x` tag rather than refuse the account, null
+  /// until it answers [asking].
+  bool? readsOneTag;
+
+  _Suspect(this.asking, this.since);
 }
 
 /// A kind 24242 authorization, signed or being signed.
@@ -127,7 +220,5 @@ final class Authorization {
   bool _covers(Coverage blob) =>
       _sha256s.contains(blob.sha256) && _targets.containsAll(blob.targets);
 
-  /// A clock set back before it was signed signs again rather than trust it.
-  bool _reusableAt(int now) =>
-      _signedAt <= now && now - _signedAt < Authorizations.reuse.inMilliseconds;
+  bool _reusableAt(int now) => Authorizations._isRecent(_signedAt, now);
 }

@@ -199,7 +199,7 @@ UploadQueue(
   initialBackoff: const Duration(seconds: 5),       // backoff floor
   maxBackoff: const Duration(minutes: 30),          // backoff ceiling
   maxConcurrentUploads: 4,                          // attempts sending at once, the others wait their turn
-  checkUploadMinSize: 1024 * 1024,                  // BUD-06 check before sending blobs this big
+  checkUploadMinSize: 1024 * 1024,                  // BUD-06 check before sending blobs this big, or any to a server that denied one
   checkUploadTimeout: const Duration(seconds: 30),  // abort a BUD-06 check after this
   stallTimeout: defaultStallTimeout,                // abort an upload without progress for this, 5 minutes, none in a browser
   mirrorMinSize: null,                              // mirror blobs this big from a server that has them, null to upload them to each

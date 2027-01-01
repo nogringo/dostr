@@ -31,6 +31,10 @@ class FakeBlossom {
   /// BUD-13 would.
   final Set<String> withoutPathUpload = {};
 
+  /// The servers that read only the first `x` tag of an authorization, and
+  /// answer 401 to the other blobs it covers.
+  final Set<String> readingOneTag = {};
+
   /// `OPTIONS` requests, in order.
   final List<http.Request> options = [];
 
@@ -112,6 +116,7 @@ class FakeBlossom {
     if (request.method == 'HEAD') {
       _checks.add(request);
       await beforeCheck?.call(server);
+      if (_readsAnotherTag(server, request)) return http.Response('', 401);
       if (checkError != null) throw checkError!;
       return checkResponders[server]?.call() ?? http.Response('', 200);
     }
@@ -120,10 +125,18 @@ class FakeBlossom {
       return http.Response('', 405);
     }
     await beforeUpload?.call(server);
+    if (_readsAnotherTag(server, request)) return http.Response('', 401);
     final responder = responders[server];
     if (responder == null) throw http.ClientException('unreachable');
     return responder();
   }
+
+  bool _readsAnotherTag(String server, http.Request request) =>
+      readingOneTag.contains(server) &&
+      (decodeAuthorization(request)['tags'] as List).firstWhere(
+            (tag) => (tag as List).first == 'x',
+          )[1] !=
+          request.headers['x-sha-256'];
 
   /// `PUT /upload` and `PUT /<sha256>` requests, in order.
   List<http.Request> get uploads => List.unmodifiable(_uploads);
