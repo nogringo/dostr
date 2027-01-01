@@ -290,14 +290,25 @@ void main() {
   });
 
   test('giving up on one leaves the other', () async {
+    var clock = DateTime.now().millisecondsSinceEpoch;
     queue = queueWith(
       giveUpAfter: Duration.zero,
       onlineSignal: Stream.value(true),
+      now: () => clock,
     )..start();
     await settle();
     await uploadSlowly();
     fake.answer('https://other', 500);
     await queue.upload(sha, serverSet: _other);
+    for (var failures = 1; failures < 12; failures++) {
+      final failed = await waitFor(
+        queue,
+        sha,
+        (r) => r.failingAttempts == failures,
+      );
+      clock = failed.nextAttemptAt;
+      await queue.retryNow();
+    }
     final gaveUp = await waitFor(
       queue,
       sha,

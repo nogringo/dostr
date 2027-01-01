@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -56,6 +57,28 @@ void main() {
     expect(mirror.headers['content-type'], 'text/plain; charset=utf-8');
     expect(mirror.body, '$_a/$sha');
     expect(decodeAuthorization(mirror)['tags'], contains(equals(['x', sha])));
+
+    await queue.dispose();
+  });
+
+  test('a server that answers nothing leaves its turn to the next', () async {
+    final silence = Completer<void>();
+    fake
+      ..ackAll([_a, _b, _c])
+      ..mirrorAll([_a, _c])
+      ..beforeOptions = (server) =>
+          server == _a ? silence.future : Future.value();
+    final queue = queueWith();
+
+    await queue.upload(sha, serverSet: _abc);
+    await waitFor(queue, sha, (r) => r.ackedServers.length == 2);
+    expect(uploadedTo(), [_b]);
+    expect(fake.mirrors.map((m) => '${m.url}'), ['$_c/$sha']);
+
+    silence.complete();
+    await waitFor(queue, sha, (r) => r.status == QueuedUploadStatus.delivered);
+    expect(uploadedTo(), [_b], reason: 'it mirrors the blob too');
+    expect(fake.mirrors.last.body, '$_b/$sha');
 
     await queue.dispose();
   });

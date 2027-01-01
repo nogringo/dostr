@@ -120,17 +120,17 @@ class Delivery {
     null => false,
   };
 
-  /// Sends [record]'s blob to [targets] with [authorized], once each told
-  /// the endpoints it takes, and checking it with them first when it is
-  /// large. Hands each server's answer to [onAnswer] as soon as it comes
-  /// back, so a slower server never holds back the others, and the bytes
+  /// Sends [record]'s blob to [targets] with [authorized], each as soon as it
+  /// told the endpoints it takes and, when the blob is large, answered the
+  /// check, so that a silent server holds back none of the others. Hands each
+  /// server's answer to [onAnswer] as soon as it comes back, and the bytes
   /// each upload sent so far to [onProgress]. Returns early once [stops]
   /// cancels it.
   ///
   /// A blob of at least `mirrorMinSize` bytes is mirrored to [targets] from
   /// [sources], servers that hold it already, or else from the first target
-  /// once it took the upload. A target that does not mirror it gets the
-  /// upload.
+  /// ready for it once it took the upload. A target that does not mirror it
+  /// gets the upload.
   Future<void> send(
     QueuedUpload record,
     List<BlossomServerUrl> targets,
@@ -142,13 +142,6 @@ class Delivery {
     void Function(BlossomServerUrl server, int sent)? onProgress,
   }) async {
     final size = authorized.size;
-    final (stopped, _) = await (
-      size < _checkMinSize
-          ? Future.value(const <BlossomServerUrl, blossom.BlossomAnswer>{})
-          : _check(record, targets, size, authorized.header, stops),
-      _discover(record, targets, stops),
-    ).wait;
-    if (stops.cancelled.isCompleted) return;
 
     Future<void> answered(
       BlossomServerUrl server,
@@ -160,13 +153,19 @@ class Delivery {
       return onAnswer(server, answer);
     }
 
-    for (final MapEntry(key: server, value: answer) in stopped.entries) {
-      await answered(server, answer);
+    /// Whether [server] is to get the blob, once it was asked what it takes.
+    Future<bool> ready(BlossomServerUrl server) async {
+      final (stopped, _) = await (
+        size < _checkMinSize
+            ? Future<blossom.BlossomAnswer?>.value()
+            : _check(record, server, size, authorized.header, stops),
+        _discover(record, server, stops),
+      ).wait;
+      if (stops.cancelled.isCompleted) return false;
+      if (stopped == null) return true;
+      await answered(server, stopped);
+      return false;
     }
-    final open = [
-      for (final server in targets)
-        if (!stopped.containsKey(server)) server,
-    ];
 
     Future<blossom.BlossomAnswer?> upload(BlossomServerUrl server) async {
       final answer = await _upload(
@@ -180,43 +179,58 @@ class Delivery {
       return answer;
     }
 
-    if (!mirrors(size) || open.isEmpty) {
-      await Future.wait(open.map(upload));
+    Future<void> uploadOnceReady(BlossomServerUrl server) async {
+      if (await ready(server)) await upload(server);
+    }
+
+    if (!mirrors(size)) {
+      await Future.wait(targets.map(uploadOnceReady));
       return;
     }
-    var from = [
-      for (final server in sources) blossom.blobUrl(server, record.sha256),
-    ];
-    var rest = open;
-    if (from.isEmpty) {
-      final first = open.first;
-      final answer = await upload(first);
-      rest = open.sublist(1);
-      if (answer == null) return;
-      if (!answer.isSuccess) {
-        await Future.wait(rest.map(upload));
-        return;
-      }
-      from = [answer.url ?? blossom.blobUrl(first, record.sha256)];
+
+    /// Uploads the blob to [server], and gives the url to mirror it from, or
+    /// none when that failed.
+    Future<List<String>> uploadFirst(BlossomServerUrl server) async {
+      final answer = await upload(server);
+      return [
+        if (answer != null && answer.isSuccess)
+          answer.url ?? blossom.blobUrl(server, record.sha256),
+      ];
     }
+
+    Future<List<String>>? from = sources.isEmpty
+        ? null
+        : Future.value([
+            for (final server in sources)
+              blossom.blobUrl(server, record.sha256),
+          ]);
 
     Future<void> mirrorOrUpload(BlossomServerUrl server) async {
-      final answer = await _mirror(
-        record,
-        server,
-        from,
-        authorized.header,
-        stops,
-      );
-      if (answer == null) return;
-      if (answer.isSuccess || answer.isRefusal) {
-        await answered(server, answer);
-      } else {
-        await upload(server);
+      if (!await ready(server)) return;
+      final source = from;
+      if (source == null) {
+        await (from = uploadFirst(server));
+        return;
       }
+      final urls = await source;
+      if (stops.cancelled.isCompleted) return;
+      if (urls.isNotEmpty) {
+        final answer = await _mirror(
+          record,
+          server,
+          urls,
+          authorized.header,
+          stops,
+        );
+        if (answer == null) return;
+        if (answer.isSuccess || answer.isRefusal) {
+          return answered(server, answer);
+        }
+      }
+      await upload(server);
     }
 
-    await Future.wait(rest.map(mirrorOrUpload));
+    await Future.wait(targets.map(mirrorOrUpload));
   }
 
   /// Sends [record]'s blob to [server], aborted once it makes no progress for
@@ -337,21 +351,20 @@ class Delivery {
 
   /// The header of the kind 24242 event every request of this attempt
   /// carries, and whether it covers other blobs. A record queued under an
-  /// account shares one with the other records of the account, see
-  /// [Authorizations]. One queued under none is signed by a new throwaway
-  /// key. Returns null when [cancellation] completes before the signer
-  /// answers.
+  /// account shares one with the other records of the account that have the
+  /// same servers, see [Authorizations]. One queued under none is signed by a
+  /// new throwaway key. Returns null when [cancellation] completes before the
+  /// signer answers.
   Future<({String header, bool shared})?> _header(
     QueuedUpload record,
     List<BlossomServerUrl> targets,
     Completer<void> cancellation,
   ) async {
-    final domains = blossom.serverDomains(targets);
     final account = record.account;
     if (account == null) {
       final signer = _signerFactory!.createWithNewKeyPair();
       final header = await _orCancelled(
-        _sign(signer, signer.publicKey, [record.sha256], domains, _now()),
+        _sign(signer, signer.publicKey, [record.sha256], targets, _now()),
         cancellation,
       );
       return header == null ? null : (header: header, shared: false);
@@ -359,15 +372,20 @@ class Delivery {
     final authorization = await _orCancelled(
       _authorizations.cover(
         account,
-        (key: record.key, sha256: record.sha256, domains: domains),
+        (
+          key: record.key,
+          sha256: record.sha256,
+          servers: record.servers.toSet(),
+          targets: targets.toSet(),
+        ),
         now: _now,
         others: () => _coverable(account),
-        sign: (sha256s, domains, signedAt) async => _sign(
+        sign: (sha256s, targets, signedAt) async => _sign(
           _accounts?.getAccount(account) ??
               (throw StateError('no account $account to sign with')),
           account,
           sha256s,
-          domains,
+          targets,
           signedAt,
         ),
       ),
@@ -396,27 +414,25 @@ class Delivery {
             (
               key: record.key,
               sha256: record.sha256,
-              domains: blossom.serverDomains({
-                ...record.remainingServers,
-                ...?record.forcedServers,
-              }),
+              servers: record.servers.toSet(),
+              targets: {...record.remainingServers, ...?record.forcedServers},
             ),
     ];
   }
 
-  /// The header of the authorization of [sha256s] on [domains] that [signer]
+  /// The header of the authorization of [sha256s] on [servers] that [signer]
   /// signs as [pubkey] at [signedAt].
   Future<String> _sign(
     NostrSigner signer,
     String pubkey,
     List<String> sha256s,
-    Set<String> domains,
+    Iterable<BlossomServerUrl> servers,
     int signedAt,
   ) async {
     final event = blossom.uploadAuthorization(
       pubkey: pubkey,
       sha256s: sha256s,
-      domains: domains,
+      domains: blossom.serverDomains(servers),
       createdAt: signedAt ~/ 1000,
       validity: Authorizations.validity,
     );
@@ -433,64 +449,22 @@ class Delivery {
     Completer<void> cancellation,
   ) => Future.any<T?>([work, cancellation.future.then((_) => null)]);
 
-  /// Asks the [targets] not asked yet which endpoints they take at
+  /// Asks [server], unless it told already, which endpoints it takes at
   /// `/<sha256>` (BUD-01). A server without an answer is asked again at the
   /// next attempt, and one without a usable answer keeps the endpoints of
   /// BUD-02 and the mirror requests that find out. Returns early once
   /// [stops] cancels the attempt.
   Future<void> _discover(
     QueuedUpload record,
-    List<BlossomServerUrl> targets,
+    BlossomServerUrl server,
     Stops stops,
   ) {
-    final discoveries = [
-      for (final server in targets)
-        _discoveries[server] ??=
-            _send(
-              (abort, _) => blossom.discover(
-                _client,
-                server,
-                sha256: record.sha256,
-                abort: abort,
-              ),
-              stops,
-              idle: (
-                after: _checkTimeout,
-                error: 'no answer within ${_checkTimeout.inSeconds}s',
-              ),
-            ).then((answer) {
-              if (answer?.statusCode == null) {
-                _discoveries.remove(server);
-              } else if (answer!.methods case final methods?) {
-                _pathUpload[server] = methods.contains('PUT');
-                _pathMirror[server] = methods.contains('POST');
-              }
-            }),
-    ];
-    return Future.any([Future.wait(discoveries), stops.cancelled.future]);
-  }
-
-  /// Asks [targets] about [record]'s blob before it is sent (BUD-06), and
-  /// gives the answers that stop its upload: a refusal for good, or a denial
-  /// the upload would get too. Any other answer, failure or timeout
-  /// included, lets the upload go ahead.
-  Future<Map<BlossomServerUrl, blossom.BlossomAnswer>> _check(
-    QueuedUpload record,
-    List<BlossomServerUrl> targets,
-    int size,
-    String authorization,
-    Stops stops,
-  ) async {
-    final answers = await Future.wait([
-      for (final target in targets)
+    final discovery = _discoveries[server] ??=
         _send(
-          (abort, _) => blossom.checkUpload(
+          (abort, _) => blossom.discover(
             _client,
-            target,
+            server,
             sha256: record.sha256,
-            size: size,
-            contentType: record.contentType,
-            authorization: authorization,
             abort: abort,
           ),
           stops,
@@ -498,13 +472,47 @@ class Delivery {
             after: _checkTimeout,
             error: 'no answer within ${_checkTimeout.inSeconds}s',
           ),
-        ),
-    ]);
-    return {
-      for (final (i, answer) in answers.indexed)
-        if (answer != null && (answer.isRefusal || answer.isDenial))
-          targets[i]: answer,
-    };
+        ).then((answer) {
+          if (answer?.statusCode == null) {
+            _discoveries.remove(server);
+          } else if (answer!.methods case final methods?) {
+            _pathUpload[server] = methods.contains('PUT');
+            _pathMirror[server] = methods.contains('POST');
+          }
+        });
+    return Future.any([discovery, stops.cancelled.future]);
+  }
+
+  /// Asks [server] about [record]'s blob before it is sent (BUD-06), and
+  /// gives the answer that stops its upload: a refusal for good, or a denial
+  /// the upload would get too. Any other answer, failure or timeout
+  /// included, gives null and lets the upload go ahead.
+  Future<blossom.BlossomAnswer?> _check(
+    QueuedUpload record,
+    BlossomServerUrl server,
+    int size,
+    String authorization,
+    Stops stops,
+  ) async {
+    final answer = await _send(
+      (abort, _) => blossom.checkUpload(
+        _client,
+        server,
+        sha256: record.sha256,
+        size: size,
+        contentType: record.contentType,
+        authorization: authorization,
+        abort: abort,
+      ),
+      stops,
+      idle: (
+        after: _checkTimeout,
+        error: 'no answer within ${_checkTimeout.inSeconds}s',
+      ),
+    );
+    return answer != null && (answer.isRefusal || answer.isDenial)
+        ? answer
+        : null;
   }
 
   /// Sends one [request], aborted once [stops] cancels the attempt or the

@@ -6,6 +6,10 @@ import 'blossom_http.dart';
 import 'queued_upload.dart';
 import 'unreachable_servers.dart';
 
+/// The failures it takes to give up on a server besides `giveUpAfter`, which
+/// also runs while the app is closed or the device offline.
+const _minFailures = 12;
+
 /// What one attempt at a record did, server by server.
 final class Attempt {
   /// The servers the record still owed when the attempt started, save those
@@ -65,9 +69,10 @@ final class Attempt {
 ///
 /// The servers of the attempt still owed are cut off, which settles the record
 /// if it owes no other, when the signer refused, or when the attempt ran
-/// online [giveUpAfter] after the first one that left a server owed, unless
-/// its server set is still to resolve. An attempt that found the blob missing
-/// from the cache counts as online, since no network brings it back.
+/// online [giveUpAfter] after the first one that left a server owed and is at
+/// least the twelfth to do so, unless its server set is still to resolve. An
+/// attempt that found the blob missing from the cache counts as online, since
+/// no network brings it back.
 QueuedUpload recordAttempt(
   QueuedUpload current,
   Attempt attempt, {
@@ -104,12 +109,18 @@ QueuedUpload recordAttempt(
       : current.onlineFailures;
   final failingOnline =
       tried && owes && (attempt.online || attempt.blobMissing) && !madeDue;
-  final failingSince = switch (current.failingSince) {
-    // A start ahead of now means the clock was set back.
-    final since? when since <= now => since,
-    _ when failingOnline => attempt.startedAt,
-    _ => null,
+  // A start ahead of now means the clock was set back.
+  final counting = switch (current.failingSince) {
+    final since? => since <= now,
+    null => false,
   };
+  final failingSince = counting
+      ? current.failingSince
+      : failingOnline
+      ? attempt.startedAt
+      : null;
+  final failingAttempts =
+      (counting ? current.failingAttempts : 0) + (failingOnline ? 1 : 0);
   final int nextAttemptAt;
   if (!current.owesServers) {
     nextAttemptAt = attempt.startedAt;
@@ -129,6 +140,7 @@ QueuedUpload recordAttempt(
     attempts: tried ? current.attempts + 1 : null,
     onlineFailures: onlineFailures,
     failingSince: failingSince,
+    failingAttempts: failingAttempts,
     clearFailingSince: failingSince == null,
     firstAttemptAt: tried
         ? (current.firstAttemptAt ?? attempt.startedAt)
@@ -149,6 +161,7 @@ QueuedUpload recordAttempt(
   if (current.pendingServerSet == null &&
       failingOnline &&
       giveUpAfter != null &&
+      failingAttempts >= _minFailures &&
       now - failingSince! >= giveUpAfter.inMilliseconds) {
     return _cutOff(
       recorded,

@@ -18,7 +18,7 @@ The other renames and API changes:
  - The shim pinned under `blossom_upload_queue_shim:<name>`, the name of its store. Pass `pinHolder: 'blossom_upload_queue_shim:blob_uploads'`, or your `storeName` in place of `blob_uploads`, so the queue releases the pins of the records the shim queued.
  - `sync(concurrency:)` is `maxConcurrentUploads` on the constructor, 4 by default, which caps every attempt, not only those of `sync`.
  - The shim kept settled records until removed. The queue removes them 30 days after they settled: pass `removeSettledAfter: null` to keep them.
- - The shim retried every failure forever, a signature the signer turned down included. The queue settles a record once its signer turns the signature down, and gives up on a server that failed for `giveUpAfter` while online, 7 days by default: pass `giveUpAfter: null` to keep retrying.
+ - The shim retried every failure forever, a signature the signer turned down included. The queue settles a record once its signer turns the signature down, and gives up on a server that failed for `giveUpAfter` and at least 12 times while online, 7 days by default: pass `giveUpAfter: null` to keep retrying.
  - `watchPending` takes no `pubkey`: filter on `QueuedUpload.account`.
  - `UrlSet` comes from `dostr_url_set`, which this package does not re-export.
  - `QueuedUpload.servers`, `ackedServers`, `forcedServers` and the keys of `lastErrors` and `rejectedServers` are `BlossomServerUrl`s.

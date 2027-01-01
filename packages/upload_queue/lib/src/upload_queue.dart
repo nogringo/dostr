@@ -60,7 +60,7 @@ class _Lookup {
 ///    refused it for good, with an HTTP 413 or 415, a 409 to `PUT /<sha256>`,
 ///    or by storing another blob in its place. It stops on its own when the
 ///    signer of the record's account turns the signature down, and after
-///    `giveUpAfter` of failures while online, or without the blob in the
+///    `giveUpAfter` and 12 failures while online, or without the blob in the
 ///    cache.
 ///  - Settled records are removed `removeSettledAfter` after they settled,
 ///    30 days by default. Null keeps them for `reupload` until `remove`,
@@ -75,7 +75,8 @@ class _Lookup {
 ///    where the server takes it, else BUD-02 `PUT /upload`, or with
 ///    `mirrorMinSize` BUD-13 `POST /<sha256>` and BUD-04 `PUT /mirror`,
 ///    authorized by a kind 24242 event. One event covers up to 32 blobs of
-///    an account, and the attempts of their records reuse it for 12 hours.
+///    an account with the same servers, and the attempts of their records
+///    reuse it for 12 hours.
 ///  - The signature has no timeout: a remote signer may wait on its user.
 ///    Nor has the upload, since a slow link may take hours: it ends when it
 ///    makes no progress for `stallTimeout`, when the network fails it, when
@@ -134,8 +135,8 @@ class UploadQueue {
   /// signed by `accounts.getAccount(account)`, whoever is logged in. Without
   /// it, queuing under an account throws a [StateError]. A record whose
   /// account is missing or cannot sign waits untouched until it can. One
-  /// signature covers up to 32 blobs of an account, so the records of an
-  /// account attempted together ask its signer once. A record whose signer
+  /// signature covers up to 32 blobs of an account with the same servers, so
+  /// such records attempted together ask its signer once. A record whose signer
   /// turns the signature down, or whose request the app cancels, settles as
   /// [QueuedUploadStatus.rejected], so that the signer is not asked again.
   /// [signerFactory] makes the throwaway key each attempt of a record queued
@@ -187,15 +188,17 @@ class UploadQueue {
   /// Blobs of at least [mirrorMinSize] bytes leave the device once: the
   /// servers that do not hold them yet are asked to mirror them from those
   /// that do (BUD-13 `POST /<sha256>`, else BUD-04 `PUT /mirror`), after an
-  /// upload to the first of them when none does. A server added while the blob
-  /// goes up to another waits for it, to mirror it. A server that cannot
-  /// mirror a blob, or does not answer within [stallTimeout], gets the
-  /// upload. Null, the default, uploads every blob to each server.
+  /// upload to the first of them ready for it when none does. A server added
+  /// while the blob goes up to another waits for it, to mirror it. A server
+  /// that cannot mirror a blob, or does not answer within [stallTimeout], gets
+  /// the upload. Null, the default, uploads every blob to each server.
   ///
   /// [giveUpAfter] stops sending a blob to the servers it still owes once an
   /// attempt known to run online fails them that long after the first one
-  /// that did, 7 days by default, so that its pin is released. The record
-  /// settles as [QueuedUploadStatus.rejected]. Null retries forever.
+  /// that did, 7 days by default, so that its pin is released. It takes 12
+  /// such attempts at least, since that time also passes while the app is
+  /// closed or the device offline. The record settles as
+  /// [QueuedUploadStatus.rejected]. Null retries forever.
   ///
   /// [removeSettledAfter] removes each record once it settled longer ago, as
   /// [removeSettled] does, at each tick: 30 days by default. Null keeps the

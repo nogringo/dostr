@@ -52,6 +52,9 @@ class FakeBlossom {
   /// Awaited before a `PUT /upload` to that server is answered.
   Future<void> Function(String server)? beforeUpload;
 
+  /// Awaited before an `OPTIONS /<sha256>` to that server is answered.
+  Future<void> Function(String server)? beforeOptions;
+
   /// Awaited before a `HEAD /upload` to that server is answered.
   Future<void> Function(String server)? beforeCheck;
 
@@ -96,6 +99,7 @@ class FakeBlossom {
     final server = request.url.origin;
     if (request.method == 'OPTIONS') {
       options.add(request);
+      await beforeOptions?.call(server);
       return optionsResponders[server]?.call() ?? http.Response('', 404);
     }
     if (request.method == 'POST' || request.url.path == '/mirror') {

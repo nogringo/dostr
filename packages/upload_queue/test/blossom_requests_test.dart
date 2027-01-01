@@ -348,6 +348,123 @@ void main() {
     });
   });
 
+  group('records with different servers', () {
+    List<String> tagsOf(FakeAttempt call, String name) => [
+      for (final tag in call.authorization['tags'] as List)
+        if (tag[0] == name) tag[1] as String,
+    ];
+
+    test('share no authorization', () async {
+      fake.ackAll([_a, _b]);
+      final queue = queueWith();
+      final [onB, onBoth] = await putBlobs(cache, 2);
+
+      for (final (hash, servers) in [
+        (sha, [_a]),
+        (onB, [_b]),
+        (onBoth, [_a, _b]),
+      ]) {
+        await queue.enqueue(
+          hash,
+          serverSet: UrlSet.explicit(servers),
+          account: alice,
+        );
+      }
+      expect((await queue.sync()).delivered, hasLength(3));
+
+      expect(accounts.signers[alice]!.signatures, 3);
+      for (final call in fake.calls) {
+        expect(tagsOf(call, 'x'), [call.sha256]);
+        expect(tagsOf(call, 'server'), [
+          for (final server in call.servers) Uri.parse(server).host,
+        ], reason: 'no server learns of one that gets another blob');
+      }
+
+      await queue.dispose();
+    });
+
+    test('share none on two ports of one host either', () async {
+      const first = 'https://a:1', second = 'https://a:2';
+      fake.ackAll([first, second]);
+      final queue = queueWith();
+      final [other] = await putBlobs(cache, 1);
+
+      for (final hash in [sha, other]) {
+        await queue.enqueue(
+          hash,
+          serverSet: const UrlSet.explicit([first]),
+          account: alice,
+        );
+      }
+      await queue.sync();
+      await queue.reupload(sha, account: alice, server: second);
+      await queue.sync();
+
+      expect(fake.calls.last.servers, [second]);
+      expect(tagsOf(fake.calls.last, 'x'), [sha]);
+
+      await queue.dispose();
+    });
+
+    test('a server that took the blob already sets none apart', () async {
+      fake
+        ..ackAll([_a])
+        ..fail(_b);
+      var now = 1700000000000;
+      final queue = queueWith(now: () => now);
+      final [other] = await putBlobs(cache, 1);
+      const both = UrlSet.explicit([_a, _b]);
+
+      await queue.enqueue(sha, serverSet: both, account: alice);
+      await queue.sync();
+      now += const Duration(hours: 12).inMilliseconds;
+      await queue.enqueue(other, serverSet: both, account: alice);
+      await queue.sync();
+
+      expect(accounts.signers[alice]!.signatures, 2);
+      expect(tagsOf(fake.calls.last, 'x'), unorderedEquals([sha, other]));
+
+      await queue.dispose();
+    });
+  });
+
+  group('a server that answers nothing', () {
+    late Completer<void> silence;
+
+    setUp(() {
+      silence = Completer();
+      fake.ackAll([_a, _b]);
+    });
+
+    Future<void> silent(String server) =>
+        server == _a ? silence.future : Future.value();
+
+    Future<void> expectOnlyAWaits() async {
+      final queue = queueWith();
+      await queue.upload(sha, serverSet: const UrlSet.explicit([_a, _b]));
+      await waitFor(queue, sha, (r) => r.ackedServers.contains(_b));
+      expect([for (final u in fake.uploads) u.url.origin], [_b]);
+
+      silence.complete();
+      await waitFor(
+        queue,
+        sha,
+        (r) => r.status == QueuedUploadStatus.delivered,
+      );
+      await queue.dispose();
+    }
+
+    test('to OPTIONS holds back no other', () async {
+      fake.beforeOptions = silent;
+      await expectOnlyAWaits();
+    });
+
+    test('to the BUD-06 check holds back no other', () async {
+      fake.beforeCheck = silent;
+      await expectOnlyAWaits();
+    });
+  });
+
   group('endpoints', () {
     List<String> uploadPaths() => [for (final r in fake.uploads) r.url.path];
 

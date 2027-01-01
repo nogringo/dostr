@@ -152,6 +152,7 @@ void main() {
           attempts: 3,
           onlineFailures: 2,
           failingSince: 15,
+          failingAttempts: 2,
           firstAttemptAt: 10,
           lastAttemptAt: 20,
           nextAttemptAt: 30,
@@ -174,6 +175,7 @@ void main() {
     expect(restored.attempts, 3);
     expect(restored.onlineFailures, 2);
     expect(restored.failingSince, 15);
+    expect(restored.failingAttempts, 2);
     expect(restored.firstAttemptAt, 10);
     expect(restored.lastAttemptAt, 20);
     expect(restored.nextAttemptAt, 30);

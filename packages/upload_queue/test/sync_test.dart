@@ -765,6 +765,13 @@ void main() {
   group('giving up', () {
     const week = Duration(days: 7);
 
+    /// Has every pending record fail [times] more.
+    Future<void> failMore(UploadQueue queue, int times) async {
+      for (var i = 0; i < times; i++) {
+        expect((await queue.sync()).failed, hasLength(1));
+      }
+    }
+
     test('a server failing online for giveUpAfter is cut off', () async {
       var clock = 1700000000000;
       fake
@@ -777,7 +784,7 @@ void main() {
       expect((await queue.get(sha))!.failingSince, clock);
 
       clock += week.inMilliseconds - 1;
-      expect((await queue.sync()).failed, hasLength(1));
+      await failMore(queue, 11);
 
       clock += 1;
       final report = await queue.sync();
@@ -795,6 +802,26 @@ void main() {
       await queue.dispose();
     });
 
+    test('a server that failed fewer than 12 times is kept', () async {
+      var clock = 1700000000000;
+      fake.answer('https://a', 503);
+      var queue = queueWith(now: () => clock);
+
+      await queue.enqueue(sha, serverSet: _a);
+      await queue.sync();
+      await queue.dispose();
+
+      clock += const Duration(days: 30).inMilliseconds;
+      queue = queueWith(now: () => clock);
+      await failMore(queue, 10);
+      expect((await queue.get(sha))!.failingAttempts, 11);
+      expect(await pinsOf(cache, sha), {holder});
+
+      expect((await queue.sync()).rejected, hasLength(1));
+
+      await queue.dispose();
+    });
+
     test('a push failing online for giveUpAfter keeps its ack', () async {
       var clock = 1700000000000;
       fake.ackAll(['https://a']);
@@ -804,7 +831,7 @@ void main() {
       await queue.sync();
       fake.answer('https://a', 402);
       await queue.reupload(sha);
-      await queue.sync();
+      await failMore(queue, 11);
 
       clock += week.inMilliseconds;
       await queue.sync();
@@ -825,7 +852,7 @@ void main() {
 
       await queue.enqueue(sha, serverSet: _a);
       await cache.delete(sha);
-      await queue.sync();
+      await failMore(queue, 11);
       expect((await queue.get(sha))!.failingSince, clock);
 
       clock += week.inMilliseconds;
@@ -844,13 +871,14 @@ void main() {
       final queue = queueWith(now: () => clock);
 
       await queue.enqueue(sha, serverSet: _a);
-      await queue.sync();
+      await failMore(queue, 12);
       clock += const Duration(days: 30).inMilliseconds;
-      await queue.sync();
+      await failMore(queue, 1);
 
       final record = (await queue.get(sha))!;
       expect(record.status, QueuedUploadStatus.pending);
       expect(record.failingSince, isNull);
+      expect(record.failingAttempts, 0);
 
       await queue.dispose();
     });
@@ -863,7 +891,7 @@ void main() {
       final queue = queueWith(now: () => clock);
 
       await queue.enqueue(sha, serverSet: _ab);
-      await queue.sync();
+      await failMore(queue, 11);
       clock += week.inMilliseconds;
       expect((await queue.sync()).rejected, hasLength(1));
 
@@ -872,6 +900,7 @@ void main() {
       expect(reopened.status, QueuedUploadStatus.pending);
       expect(reopened.rejectedServers, isEmpty);
       expect(reopened.failingSince, isNull);
+      expect(reopened.failingAttempts, 0);
       expect(await pinsOf(cache, sha), {holder});
 
       final report = await queue.sync();
@@ -886,13 +915,15 @@ void main() {
       final queue = queueWith(now: () => clock);
 
       await queue.enqueue(sha, serverSet: _a);
-      await queue.sync();
+      await failMore(queue, 5);
       clock -= const Duration(days: 1).inMilliseconds;
       await queue.sync();
-      expect((await queue.get(sha))!.failingSince, clock);
+      final restarted = (await queue.get(sha))!;
+      expect(restarted.failingSince, clock);
+      expect(restarted.failingAttempts, 1);
 
       clock += week.inMilliseconds - 1;
-      expect((await queue.sync()).failed, hasLength(1));
+      await failMore(queue, 11);
       clock += 1;
       expect((await queue.sync()).rejected, hasLength(1));
 
@@ -905,7 +936,7 @@ void main() {
       final queue = queueWith(giveUpAfter: null, now: () => clock);
 
       await queue.enqueue(sha, serverSet: _a);
-      await queue.sync();
+      await failMore(queue, 12);
       clock += const Duration(days: 3650).inMilliseconds;
       expect((await queue.sync()).failed, hasLength(1));
 
