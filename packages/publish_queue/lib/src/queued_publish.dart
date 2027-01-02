@@ -348,11 +348,11 @@ extension QueuedPublishInternals on QueuedPublish {
 
   /// Those of [relaysToSend] no attempt has concluded on yet, which no backoff
   /// holds back.
-  Iterable<RelayUrl> get untriedRelays => relaysToSend.where(
-    (relay) =>
-        !lastErrors.containsKey(relay) ||
-        (forcedRelays?.contains(relay) ?? false),
-  );
+  Set<RelayUrl> get untriedRelays => {
+    ...?forcedRelays,
+    for (final relay in relaysToSend)
+      if (!lastErrors.containsKey(relay)) relay,
+  };
 
   /// Returns a copy of this record with the given fields replaced.
   ///

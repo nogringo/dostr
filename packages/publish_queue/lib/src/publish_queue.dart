@@ -679,7 +679,8 @@ class PublishQueue {
     }
     for (final record in due.toAttempt) {
       if (_disposed) return;
-      _background(_attempt(record.key));
+      final isDue = waitOver(record.nextAttemptAt, now, _longestWait);
+      _background(_attempt(record.key, onlyUntried: !isDue));
     }
     if (!_connectivity.knownOffline) _probeCutOff(now);
   }
@@ -743,37 +744,45 @@ class PublishQueue {
 
   /// Sends the record at [key] to the relays it is owed and those `republish`
   /// forced, save those in flight. [requested] when a call asked for it, see
-  /// [_request].
-  Future<void> _attempt(String key, {bool requested = false}) =>
-      _exclusively(key, (prepared) async {
-        final stored = await _store.get(key);
-        if (stored == null ||
-            !stored.toAttempt ||
-            await _expireIfDue(stored) ||
-            await _leftToNewerVersions(stored, knownRelaysOnly: true)) {
-          return;
-        }
-        // No await from this read until the relays are in flight, or an
-        // attempt that ends meanwhile leaves both out of date.
-        final record = _store.toSend(key);
-        if (record == null) return;
-        if (_requested.remove(key) || requested) {
-          for (final sending in _sending[key] ?? const <Sending>{}) {
-            sending.askedAgain |= sending.isAskedBy(record);
-          }
-        }
-        final inFlight = _inFlight(key);
-        final relays = record.relaysToSend.difference(inFlight);
-        if (relays.isNotEmpty) {
-          await _push(record, relays, prepared: prepared);
-        } else if (inFlight.isNotEmpty) {
-          // Now rather than on return, or a send that ends in between finds
-          // this attempt still preparing and drops its own follow-up.
-          prepared();
-        } else {
-          await _store.update(key, (current) => settle(current, _now()));
-        }
-      });
+  /// [_request]. Only to those never tried yet with [onlyUntried], unless a
+  /// call asks for the record meanwhile.
+  Future<void> _attempt(
+    String key, {
+    bool requested = false,
+    bool onlyUntried = false,
+  }) => _exclusively(key, (prepared) async {
+    final stored = await _store.get(key);
+    if (stored == null ||
+        !stored.toAttempt ||
+        await _expireIfDue(stored) ||
+        await _leftToNewerVersions(stored, knownRelaysOnly: true)) {
+      return;
+    }
+    // No await from this read until the relays are in flight, or an
+    // attempt that ends meanwhile leaves both out of date.
+    final record = _store.toSend(key);
+    if (record == null) return;
+    final isRequested = _requested.remove(key) || requested;
+    if (isRequested) {
+      for (final sending in _sending[key] ?? const <Sending>{}) {
+        sending.askedAgain |= sending.isAskedBy(record);
+      }
+    }
+    final inFlight = _inFlight(key);
+    final toSend = onlyUntried && !isRequested
+        ? record.untriedRelays
+        : record.relaysToSend;
+    final relays = toSend.difference(inFlight);
+    if (relays.isNotEmpty) {
+      await _push(record, relays, prepared: prepared);
+    } else if (inFlight.isNotEmpty) {
+      // Now rather than on return, or a send that ends in between finds
+      // this attempt still preparing and drops its own follow-up.
+      prepared();
+    } else {
+      await _store.update(key, (current) => settle(current, _now()));
+    }
+  });
 
   /// Sends the record at [key] to [relays] alone, relays it cut off, to learn
   /// whether they take the event now. It overlaps an attempt at the record,

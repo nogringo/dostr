@@ -100,16 +100,58 @@ void main() {
     expect(fake.sentTo(_slow), hasLength(1));
   });
 
-  test('a relay whose turn never came gets the event at once after a '
-      'restart', () async {
-    fake.refuse(_fast, message: 'rate-limited: slow down');
-    final [_, second] = await publishAll(2);
-    expect((await record(second)).nextAttemptAt, greaterThan(clock));
-    await queue.dispose();
+  group('after a restart before its turn came', () {
+    late String second;
+    late QueuedPublish failed;
 
-    fake.slow.clear();
-    queue = newQueue()..start();
-    await waitFor(queue, second, (r) => r.ackedRelays.contains(_slow));
+    setUp(() async {
+      fake.refuse(_fast, message: 'rate-limited: slow down');
+      second = (await publishAll(2)).last;
+      failed = await record(second);
+      expect(failed.nextAttemptAt, greaterThan(clock));
+      await queue.dispose();
+
+      fake.slow.clear();
+      queue = newQueue();
+    });
+
+    test('gets the event at once, and no other before its backoff', () async {
+      queue.start();
+      final sent = await waitFor(
+        queue,
+        second,
+        (r) => r.ackedRelays.contains(_slow),
+      );
+      await settle();
+      expect(sent.nextAttemptAt, failed.nextAttemptAt);
+      expect(sent.onlineFailures, 1);
+      expect(fake.sentTo(_fast).where((id) => id == second), hasLength(1));
+
+      fake.ack(_fast);
+      clock = failed.nextAttemptAt;
+      await queue.retryNow();
+      await waitFor(
+        queue,
+        second,
+        (r) => r.status == QueuedPublishStatus.delivered,
+      );
+      expect(fake.sentTo(_slow).where((id) => id == second), hasLength(1));
+    });
+
+    test('goes with the relay that failed when publish asks for the event '
+        'during the scan', () async {
+      fake.ack(_fast);
+      await queue.get(second);
+      final published = queue.publish(makeEvent(seed: 2), relaySet: _both);
+      await queue.retryNow();
+      await published;
+      await waitFor(
+        queue,
+        second,
+        (r) => r.status == QueuedPublishStatus.delivered,
+      );
+      expect(fake.sentTo(_slow).where((id) => id == second), hasLength(1));
+    });
   });
 
   test('the relays that each fail in turn grow the backoff once', () async {
