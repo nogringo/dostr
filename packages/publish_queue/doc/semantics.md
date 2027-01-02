@@ -118,7 +118,11 @@ The queue schedules its retries with the device clock, the only one that survive
 
 ## Order
 
-At most `maxConcurrentPublishes` attempts publish at once, 10 by default, and the others wait their turn, due entries in the order they were queued. An entry given relays while it is being sent takes a second turn for them. So a backlog piled up offline goes out in order, rather than all at once.
+Each relay gets at most `maxConcurrentPublishes` events at once, 10 by default, and the others wait their turn for that relay, due entries in the order they were queued. So a backlog piled up offline goes out in order, rather than all at once, and a slow relay holds back none of the others. There is no cap on all the relays together, which a few slow ones would fill.
+
+An attempt sends an entry at once to its relays with a turn free. Each of the others gets it in an attempt of its own once its turn comes, unless the entry was cancelled, removed, expired or [left to a newer version](#replaceable-and-addressable-events) meanwhile, or the relay found [unreachable](#terminal-failures). A relay that failed is therefore retried after its own backoff, whatever the turns the entry still waits for. The attempts of an entry that fail before its backoff runs out grow it once. If the app closes before a turn comes, the relay gets the event as soon as the queue runs again, even if the backoff of the entry is not over.
+
+A relay that answers leaves its turn to the next entry at once. One that does not keeps it until the attempt ends, which tells whether the device was online, so that the next entries skip the relay if it is unreachable.
 
 ## `retryNow()`
 
@@ -179,7 +183,7 @@ A relay cut off is tried again:
  - **asking for an identity**: every `maxBackoff` after the entry's last attempt, on each entry that cut it off, since the identity depends on the event and its account, unless the queue knows the device is offline. Answering other events does not reopen it.
  - **either way**: right away when `publish` is called again for the entry.
 
-Everything else stays retryable with backoff: other refusals, such as `rate-limited:`, `auth-required:` or `error:` (NIP-01's example is `error: could not connect to the database`), unknown prefixes and messages without a colon, the other failures of an identity (`cannotSign`, `authenticationFailed`, etc.), a connection full of requests (`connectionFull`), and the exceptions a `PublishFn` throws.
+Everything else stays retryable with backoff: other refusals, such as `rate-limited:`, `auth-required:` or `error:` (NIP-01's example is `error: could not connect to the database`), unknown prefixes and messages without a colon, the other failures of an identity (`cannotSign`, `authenticationFailed`, etc.), a connection full of requests (`connectionFull`), and the exceptions a `PublishFn` throws for it.
 
 A relay found unreachable while online waits out its backoff before the queue tries it again, for every event owed to it: the others skip it meanwhile and take its count. So a dead relay is tried once a round rather than once per event, and a new event owed to it is cut off without trying it once that count is reached.
 

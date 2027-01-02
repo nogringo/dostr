@@ -12,15 +12,14 @@ final class Attempt {
   /// `PublishQueue.republish` queued since.
   final Map<RelayUrl, int> pushes;
 
-  /// The relays the record still owed when the attempt started, save those
-  /// another attempt was sending it to.
+  /// The relays of the attempt the record owed when it started, those
+  /// [waiting] included.
   final List<RelayUrl> owed;
 
   /// The owed relays left out while they wait out their backoff.
   final Map<RelayUrl, UnreachableRelay> waiting;
 
-  /// The relays the event was sent to: those `PublishQueue.republish` forced
-  /// and the owed relays not [waiting].
+  /// The relays the event was sent to.
   final List<RelayUrl> sent;
 
   final Map<RelayUrl, RelayPublishOutcome> outcomes;
@@ -29,8 +28,8 @@ final class Attempt {
   /// across every event, for those it was.
   final Map<RelayUrl, int> unreachableRounds;
 
-  /// What the `PublishFn` threw, if it did.
-  final String? publishError;
+  /// What the `PublishFn` threw for the relays it did.
+  final Map<RelayUrl, String> publishErrors;
 
   /// Whether the device was offline during the attempt, as far as the queue
   /// knows.
@@ -45,7 +44,7 @@ final class Attempt {
     required this.sent,
     required this.outcomes,
     required this.unreachableRounds,
-    required this.publishError,
+    required this.publishErrors,
     required this.offline,
     required this.startedAt,
   });
@@ -54,12 +53,15 @@ final class Attempt {
 /// [current] once [attempt] is recorded: what each relay did, the relays cut
 /// off after [maxUnreachableRounds] rounds unreachable or attempts asking for
 /// an identity, the status, and when to try again. Another attempt at the
-/// record may be in flight, or recorded since this one started: they share no
-/// relay they sent to, and this one only answers for its own.
+/// record may be in flight, or recorded since this one started, and relays may
+/// wait for a publish slot: this one does not answer for these relays,
+/// [elsewhere]. The backoff grows once for the attempts that fail before it
+/// runs out, or an event whose relays each got their turn would wait longer.
 QueuedPublish recordAttempt(
   QueuedPublish current,
   Attempt attempt, {
   required int now,
+  required Set<RelayUrl> elsewhere,
   required int maxUnreachableRounds,
   required Duration initialBackoff,
   required Duration Function(int failures) backoff,
@@ -103,7 +105,7 @@ QueuedPublish recordAttempt(
       }
     } else if (!wasAcked && !wasTerminal) {
       // A relay that acked once keeps its ack through a later failure.
-      final error = retryableError(outcome, attempt.publishError);
+      final error = retryableError(outcome, attempt.publishErrors[relay]);
       if (asksForIdentity(outcome)) {
         unreachableRounds.remove(relay);
         final refusals = (identityRefusals[relay] ?? 0) + 1;
@@ -145,7 +147,8 @@ QueuedPublish recordAttempt(
       !acked.contains(relay) && !terminalErrors.containsKey(relay);
   final retried = attempt.sent.any(attempt.owed.contains);
   final leftOwed = retried && attempt.owed.any(unsettled);
-  final onlineFailures = leftOwed && !attempt.offline
+  final newRound = attempt.startedAt >= current.nextAttemptAt;
+  final onlineFailures = leftOwed && !attempt.offline && newRound
       ? current.onlineFailures + 1
       : current.onlineFailures;
   final int? nextAttemptAt;
@@ -154,9 +157,10 @@ QueuedPublish recordAttempt(
   } else if (leftOwed) {
     final delay = attempt.offline ? initialBackoff : backoff(onlineFailures);
     nextAttemptAt = now + delay.inMilliseconds;
-  } else if (current.relays
-      .where(unsettled)
-      .every(attempt.waiting.containsKey)) {
+  } else if (attempt.waiting.isNotEmpty &&
+      current.relays
+          .where((relay) => unsettled(relay) && !elsewhere.contains(relay))
+          .every(attempt.waiting.containsKey)) {
     nextAttemptAt = attempt.waiting.values.map((w) => w.retryAt).reduce(min);
   } else {
     nextAttemptAt = null;

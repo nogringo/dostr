@@ -62,7 +62,7 @@ void main() {
     final record = (await queue.get(event.id))!;
     expect(record.ackedRelays, ['wss://back']);
     expect(record.terminalErrors.keys, ['wss://gone']);
-    expect(fake.calls, hasLength(2));
+    expect(record.attempts, 2);
 
     await queue.dispose();
   });
@@ -85,7 +85,7 @@ void main() {
     await tickAfterMaxBackoff(queue);
     final record = (await queue.get(event.id))!;
     expect(record.ackedRelays, ['wss://members']);
-    expect(fake.calls, hasLength(2));
+    expect(record.attempts, 2);
 
     await queue.dispose();
   });

@@ -39,7 +39,8 @@ void main() {
       );
       expect(delivered.ackedRelays, unorderedEquals(['wss://a', 'wss://b']));
       expect(delivered.lastErrors, isEmpty);
-      expect(fake.calls.length, 1);
+      expect(delivered.attempts, 1);
+      expect(fake.relaysCalled, ['wss://a', 'wss://b']);
 
       await queue.dispose();
     },
@@ -218,6 +219,7 @@ void main() {
         'wss://no-response',
         'wss://transport',
       ]);
+      fake.calls.clear();
       await queue.retryNow();
       await waitFor(
         queue,
@@ -225,7 +227,7 @@ void main() {
         (r) => r.status == QueuedPublishStatus.delivered,
       );
       expect(
-        fake.calls.last.relays,
+        fake.relaysCalled,
         unorderedEquals([
           'wss://rate',
           'wss://error',
@@ -523,6 +525,7 @@ void main() {
       // Simulate one relay being momentarily unreachable during the republish.
       // The historical ack must not be invalidated by this transient failure.
       fake.responders.clear();
+      fake.calls.clear();
       fake.ackAll(['wss://a']);
       fake.fail('wss://b', detail: 'temporary glitch');
 
@@ -550,7 +553,7 @@ void main() {
         reason: 'transient failures on already-acked relays are not surfaced',
       );
       // The force-push targeted ALL relays this time, not just remaining.
-      expect(fake.calls.last.relays, unorderedEquals(['wss://a', 'wss://b']));
+      expect(fake.relaysCalled, unorderedEquals(['wss://a', 'wss://b']));
 
       await queue.dispose();
     },
@@ -620,14 +623,16 @@ void main() {
       );
       await waitFor(queue, event.id, (r) => r.attempts >= 1);
 
-      fake.ack('wss://a');
+      fake
+        ..ack('wss://a')
+        ..calls.clear();
       await queue.republish(event.id, relay: 'wss://b');
       await waitFor(
         queue,
         event.id,
         (r) => r.status == QueuedPublishStatus.delivered,
       );
-      expect(fake.calls.last.relays, ['wss://b', 'wss://a']);
+      expect(fake.relaysCalled, ['wss://b', 'wss://a']);
 
       await queue.dispose();
     },

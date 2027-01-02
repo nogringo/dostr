@@ -21,6 +21,9 @@ import 'unreachable_relays.dart';
 /// `RelayPublishes.publish` of dostr_core does. [account] is the account the
 /// event was queued under, see [PublishQueue.publish].
 ///
+/// The queue calls it once per relay, so that a slow one holds back none of
+/// the others: [relays] holds a single one.
+///
 /// It must complete: `RelayPublishes.publish` does once its timeout runs out.
 /// A relay missing from the result counts as one that did not answer.
 typedef PublishFn =
@@ -61,7 +64,7 @@ class PublishQueue {
   final int Function() _now;
   final Stream<bool>? _onlineSignal;
   final bool _pauseWhileOffline;
-  final PublishSlots _publishSlots;
+  final PublishSlots _slots;
   final void Function(Object error, StackTrace stackTrace)? _onError;
   late final UnreachableRelays _unreachable = UnreachableRelays(_longestWait);
   final Connectivity _connectivity = Connectivity();
@@ -76,8 +79,7 @@ class PublishQueue {
   /// The relay sets being resolved, with the key of their record.
   final Set<(String, UrlSet)> _resolving = {};
 
-  /// Keys of the records an attempt is preparing to send: it waits for a
-  /// publish slot, or picks their relays.
+  /// Keys of the records an attempt is picking the relays of.
   final Set<String> _preparing = {};
 
   /// Keys asked for an attempt while one was preparing.
@@ -85,6 +87,9 @@ class PublishQueue {
 
   /// What is being sent of each record, by key.
   final Map<String, Set<Sending>> _sending = {};
+
+  /// The relays each record waits for a publish slot of, by key.
+  final Map<String, Set<RelayUrl>> _inLine = {};
 
   /// Numbers the pushes of [republish], see [QueuedPublishInternals.pushes].
   int _lastPush = 0;
@@ -121,7 +126,7 @@ class PublishQueue {
        _removeSettledAfter = removeSettledAfter,
        _onlineSignal = onlineSignal,
        _pauseWhileOffline = pauseWhileOffline,
-       _publishSlots = PublishSlots(maxConcurrentPublishes),
+       _slots = PublishSlots(maxConcurrentPublishes),
        _probes = CutOffProbes(maxBackoff),
        _onError = onError,
        _random = random ?? Random(),
@@ -174,9 +179,10 @@ class PublishQueue {
   /// it meanwhile and take its count of unreachable rounds. So a dead relay
   /// is tried once a round, not once per event.
   ///
-  /// [maxConcurrentPublishes] caps the attempts publishing at once. The others
-  /// wait their turn, due entries in the order they were queued, so a backlog
-  /// piled up offline goes out in order rather than all at once.
+  /// [maxConcurrentPublishes] caps the events sent to each relay at once. The
+  /// others wait their turn for that relay, due entries in the order they were
+  /// queued, so a backlog piled up offline goes out in order rather than all at
+  /// once, and a slow relay holds back none of the others.
   ///
   /// [removeSettledAfter] removes each record once it settled longer ago, as
   /// [removeSettled] does, at each tick: 30 days by default. Null keeps the
@@ -228,8 +234,8 @@ class PublishQueue {
          now: now,
        );
 
-  /// A queue that publishes through [relayManager], each attempt waiting
-  /// [publishTimeout] for the relays, NIP-42 authentication aside.
+  /// A queue that publishes through [relayManager], each relay given
+  /// [publishTimeout] to answer, NIP-42 authentication aside.
   ///
   /// [authPolicyOf] gives the `AuthPolicy` of each publish from the event and
   /// the account it was queued under; null publishes as dostr_core does by
@@ -662,14 +668,17 @@ class PublishQueue {
 
   Future<void> _attemptDue() async {
     final now = _now();
-    final due = await _store.findDue(now: now, longestWait: _longestWait);
+    final due = await _store.findDue(
+      now: now,
+      longestWait: _longestWait,
+      inFlight: _inFlight,
+    );
     for (final record in due.toResolve) {
       if (_disposed) return;
       _background(_resolve(record.key));
     }
     for (final record in due.toAttempt) {
       if (_disposed) return;
-      if (_isAttempted(record.key)) continue;
       _background(_attempt(record.key));
     }
     if (!_connectivity.knownOffline) _probeCutOff(now);
@@ -703,11 +712,13 @@ class PublishQueue {
     }
   }
 
-  /// Whether an attempt at the record at [key] is under way, tries of the
-  /// relays it cut off aside: they leave its backoff alone.
-  bool _isAttempted(String key) =>
-      _preparing.contains(key) ||
-      (_sending[key]?.any((sending) => !sending.isProbe) ?? false);
+  /// The relays the record at [key] is being sent to or waits for a publish
+  /// slot of, those of [except] aside.
+  Set<RelayUrl> _inFlight(String key, {Sending? except}) => {
+    for (final sending in _sending[key] ?? const <Sending>{})
+      if (!identical(sending, except)) ...sending.relays,
+    ...?_inLine[key],
+  };
 
   /// Attempts the record at [key] now, or once the attempt preparing to send
   /// it has picked its relays. With [askAgain], a relay it is being sent to is
@@ -720,38 +731,66 @@ class PublishQueue {
     }
   }
 
-  void _background(Future<void> work) =>
-      unawaited(work.then((_) {}, onError: _onError));
+  void _background(Future<void> work) => unawaited(_reported(work));
+
+  /// [work], its error given to [_onError] if there is one.
+  Future<void> _reported(Future<void> work) =>
+      work.then((_) {}, onError: _onError);
 
   /// [future], or null once the queue is disposed.
   Future<T?> _untilDisposed<T extends Object>(Future<T> future) =>
       Future.any([future, _disposal.future.then((_) => null)]);
 
   /// Sends the record at [key] to the relays it is owed and those `republish`
-  /// forced, save those it is being sent to. [requested] when a call asked for
-  /// it, see [_request].
+  /// forced, save those in flight. [requested] when a call asked for it, see
+  /// [_request].
   Future<void> _attempt(String key, {bool requested = false}) =>
       _exclusively(key, (prepared) async {
-        final record = await _store.get(key);
-        if (record == null ||
-            !record.toAttempt ||
-            await _expireIfDue(record) ||
-            await _leftToNewerVersions(record, knownRelaysOnly: true)) {
+        final stored = await _store.get(key);
+        if (stored == null ||
+            !stored.toAttempt ||
+            await _expireIfDue(stored) ||
+            await _leftToNewerVersions(stored, knownRelaysOnly: true)) {
           return;
         }
-        await _withSlot(() => _push(key, prepared, requested: requested));
+        // No await from this read until the relays are in flight, or an
+        // attempt that ends meanwhile leaves both out of date.
+        final record = _store.toSend(key);
+        if (record == null) return;
+        if (_requested.remove(key) || requested) {
+          for (final sending in _sending[key] ?? const <Sending>{}) {
+            sending.askedAgain |= sending.isAskedBy(record);
+          }
+        }
+        final inFlight = _inFlight(key);
+        final relays = record.relaysToSend.difference(inFlight);
+        if (relays.isNotEmpty) {
+          await _push(record, relays, prepared: prepared);
+        } else if (inFlight.isNotEmpty) {
+          // Now rather than on return, or a send that ends in between finds
+          // this attempt still preparing and drops its own follow-up.
+          prepared();
+        } else {
+          await _store.update(key, (current) => settle(current, _now()));
+        }
       });
 
   /// Sends the record at [key] to [relays] alone, relays it cut off, to learn
   /// whether they take the event now. It overlaps an attempt at the record,
   /// which owes it to none of them.
-  Future<void> _probe(String key, List<RelayUrl> relays) =>
-      _tracked(() => _withSlot(() => _push(key, () {}, probe: relays)));
+  Future<void> _probe(String key, List<RelayUrl> relays) => _tracked(() async {
+    final stored = await _store.get(key);
+    if (stored == null || await _expireIfDue(stored)) return;
+    final record = _store.toSend(key) ?? stored;
+    final cutOff = cutOffRelays(
+      record,
+    ).toSet().intersection(relays.toSet()).difference(_inFlight(key));
+    if (cutOff.isNotEmpty) await _push(record, cutOff, isProbe: true);
+  });
 
   /// Runs [work] on the record at [key], unless other work on it is still
   /// preparing. [work] calls `prepared` once the relays it sends to are in
-  /// [_sending], which lets the next one in, and runs a [_request] made
-  /// meanwhile.
+  /// flight, which lets the next one in, and runs a [_request] made meanwhile.
   Future<void> _exclusively(
     String key,
     Future<void> Function(void Function() prepared) work,
@@ -786,18 +825,6 @@ class PublishQueue {
     }
   }
 
-  /// Runs [work] once a publish slot is free, unless the queue is disposed
-  /// first.
-  Future<void> _withSlot(Future<void> Function() work) async {
-    final release = await _untilDisposed(_publishSlots.acquire());
-    if (release == null) return;
-    try {
-      await work();
-    } finally {
-      release();
-    }
-  }
-
   /// Whether the event of [record] is past its NIP-40 expiration, in which
   /// case the record is settled without sending it.
   Future<bool> _expireIfDue(QueuedPublish record) async {
@@ -826,161 +853,196 @@ class PublishQueue {
     }
   }
 
-  /// Pushes the record at [key] to the relays it is owed and to those
-  /// `republish` forced, or to [probe] alone, relays it cut off. The relays it
-  /// is being sent to are left out, and asked again after that when
-  /// [requested]. Calls [prepared] once its own are in [_sending].
+  /// Sends [record] to [relays], none of them in flight: at once, in a single
+  /// attempt, to those with a publish slot free, and to each other one in an
+  /// attempt of its own once its turn comes. Calls [prepared] once they are all
+  /// in flight.
   Future<void> _push(
-    String key,
-    void Function() prepared, {
-    bool requested = false,
-    List<RelayUrl>? probe,
+    QueuedPublish record,
+    Set<RelayUrl> relays, {
+    bool isProbe = false,
+    void Function()? prepared,
   }) async {
-    final stored = await _store.get(key);
-    if (stored == null || await _expireIfDue(stored)) return;
-    // No await from this read until the relays are in _sending, or an attempt
-    // that ends meanwhile leaves both out of date.
-    final record = probe == null ? _store.toSend(key) : stored;
-    if (record == null) return;
-
-    final others = _sending[key] ?? const <Sending>{};
-    final inFlight = {for (final other in others) ...other.relays};
-    final probed = <RelayUrl>[];
-    final forced = <RelayUrl>[];
-    final owed = <RelayUrl>[];
-    if (probe != null) {
-      probed.addAll(
-        cutOffRelays(record).where(probe.toSet().difference(inFlight).contains),
-      );
-      if (probed.isEmpty) return;
-    } else {
-      final forcedNow = record.forcedRelays ?? const <RelayUrl>[];
-      final owedNow = record.status == QueuedPublishStatus.pending
-          ? record.remainingRelays
-          : const <RelayUrl>[];
-      forced.addAll(forcedNow.where((relay) => !inFlight.contains(relay)));
-      owed.addAll(owedNow.where((relay) => !inFlight.contains(relay)));
-      if (_requested.remove(key) || requested) {
-        for (final other in others) {
-          other.askedAgain |=
-              owedNow.any(other.relays.contains) ||
-              forcedNow.any(
-                (relay) =>
-                    other.relays.contains(relay) &&
-                    other.pushes[relay] != record.pushes[relay],
-              );
-        }
+    if (_disposed) return;
+    final slots = <RelayUrl, void Function()>{};
+    final waiting = <RelayUrl, UnreachableRelay>{};
+    final inLine = <RelayUrl>[];
+    for (final relay in relays) {
+      final wait = isProbe ? null : _unreachableWait(record, relay);
+      if (wait != null) {
+        waiting[relay] = wait;
+      } else if (_slots.tryAcquire(relay) case final release?) {
+        slots[relay] = release;
+      } else {
+        inLine.add(relay);
       }
     }
+    if (inLine.isNotEmpty) (_inLine[record.key] ??= {}).addAll(inLine);
+    final attempts = [
+      if (slots.isNotEmpty || waiting.isNotEmpty)
+        _send(
+          Sending(record, slots: slots, waiting: waiting, isProbe: isProbe),
+        ),
+      for (final relay in inLine)
+        _pushInTurn(record.key, relay, isProbe: isProbe),
+    ];
+    prepared?.call();
+    await Future.wait(attempts.map(_reported));
+  }
 
-    final startedAt = _now();
-    final waiting = <RelayUrl, UnreachableRelay>{
-      for (final relay in owed)
-        if (!forced.contains(relay))
-          relay: ?_unreachable.waiting(relay, startedAt),
-    };
-    final sent = {
-      ...probed,
-      ...forced,
-      for (final relay in owed)
-        if (!waiting.containsKey(relay)) relay,
-    };
-    if (sent.isEmpty && inFlight.isNotEmpty) {
-      // Now rather than on return, or a send that ends in between finds this
-      // attempt still preparing and drops its own follow-up.
-      prepared();
-      return;
-    }
-    if (sent.isEmpty && waiting.isEmpty) {
-      await _store.update(key, (current) => settle(current, _now()));
-      return;
+  /// Sends the record at [key] to [relay] once a publish slot of it is free,
+  /// unless the record no longer asks for it by then.
+  Future<void> _pushInTurn(
+    String key,
+    RelayUrl relay, {
+    required bool isProbe,
+  }) async {
+    final release = await _untilDisposed(_slots.acquire(relay));
+    if (release == null) return;
+    var inLine = true;
+    void leaveLine() {
+      if (!inLine) return;
+      inLine = false;
+      final left = _inLine[key]!..remove(relay);
+      if (left.isEmpty) _inLine.remove(key);
     }
 
-    final sending = Sending(
-      sent,
-      pushes: record.pushes,
-      isProbe: probe != null,
-    );
-    (_sending[key] ??= {}).add(sending);
-    prepared();
     try {
+      final stored = await _store.get(key);
+      if (stored == null || await _expireIfDue(stored)) return;
+      // No await from this read until the relay left the line, or a call made
+      // in between counts on a turn already given up.
+      final record = _store.toSend(key) ?? (isProbe ? stored : null);
+      if (_disposed ||
+          record == null ||
+          !_asksFor(record, relay, isProbe: isProbe)) {
+        return;
+      }
+      leaveLine();
+      final wait = isProbe ? null : _unreachableWait(record, relay);
       await _send(
-        record,
-        sending,
-        probed: probed,
-        owed: owed,
-        waiting: waiting,
-        startedAt: startedAt,
+        Sending(
+          record,
+          slots: {if (wait == null) relay: release},
+          waiting: {relay: ?wait},
+          isProbe: isProbe,
+        ),
       );
     } finally {
+      leaveLine();
+      release();
+    }
+  }
+
+  /// Whether [record] is still to send to [relay], or cut it off if this
+  /// [isProbe].
+  bool _asksFor(
+    QueuedPublish record,
+    RelayUrl relay, {
+    required bool isProbe,
+  }) => record.relaysToSend.contains(relay)
+      ? _store.coverage(record, knownRelaysOnly: true) == Coverage.none
+      : isProbe && cutOffRelays(record).contains(relay);
+
+  /// The wait of [relay] if it was found unreachable. One `republish` forced
+  /// is sent [record] all the same.
+  UnreachableRelay? _unreachableWait(QueuedPublish record, RelayUrl relay) =>
+      record.forcedRelays?.contains(relay) ?? false
+      ? null
+      : _unreachable.waiting(relay, _now());
+
+  /// Makes the attempt [sending], in flight from this call until it is
+  /// recorded.
+  Future<void> _send(Sending sending) async {
+    final key = sending.record.key;
+    (_sending[key] ??= {}).add(sending);
+    try {
+      await _sendAndRecord(sending);
+    } finally {
+      for (final release in sending.slots.values) {
+        release();
+      }
       final left = _sending[key]!..remove(sending);
       if (left.isEmpty) _sending.remove(key);
       if (sending.askedAgain) _background(_attempt(key));
     }
   }
 
-  /// Sends [record] to the relays of [sending] and records what each did,
+  /// Sends the event to the relays of [sending] and records what each did,
   /// then reopens the records cut off on the relays that answered.
-  Future<void> _send(
-    QueuedPublish record,
-    Sending sending, {
-    required List<RelayUrl> probed,
-    required List<RelayUrl> owed,
-    required Map<RelayUrl, UnreachableRelay> waiting,
-    required int startedAt,
-  }) async {
+  ///
+  /// A relay that answers gives its publish slot back at once. One that does
+  /// not keeps it until the attempt tells whether the device was online, so
+  /// that the next record in line for it skips it if it is unreachable.
+  Future<void> _sendAndRecord(Sending sending) async {
+    final Sending(:record, :waiting, :isProbe) = sending;
     final sent = sending.relays.toList(growable: false);
+    final startedAt = _now();
     final startedOnline = _connectivity.signal;
     final answersBefore = _connectivity.answers;
-    var outcomes = const <RelayUrl, RelayPublishOutcome>{};
-    String? publishError;
-    if (sent.isNotEmpty) {
+    final outcomes = <RelayUrl, RelayPublishOutcome>{};
+    final publishErrors = <RelayUrl, String>{};
+    var abandoned = false;
+
+    Future<void> sendTo(RelayUrl relay) async {
       try {
         final result = await _untilDisposed(
-          _publishFn(record.event, sent, account: record.account),
+          _publishFn(record.event, [relay], account: record.account),
         );
-        if (result == null) return;
-        outcomes = {
-          for (final MapEntry(:key, :value) in result.entries)
-            ?RelayUrl.tryParse(key): value,
-        };
+        if (result == null) {
+          abandoned = true;
+          return;
+        }
+        for (final MapEntry(:key, :value) in result.entries) {
+          if (RelayUrl.tryParse(key) == relay) outcomes[relay] = value;
+        }
       } catch (e) {
-        if (_disposed) return;
-        publishError = e.toString();
+        if (_disposed) abandoned = true;
+        publishErrors[relay] = e.toString();
       }
+      if (!isAnswer(outcomes[relay])) return;
+      _connectivity.answered();
+      _unreachable.forget(relay);
+      _probes.forgetRelay(relay);
+      sending.slots[relay]!();
     }
-    final answeredAt = _now();
-    final answered = [
-      for (final relay in sent)
-        if (isAnswer(outcomes[relay])) relay,
-    ];
-    if (answered.isNotEmpty) _connectivity.answered();
+
+    await Future.wait([for (final relay in sent) sendTo(relay)]);
+    if (abandoned) return;
+
+    final endedAt = _now();
     final (:online, :offline) = _connectivity.during(
       answersBefore: answersBefore,
       startedOnline: startedOnline,
     );
+    final answered = <RelayUrl>[];
     final unreachableRounds = <RelayUrl, int>{};
     for (final relay in sent) {
       final outcome = outcomes[relay];
+      final publishError = publishErrors[relay];
       if (isAnswer(outcome)) {
-        _unreachable.forget(relay);
-        _probes.forgetRelay(relay);
-      } else {
-        if (online && isUnreachable(outcome, publishError)) {
-          unreachableRounds[relay] = _unreachable.failed(
-            relay,
-            retryableError(outcome, publishError),
-            answeredAt,
-            _backoff,
-          );
-        }
-        if (probed.contains(relay)) _probes.relaySilent(relay, answeredAt);
+        answered.add(relay);
+        continue;
       }
+      if (online && isUnreachable(outcome, publishError)) {
+        unreachableRounds[relay] = _unreachable.failed(
+          relay,
+          retryableError(outcome, publishError),
+          endedAt,
+          _backoff,
+        );
+      }
+      if (isProbe) _probes.relaySilent(relay, endedAt);
     }
 
     final attempt = Attempt(
-      pushes: sending.pushes,
-      owed: owed,
+      pushes: record.pushes,
+      owed: [
+        if (record.status == QueuedPublishStatus.pending)
+          for (final relay in record.remainingRelays)
+            if (sending.slots.containsKey(relay) || waiting.containsKey(relay))
+              relay,
+      ],
       waiting: {
         for (final MapEntry(key: relay, :value) in waiting.entries)
           if (_unreachable.contains(relay)) relay: value,
@@ -988,7 +1050,7 @@ class PublishQueue {
       sent: sent,
       outcomes: outcomes,
       unreachableRounds: unreachableRounds,
-      publishError: publishError,
+      publishErrors: publishErrors,
       offline: offline,
       startedAt: startedAt,
     );
@@ -998,6 +1060,7 @@ class PublishQueue {
         current,
         attempt,
         now: _now(),
+        elsewhere: _inFlight(record.key, except: sending),
         maxUnreachableRounds: _maxUnreachableRounds,
         initialBackoff: _initialBackoff,
         backoff: _backoff,

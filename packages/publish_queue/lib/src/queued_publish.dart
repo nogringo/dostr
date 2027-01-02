@@ -96,7 +96,8 @@ class QueuedPublish {
 
   /// Attempts that left relays owed since the record was last queued by
   /// `publish` or given a new relay by `republish`. Drives the backoff: an
-  /// attempt known to be offline leaves it unchanged.
+  /// attempt known to be offline leaves it unchanged, and so does one made
+  /// before [nextAttemptAt], such as the other relays of the same round.
   final int onlineFailures;
 
   /// Wall-clock millis (since epoch) when the first attempt to complete for
@@ -337,6 +338,21 @@ extension QueuedPublishInternals on QueuedPublish {
       pendingRelaySet == null ||
       forcedRelays != null ||
       remainingRelays.isNotEmpty;
+
+  /// The relays an attempt sends the event to: those `republish` forced, and
+  /// those a pending record still owes.
+  Set<RelayUrl> get relaysToSend => {
+    ...?forcedRelays,
+    if (status == QueuedPublishStatus.pending) ...remainingRelays,
+  };
+
+  /// Those of [relaysToSend] no attempt has concluded on yet, which no backoff
+  /// holds back.
+  Iterable<RelayUrl> get untriedRelays => relaysToSend.where(
+    (relay) =>
+        !lastErrors.containsKey(relay) ||
+        (forcedRelays?.contains(relay) ?? false),
+  );
 
   /// Returns a copy of this record with the given fields replaced.
   ///

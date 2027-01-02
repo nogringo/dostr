@@ -8,7 +8,7 @@ An offline-first queue for Nostr events, in front of the publishes of [`dostr_co
  - **Delivered to every relay.** An entry is `delivered` only once *every* relay it targets has accepted the event, and a relay that accepted it stays counted. A partial success retries the relays still owed, with backoff.
  - **Relays found later.** Target an account's NIP-65 outbox, its recipients' inboxes or their NIP-17 DM relays with a [`dostr_url_set`](https://pub.dev/packages/dostr_url_set) `UrlSet`, offline included. The set is resolved once online, then frozen.
  - **Only what relays would keep.** A newer version of a replaceable event supersedes an older one still queued, a NIP-09 deletion request cancels the events it deletes before they go out, and an ephemeral or expired event is never sent.
- - **Bounded.** At most `maxConcurrentPublishes` attempts publish at once, oldest entry first, and settled entries are removed after 30 days.
+ - **Bounded.** Each relay gets at most `maxConcurrentPublishes` events at once, oldest entry first, so a slow relay holds back none of the others. Settled entries are removed after 30 days.
 
 [Semantics](doc/semantics.md) gives the exact rules: terminal refusals, dead relays, NIP-42, cancellation, removal and the device clock.
 
@@ -220,12 +220,12 @@ Without `onError`, these errors are uncaught errors of the zone, which end a Dar
 PublishQueue.withDostr(
   relayManager,
   store: store,
-  publishTimeout: defaultPublishTimeout,       // how long each attempt waits for the relays, NIP-42 aside
+  publishTimeout: defaultPublishTimeout,       // how long each relay has to answer, NIP-42 aside
   tickInterval: const Duration(seconds: 30),   // periodic retry scan
   initialBackoff: const Duration(seconds: 5),  // backoff floor
   maxBackoff: const Duration(minutes: 30),     // backoff ceiling, and the wait between tries of a relay cut off
   maxUnreachableRounds: 12,                    // cuts off dead relays, and those asking for an identity
-  maxConcurrentPublishes: 10,                  // publishes at once, the others wait their turn
+  maxConcurrentPublishes: 10,                  // events sent to each relay at once, the others wait their turn
   removeSettledAfter: const Duration(days: 30), // removes the records settled that long ago, null keeps them
 );
 ```
@@ -248,13 +248,14 @@ caller.publish(event, relaySet)
   resolve pendingRelaySet (once)         ────►  retry with backoff while unavailable, known relays go on
         │
         ▼
-  wait for a publish slot                ────►  maxConcurrentPublishes, oldest entry first
+  for each relay still owed:
+  wait for a publish slot of the relay   ────►  maxConcurrentPublishes, oldest entry first
         │
         ▼
-  skip relays found unreachable          ────►  until their backoff runs out, for every event
+  skip it if found unreachable           ────►  until its backoff runs out, for every event
         │
         ▼
-  RelayPublishes.publish(event, relays: remaining).done
+  RelayPublishes.publish(event, relays: [relay]).done
         │
         ▼
   accepted into ackedRelays              ────►  delivered when ⊇ relays
@@ -268,7 +269,7 @@ A `Timer.periodic` scans for due entries every `tickInterval` and replays whatev
 
 ## Testing your integration
 
-`PublishQueue` is unit-testable without relays. Pass a `PublishFn` to the default constructor:
+`PublishQueue` is unit-testable without relays. Pass a `PublishFn` to the default constructor. The queue calls it once per relay, so `relays` holds a single one:
 
 ```dart
 final queue = PublishQueue(

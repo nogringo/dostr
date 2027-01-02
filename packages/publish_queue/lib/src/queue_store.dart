@@ -310,15 +310,24 @@ class QueueStore {
   /// override that hasn't been consumed yet, and those whose relay set is to
   /// resolve. A record due further ahead than [longestWait] is due now, see
   /// [waitOver].
+  ///
+  /// So is one with a relay never tried yet that [inFlight] does not give for
+  /// its key: the app closed before its turn came, while the backoff of the
+  /// record is that of the relays tried.
   Future<({List<QueuedPublish> toAttempt, List<QueuedPublish> toResolve})>
-  findDue({required int now, required Duration longestWait}) async {
+  findDue({
+    required int now,
+    required Duration longestWait,
+    required Set<RelayUrl> Function(String key) inFlight,
+  }) async {
     await _ensureLoaded();
+    bool isDue(QueuedPublish record) =>
+        waitOver(record.nextAttemptAt, now, longestWait) ||
+        !inFlight(record.key).containsAll(record.untriedRelays);
     return (
       toAttempt: [
         for (final record in _active.values)
-          if (record.toAttempt &&
-              waitOver(record.nextAttemptAt, now, longestWait))
-            record,
+          if (record.toAttempt && isDue(record)) record,
       ],
       toResolve: [
         for (final record in _active.values)

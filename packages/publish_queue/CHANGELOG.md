@@ -1,5 +1,7 @@
 ## 0.1.4
 
+ - A slow relay no longer sets the pace of the others. `maxConcurrentPublishes` caps the events sent to each relay at once, where it capped the attempts, each of which lasted until its slowest relay answered: with 50 events for two relays, one of which took a second to answer, the other got its last event after 4 seconds, and now gets it at once. A relay that failed is also retried after its own backoff while the event waits for its turn at a slow one.
+ - The queue calls the `PublishFn` once per relay, with a list of one, where it gave it all the relays of an attempt.
  - `onError` gets the errors of `onlineSignal`, which were uncaught errors of the zone even with `onError`, and ended a Dart program.
  - Listening to `watchPending` no longer slows a long queue down. Each write sorted every pending entry again for the listener: queuing 2,000 events took 6 seconds of CPU, and now takes 60 milliseconds.
 

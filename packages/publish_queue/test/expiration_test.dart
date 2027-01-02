@@ -62,7 +62,7 @@ void main() {
     expect(expired.terminalErrors.keys, ['wss://b']);
     expect(expired.terminalErrors.values.single, startsWith('expired:'));
     expect(expired.lastErrors, isEmpty);
-    expect(fake.calls, hasLength(1));
+    expect(fake.relaysCalled, ['wss://a', 'wss://b']);
 
     await queue.dispose();
   });
@@ -86,7 +86,7 @@ void main() {
       (r) => r.forcedRelays == null,
     );
     expect(record.status, QueuedPublishStatus.delivered);
-    expect(fake.calls, hasLength(1));
+    expect(fake.relaysCalled, ['wss://a', 'wss://b']);
 
     await queue.dispose();
   });
