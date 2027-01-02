@@ -25,9 +25,10 @@ void main() {
     int maxConcurrentUploads = 1,
     int? mirrorMinSize,
     Stream<bool>? onlineSignal,
+    UploadQueueStore? store,
   }) => newQueue(
     cache: cache,
-    store: MemoryUploadQueueStore(),
+    store: store ?? MemoryUploadQueueStore(),
     httpClient: fake.client,
     maxConcurrentUploads: maxConcurrentUploads,
     mirrorMinSize: mirrorMinSize,
@@ -35,15 +36,17 @@ void main() {
     now: () => clock,
   );
 
+  Future<void> holdSlow(String server) async {
+    if (server == _slow) await slow.future;
+  }
+
   setUp(() async {
     clock = 1700000000000;
     cache = await openCache();
     slow = Completer();
     fake = FakeBlossom()
       ..ackAll([_fast, _slow])
-      ..beforeUpload = (server) async {
-        if (server == _slow) await slow.future;
-      };
+      ..beforeUpload = holdSlow;
     queue = queueWith();
   });
 
@@ -233,6 +236,64 @@ void main() {
     slow.complete();
     await allDelivered([hashes.first, hashes.last]);
     expect(sentTo(_slow), [hashes.first, hashes.last]);
+  });
+
+  group('after a restart before its turn came', () {
+    late UploadQueueStore store;
+
+    setUp(() {
+      store = MemoryUploadQueueStore();
+      queue = queueWith(store: store);
+    });
+
+    Future<void> restart() async {
+      await queue.dispose();
+      slow.complete();
+      queue = queueWith(store: store)..start();
+    }
+
+    test('gets the blob at once, and no other before its backoff', () async {
+      fake.answer(_fast, 503);
+      final [first, second] = await putBlobs(cache, 2);
+      await uploadAll([first], to: const UrlSet.explicit([_slow]));
+      await uploadAll([second]);
+      final failed = await waitFor(queue, second, (r) => r.attempts == 1);
+      expect(failed.nextAttemptAt, greaterThan(clock));
+
+      await restart();
+      final sent = await waitFor(
+        queue,
+        second,
+        (r) => r.ackedServers.isNotEmpty && r.attempts == 2,
+      );
+      expect(sent.ackedServers, [_slow]);
+      expect(sent.onlineFailures, 1);
+      expect(sent.nextAttemptAt, failed.nextAttemptAt);
+      expect(sentTo(_fast), [second]);
+    });
+
+    test('gets the push of a reupload at once', () async {
+      final [first, second] = await putBlobs(cache, 2);
+      fake.beforeUpload = null;
+      await uploadAll([second]);
+      await allDelivered([second]);
+
+      fake
+        ..beforeUpload = holdSlow
+        ..answer(_fast, 503);
+      await uploadAll([first], to: const UrlSet.explicit([_slow]));
+      await queue.reupload(second);
+      await waitFor(queue, second, (r) => r.attempts == 2);
+
+      await restart();
+      final pushed = await waitFor(
+        queue,
+        second,
+        (r) => r.forcedServers?.length == 1,
+      );
+      expect(pushed.forcedServers, [_fast]);
+      expect(sentTo(_slow).where((hash) => hash == second), hasLength(2));
+    });
   });
 
   group('with mirrorMinSize', () {

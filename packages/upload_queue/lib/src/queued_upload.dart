@@ -483,6 +483,13 @@ extension QueuedUploadInternals on QueuedUpload {
   /// included.
   bool get owesServers => remainingServers.isNotEmpty || forcedServers != null;
 
+  /// The servers owed the blob, a `reupload` push included, that no attempt
+  /// has concluded on yet, so that no backoff holds them back.
+  Set<BlossomServerUrl> get untriedServers => {
+    for (final server in {...remainingServers, ...?forcedServers})
+      if (!lastErrors.containsKey(server)) server,
+  };
+
   /// Whether an attempt has servers to send the blob to, or a status to
   /// settle. Otherwise a record [toSend] only has its server set to resolve.
   bool get toAttempt => toSend && (pendingServerSet == null || owesServers);

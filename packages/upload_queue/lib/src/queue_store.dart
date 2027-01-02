@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:collection';
 
+import 'package:dostr_blossom_url/dostr_blossom_url.dart';
+
 import 'backoff.dart';
 import 'queued_upload.dart';
 import 'upload_queue_store.dart';
@@ -197,23 +199,29 @@ class QueueStore {
   /// attempt, pending or settled with [QueuedUpload.forcedServers] a
   /// `reupload` push still owes, and those whose server set is to resolve. A
   /// record due further ahead than [longestWait] is due now, see [waitOver].
+  ///
+  /// So is one with a server never tried yet that [inFlight] does not give for
+  /// its key: the app closed before its turn came, while the backoff of the
+  /// record is that of the servers tried.
   Future<({List<QueuedUpload> toAttempt, List<QueuedUpload> toResolve})>
   findDue({
     required int now,
     required Duration longestWait,
     required Duration longestDeniedWait,
+    required Set<BlossomServerUrl> Function(String key) inFlight,
   }) async {
     await _ensureLoaded();
+    bool isDue(QueuedUpload record) =>
+        record.isDue(
+          now,
+          longestWait: longestWait,
+          longestDeniedWait: longestDeniedWait,
+        ) ||
+        !inFlight(record.key).containsAll(record.untriedServers);
     return (
       toAttempt: [
         for (final record in _active.values)
-          if (record.toAttempt &&
-              record.isDue(
-                now,
-                longestWait: longestWait,
-                longestDeniedWait: longestDeniedWait,
-              ))
-            record,
+          if (record.toAttempt && isDue(record)) record,
       ],
       toResolve: [
         for (final record in _active.values)

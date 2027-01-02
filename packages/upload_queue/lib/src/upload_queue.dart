@@ -771,6 +771,10 @@ class UploadQueue {
       now: _now(),
       longestWait: _longestWait,
       longestDeniedWait: _longestDeniedWait,
+      inFlight: (key) => {
+        for (final sending in _sending[key] ?? const <Sending>{})
+          ...sending.targets,
+      },
     );
     for (final record in due.toResolve) {
       if (_disposed) return;
@@ -778,11 +782,17 @@ class UploadQueue {
     }
     for (final record in due.toAttempt) {
       if (_disposed) return;
-      _background(_attempt(record.key));
+      _background(_attempt(record.key, onlyUntried: !_isAttemptDue(record)));
     }
   }
 
   bool _isDue(int? at) => at != null && waitOver(at, _now(), _longestWait);
+
+  bool _isAttemptDue(QueuedUpload record) => record.isDue(
+    _now(),
+    longestWait: _longestWait,
+    longestDeniedWait: _longestDeniedWait,
+  );
 
   /// Attempts [record], and resolves its server set if that is due.
   void _send(QueuedUpload record) {
@@ -812,11 +822,13 @@ class UploadQueue {
   /// Sends the record at [key] to the servers it owes and those `reupload`
   /// forced, save those an attempt in flight is sending it to. When a call
   /// [requested] it, these are asked again once that attempt is done. The
-  /// servers that denied the blob wait out their backoff unless [evenDenied].
+  /// servers that denied the blob wait out their backoff unless [evenDenied],
+  /// and all those tried already with [onlyUntried].
   Future<void> _attempt(
     String key, {
     bool requested = false,
     bool evenDenied = false,
+    bool onlyUntried = false,
   }) async {
     // No await from this read until the servers are in _sending, or two
     // attempts pick the same.
@@ -834,7 +846,12 @@ class UploadQueue {
         other.askedAgain |= other.isAskedBy(record);
       }
     }
-    final sending = _runner.prepare(record, inFlight, evenDenied: evenDenied);
+    final sending = _runner.prepare(
+      record,
+      inFlight,
+      evenDenied: evenDenied,
+      onlyUntried: onlyUntried,
+    );
     if (sending == null) return;
     _sending[key] = inFlight..add(sending);
     try {
@@ -876,11 +893,7 @@ class UploadQueue {
       }
       if (resolved != null &&
           resolved.pendingServerSet == null &&
-          resolved.isDue(
-            _now(),
-            longestWait: _longestWait,
-            longestDeniedWait: _longestDeniedWait,
-          )) {
+          _isAttemptDue(resolved)) {
         await _attempt(key);
       }
     } finally {
