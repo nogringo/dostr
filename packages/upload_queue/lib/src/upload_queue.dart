@@ -140,9 +140,11 @@ class UploadQueue {
   /// it, queuing under an account throws a [StateError]. A record whose
   /// account is missing or cannot sign waits untouched until it can. One
   /// signature covers up to 32 blobs of an account with the same servers, so
-  /// such records attempted together ask its signer once. A record whose signer
-  /// turns the signature down, or whose request the app cancels, settles as
-  /// [QueuedUploadStatus.rejected], so that the signer is not asked again.
+  /// such records attempted together ask its signer once. Those queued while it
+  /// is being asked wait for its answer, up to a minute, to share the next
+  /// signature. A record whose signer turns the signature down, or whose
+  /// request the app cancels, settles as [QueuedUploadStatus.rejected], so that
+  /// the signer is not asked again.
   /// [signerFactory] makes the throwaway key each attempt of a record queued
   /// under no account signs with: without it, queuing such a record throws a
   /// [StateError].
@@ -181,7 +183,7 @@ class UploadQueue {
   ///
   /// [maxConcurrentUploads] caps the blobs sent to each server at once. The
   /// others wait their turn for that server once signed, so a slow server
-  /// holds back no other, and a signer waiting on its user no other record.
+  /// holds back no other, and a signer waiting on its user takes no turn.
   /// Each upload streams its blob with [BlossomCache.getStream], so it holds
   /// the blob in memory only when the cache or the HTTP client does: in a
   /// browser, `package:http` reads each request body whole.

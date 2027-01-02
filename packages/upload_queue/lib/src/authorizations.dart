@@ -38,6 +38,12 @@ class Authorizations {
   /// 4 KB.
   static const maxBlobs = 32;
 
+  /// How long a signature holds back the blobs it does not cover, at most: a
+  /// remote signer whose answer got lost never gives it.
+  final Duration patience;
+
+  Authorizations({this.patience = const Duration(minutes: 1)});
+
   /// Whether an authorization signed at [signedAt] has less than [margin] left
   /// to run at [now].
   static bool isExpiring(int signedAt, int now) =>
@@ -57,10 +63,15 @@ class Authorizations {
   /// an account at a time, so that the records attempted together share it, and
   /// gives them out in the order they were asked for.
   ///
+  /// While the signer is asked for blobs with the same servers, waits for its
+  /// answer first, up to [patience], so that the blobs queued meanwhile share
+  /// the next authorization rather than take one each. Gives null once
+  /// [cancellation] completes before one is planned.
+  ///
   /// It covers [blob] alone for a server that reads only one `x` tag, or to
   /// find out whether one does, see [answered]. [owes] tells whether the
   /// account still owes a blob to a server.
-  Future<Authorization> cover(
+  Future<Authorization?> cover(
     String account,
     Coverage blob, {
     required int Function() now,
@@ -72,62 +83,111 @@ class Authorizations {
       int signedAt,
     )
     sign,
+    required Completer<void> cancellation,
   }) async {
-    final before = _planning[account];
-    // Chained on the future returned instead, the next plan would run before
-    // the caller gets this one, and the last caller would go first.
-    final planned = Completer<void>();
-    _planning[account] = planned.future;
-    await before;
-    try {
-      final at = now();
-      final kept = _byAccount[account] ??= [];
-      kept.removeWhere((authorization) => !authorization._reusableAt(at));
-      _reviewSuspects(account, blob, at, owes);
-      final alone = _isApart(account, blob) || _isAsking(account, blob);
-      for (final authorization in kept) {
-        if (authorization._covers(blob) && (!alone || !authorization.shared)) {
+    while (true) {
+      final before = _planning[account];
+      // Chained on the future returned instead, the next plan would run before
+      // the caller gets this one, and the last caller would go first.
+      final planned = Completer<void>();
+      _planning[account] = planned.future;
+      await before;
+      final Authorization? pending;
+      try {
+        if (cancellation.isCompleted) return null;
+        final at = now();
+        final kept = _byAccount[account] ??= [];
+        kept.removeWhere((authorization) => !authorization._reusableAt(at));
+        _reviewSuspects(account, blob, at, owes);
+        final alone = _isApart(account, blob) || _isAsking(account, blob);
+        for (final authorization in kept) {
+          if (authorization._covers(blob) &&
+              (!alone || !authorization.shared)) {
+            return authorization;
+          }
+        }
+        pending = alone
+            ? null
+            : kept
+                  .where((authorization) => _holdsBack(authorization, blob))
+                  .firstOrNull;
+        if (pending == null) {
+          final sha256s = [blob.sha256];
+          final targets = {...blob.targets};
+          if (!alone) {
+            for (final other in await others()) {
+              if (sha256s.length == maxBlobs) break;
+              // A blob asking a suspect also joins the shared ones, for later.
+              final asking = _isAsking(account, other);
+              if (_isApart(account, other) ||
+                  sha256s.contains(other.sha256) ||
+                  !_sameServers(other.servers, blob.servers) ||
+                  kept.any(
+                    (authorization) =>
+                        authorization._covers(other) &&
+                        (authorization.shared || !asking),
+                  )) {
+                continue;
+              }
+              sha256s.add(other.sha256);
+              targets.addAll(other.targets);
+            }
+          }
+          final authorization = Authorization._(
+            sign(sha256s, targets, at),
+            sha256s.toSet(),
+            targets,
+            at,
+            sharedBy: alone ? null : blob.servers,
+          );
+          kept.add(authorization);
+          unawaited(
+            authorization.header.then(
+              (_) {},
+              onError: (Object _) => kept.remove(authorization),
+            ),
+          );
           return authorization;
         }
+      } finally {
+        planned.complete();
       }
-      final sha256s = [blob.sha256];
-      final targets = {...blob.targets};
-      if (!alone) {
-        for (final other in await others()) {
-          if (sha256s.length == maxBlobs) break;
-          // A blob asking a suspect also joins the shared ones, for later.
-          final asking = _isAsking(account, other);
-          if (_isApart(account, other) ||
-              sha256s.contains(other.sha256) ||
-              !_sameServers(other.servers, blob.servers) ||
-              kept.any(
-                (authorization) =>
-                    authorization._covers(other) &&
-                    (authorization.shared || !asking),
-              )) {
-            continue;
-          }
-          sha256s.add(other.sha256);
-          targets.addAll(other.targets);
-        }
-      }
-      final authorization = Authorization._(
-        sign(sha256s, targets, at),
-        sha256s.toSet(),
-        targets,
-        at,
-      );
-      kept.add(authorization);
-      unawaited(
-        authorization.header.then(
-          (_) {},
-          onError: (Object _) => kept.remove(authorization),
-        ),
-      );
-      return authorization;
-    } finally {
-      planned.complete();
+      await _answerTo(pending, cancellation);
     }
+  }
+
+  /// Whether [blob], which [authorization] does not cover, waits for its
+  /// signature, to share the next one with the blobs queued meanwhile. One that
+  /// covers [maxBlobs] holds back none, as the next may be as full. Nor does
+  /// one for other servers of [blob], which the signer may turn down: it would
+  /// then be asked for the same blob again.
+  bool _holdsBack(Authorization authorization, Coverage blob) {
+    final servers = authorization._sharedBy;
+    return servers != null &&
+        !authorization._isAnswered &&
+        authorization._sha256s.length < maxBlobs &&
+        !authorization._sha256s.contains(blob.sha256) &&
+        authorization._asked.elapsed < patience &&
+        _sameServers(servers, blob.servers);
+  }
+
+  /// Completes once the signer answered for [authorization], [patience] has
+  /// passed since it was asked, or [cancellation] completes.
+  Future<void> _answerTo(
+    Authorization authorization,
+    Completer<void> cancellation,
+  ) async {
+    final overdue = Completer<void>();
+    final timer = Timer(
+      patience - authorization._asked.elapsed,
+      overdue.complete,
+    );
+    await Future.any([
+      authorization._answered,
+      overdue.future,
+      cancellation.future,
+    ]);
+    timer.cancel();
   }
 
   /// Records that [server] took the blob [sha256] at [now], or answered it
@@ -230,7 +290,26 @@ final class Authorization {
   final Set<String> _sha256s;
   final Set<BlossomServerUrl> _targets;
 
-  Authorization._(this.header, this._sha256s, this._targets, this.signedAt);
+  /// All the servers of the records it is for, or null when it was made for a
+  /// blob apart from the others.
+  final Set<BlossomServerUrl>? _sharedBy;
+
+  final Stopwatch _asked = Stopwatch()..start();
+  bool _isAnswered = false;
+
+  /// Completes once [header] does, whether or not it was signed.
+  late final Future<void> _answered;
+
+  Authorization._(
+    this.header,
+    this._sha256s,
+    this._targets,
+    this.signedAt, {
+    required Set<BlossomServerUrl>? sharedBy,
+  }) : _sharedBy = sharedBy {
+    void answered([Object? _]) => _isAnswered = true;
+    _answered = header.then(answered, onError: answered);
+  }
 
   /// Whether it covers other blobs than one.
   bool get shared => _sha256s.length > 1;

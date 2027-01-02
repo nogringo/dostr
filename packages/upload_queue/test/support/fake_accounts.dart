@@ -25,10 +25,14 @@ class FakeSigner implements NostrSigner {
   /// Signs as this pubkey instead of [publicKey], as a faulty signer would.
   String? signsAs;
 
+  /// The calls to [sign], answered or not.
+  int requests = 0;
+
   int signatures = 0;
 
   @override
   Future<Nip01Event> sign(Nip01Event event) async {
+    requests++;
     await gate;
     if (error case final error?) throw error;
     signatures++;

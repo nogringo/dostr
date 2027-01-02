@@ -488,32 +488,30 @@ class Delivery {
           ? null
           : (header: header, shared: false, signedAt: signedAt);
     }
-    final authorization = await _orCancelled(
-      _authorizations.cover(
-        account,
-        (
-          sha256: record.sha256,
-          servers: record.servers.toSet(),
-          targets: targets.toSet(),
-        ),
-        now: _now,
-        others: () => _coverable(account),
-        owes: (sha256, server) => switch (_toSend(
-          QueuedUpload.keyFor(sha256: sha256, account: account),
-        )) {
-          null => false,
-          final record => _targetsOf(record).contains(server),
-        },
-        sign: (sha256s, targets, signedAt) async => _sign(
-          _accounts?.getAccount(account) ??
-              (throw StateError('no account $account to sign with')),
-          account,
-          sha256s,
-          targets,
-          signedAt,
-        ),
+    final authorization = await _authorizations.cover(
+      account,
+      (
+        sha256: record.sha256,
+        servers: record.servers.toSet(),
+        targets: targets.toSet(),
       ),
-      cancellation,
+      now: _now,
+      others: () => _coverable(account),
+      owes: (sha256, server) => switch (_toSend(
+        QueuedUpload.keyFor(sha256: sha256, account: account),
+      )) {
+        null => false,
+        final record => _targetsOf(record).contains(server),
+      },
+      sign: (sha256s, targets, signedAt) async => _sign(
+        _accounts?.getAccount(account) ??
+            (throw StateError('no account $account to sign with')),
+        account,
+        sha256s,
+        targets,
+        signedAt,
+      ),
+      cancellation: cancellation,
     );
     if (authorization == null) return null;
     final header = await _orCancelled(authorization.header, cancellation);

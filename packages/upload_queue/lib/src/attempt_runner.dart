@@ -193,8 +193,8 @@ class AttemptRunner {
 
   /// Sends the blob to the servers of [sending], then records what the attempt
   /// did, unless its [Sending.stops] cancel it. Only the requests take an
-  /// upload slot of their server: a signer waiting on its user holds back no
-  /// other attempt, nor does a server taking its time.
+  /// upload slot of their server: a signer waiting on its user takes none, and a
+  /// server taking its time holds back no other.
   ///
   /// The authorization is signed again when the slot comes too late for it, and
   /// the slot given back meanwhile.
