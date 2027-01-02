@@ -127,6 +127,20 @@ void main() {
       record.copyWith(forcedServers: [_server('https://a')]),
       isNot(record),
     );
+    expect(
+      record.copyWith(heldBackServers: [_server('https://a')]),
+      isNot(record),
+    );
+  });
+
+  test('fromMap holds back the servers that failed of a record stored '
+      'without', () {
+    final map = _record()
+        .copyWith(lastErrors: {_server('https://a'): 'HTTP 503'})
+        .toMap();
+    expect(queuedUploadFromMap(map).readyServers, ['https://a', 'https://b']);
+    map.remove('heldBackServers');
+    expect(queuedUploadFromMap(map).readyServers, ['https://b']);
   });
 
   test('toString shows where the record stands', () {

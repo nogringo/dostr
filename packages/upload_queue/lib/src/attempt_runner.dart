@@ -105,20 +105,20 @@ class AttemptRunner {
   /// The attempt to make now at [record], beside those [inFlight]: at the
   /// servers it still owes, but those waiting out their backoff, and at those
   /// `reupload` forced, save those the others are sending to and those that
-  /// denied the blob, unless [evenDenied]. Only at those never tried yet with
-  /// [onlyUntried]. Null when that leaves none.
+  /// denied the blob, unless [evenDenied]. Only at those no backoff holds back
+  /// with [onlyReady]. Null when that leaves none.
   Sending? prepare(
     QueuedUpload record,
     Set<Sending> inFlight, {
     required bool evenDenied,
-    required bool onlyUntried,
+    required bool onlyReady,
   }) {
     final elsewhere = {for (final other in inFlight) ...other.targets};
-    final untried = record.untriedServers;
+    final ready = record.readyServers;
     List<BlossomServerUrl> free(List<BlossomServerUrl> servers) => [
       for (final server in servers)
         if (!elsewhere.contains(server) &&
-            (!onlyUntried || untried.contains(server)))
+            (!onlyReady || ready.contains(server)))
           server,
     ];
     final forced = free(record.forcedServers ?? const []);

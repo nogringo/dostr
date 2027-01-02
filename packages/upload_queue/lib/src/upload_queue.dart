@@ -782,7 +782,7 @@ class UploadQueue {
     }
     for (final record in due.toAttempt) {
       if (_disposed) return;
-      _background(_attempt(record.key, onlyUntried: !_isAttemptDue(record)));
+      _background(_attempt(record.key, onlyReady: !_isAttemptDue(record)));
     }
   }
 
@@ -823,12 +823,12 @@ class UploadQueue {
   /// forced, save those an attempt in flight is sending it to. When a call
   /// [requested] it, these are asked again once that attempt is done. The
   /// servers that denied the blob wait out their backoff unless [evenDenied],
-  /// and all those tried already with [onlyUntried].
+  /// and all those a backoff holds back with [onlyReady].
   Future<void> _attempt(
     String key, {
     bool requested = false,
     bool evenDenied = false,
-    bool onlyUntried = false,
+    bool onlyReady = false,
   }) async {
     // No await from this read until the servers are in _sending, or two
     // attempts pick the same.
@@ -850,7 +850,7 @@ class UploadQueue {
       record,
       inFlight,
       evenDenied: evenDenied,
-      onlyUntried: onlyUntried,
+      onlyReady: onlyReady,
     );
     if (sending == null) return;
     _sending[key] = inFlight..add(sending);

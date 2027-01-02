@@ -119,6 +119,25 @@ void main() {
     expect(sentTo(_slow), [first, second]);
   });
 
+  test('does not put off another whose wait is over when it fails', () async {
+    fake.answer(_fast, 503);
+    final [first, second] = await putBlobs(cache, 2);
+    await uploadAll([first], to: const UrlSet.explicit([_slow]));
+    await uploadAll([second]);
+    final failed = await waitFor(queue, second, (r) => r.attempts == 1);
+
+    clock = failed.nextAttemptAt;
+    fake
+      ..answer(_slow, 503)
+      ..ackAll([_fast]);
+    slow.complete();
+    final both = await waitFor(queue, second, (r) => r.lastErrors.length == 2);
+    expect(both.nextAttemptAt, greaterThan(clock));
+
+    await queue.retryNow();
+    await waitFor(queue, second, (r) => r.ackedServers.contains(_fast));
+  });
+
   test('a call for the other retries it at once', () async {
     fake.answer(_fast, 500);
     final [first, second] = await putBlobs(cache, 2);
@@ -270,6 +289,38 @@ void main() {
       expect(sent.onlineFailures, 1);
       expect(sent.nextAttemptAt, failed.nextAttemptAt);
       expect(sentTo(_fast), [second]);
+    });
+
+    test('gets the blob at once even if it failed in an earlier '
+        'round', () async {
+      fake
+        ..beforeUpload = null
+        ..answer(_fast, 503)
+        ..answer(_slow, 503);
+      final [first, second] = await putBlobs(cache, 2);
+      await uploadAll([second]);
+      final both = await waitFor(queue, second, (r) => r.attempts == 1);
+      expect(both.lastErrors, hasLength(2));
+
+      clock = both.nextAttemptAt;
+      fake
+        ..beforeUpload = holdSlow
+        ..ackAll([_slow]);
+      await queue.upload(first, serverSet: const UrlSet.explicit([_slow]));
+      await settle();
+      await queue.retryNow();
+      final failed = await waitFor(queue, second, (r) => r.attempts == 2);
+      expect(failed.nextAttemptAt, greaterThan(clock));
+
+      await restart();
+      final sent = await waitFor(
+        queue,
+        second,
+        (r) => r.ackedServers.isNotEmpty && r.attempts == 3,
+      );
+      expect(sent.ackedServers, [_slow]);
+      expect(sent.nextAttemptAt, failed.nextAttemptAt);
+      expect(sentTo(_fast), [second, second]);
     });
 
     test('gets the push of a reupload at once', () async {

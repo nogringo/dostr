@@ -187,6 +187,10 @@ QueuedUpload recordAttempt(
         : null,
     lastAttemptAt: tried ? attempt.startedAt : null,
     nextAttemptAt: nextAttemptAt,
+    heldBackServers: {
+      if (now < current.nextAttemptAt) ...current.heldBackServers,
+      ...left,
+    }.toList(growable: false),
     deliveredAt: settled ? (current.deliveredAt ?? now) : null,
   );
   if (!owes || madeDue) return recorded;
@@ -264,7 +268,10 @@ QueuedUpload? recordAnswer(
   if (!answer.isSuccess && !current.awaitsAnswerFrom(server)) return null;
   final errors = Map.of(current.lastErrors);
   if (!answer.isSuccess && !answer.isRefusal) {
-    return current.copyWith(lastErrors: errors..[server] = '$answer');
+    return current.copyWith(
+      lastErrors: errors..[server] = '$answer',
+      heldBackServers: {...current.heldBackServers, server}.toList(),
+    );
   }
   final rejected = Map.of(current.rejectedServers);
   if (answer.isSuccess) {

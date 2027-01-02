@@ -200,9 +200,8 @@ class QueueStore {
   /// `reupload` push still owes, and those whose server set is to resolve. A
   /// record due further ahead than [longestWait] is due now, see [waitOver].
   ///
-  /// So is one with a server never tried yet that [inFlight] does not give for
-  /// its key: the app closed before its turn came, while the backoff of the
-  /// record is that of the servers tried.
+  /// So is one with a server no backoff holds back that [inFlight] does not
+  /// give for its key, such as one whose turn had not come when the app closed.
   Future<({List<QueuedUpload> toAttempt, List<QueuedUpload> toResolve})>
   findDue({
     required int now,
@@ -217,7 +216,7 @@ class QueueStore {
           longestWait: longestWait,
           longestDeniedWait: longestDeniedWait,
         ) ||
-        !inFlight(record.key).containsAll(record.untriedServers);
+        !inFlight(record.key).containsAll(record.readyServers);
     return (
       toAttempt: [
         for (final record in _active.values)
