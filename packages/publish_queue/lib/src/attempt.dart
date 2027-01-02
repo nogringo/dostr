@@ -165,6 +165,11 @@ QueuedPublish recordAttempt(
   } else {
     nextAttemptAt = null;
   }
+  final heldBack = {
+    if (now < current.nextAttemptAt) ...current.heldBackRelays,
+    ...attempt.sent,
+    ...attempt.waiting.keys,
+  }.where(unsettled);
   final forcedLeft = [
     for (final relay in current.forcedRelays ?? const <RelayUrl>[])
       if (!attempt.sent.contains(relay) ||
@@ -190,6 +195,7 @@ QueuedPublish recordAttempt(
     clearFailed: !failed,
     forcedRelays: forcedLeft,
     clearForcedRelays: forcedLeft.isEmpty,
+    heldBackRelays: heldBack.toList(growable: false),
   );
 }
 

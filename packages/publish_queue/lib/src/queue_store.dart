@@ -311,9 +311,8 @@ class QueueStore {
   /// resolve. A record due further ahead than [longestWait] is due now, see
   /// [waitOver].
   ///
-  /// So is one with a relay never tried yet that [inFlight] does not give for
-  /// its key: the app closed before its turn came, while the backoff of the
-  /// record is that of the relays tried.
+  /// So is one with a relay no backoff holds back that [inFlight] does not give
+  /// for its key, such as one whose turn had not come when the app closed.
   Future<({List<QueuedPublish> toAttempt, List<QueuedPublish> toResolve})>
   findDue({
     required int now,
@@ -323,7 +322,7 @@ class QueueStore {
     await _ensureLoaded();
     bool isDue(QueuedPublish record) =>
         waitOver(record.nextAttemptAt, now, longestWait) ||
-        !inFlight(record.key).containsAll(record.untriedRelays);
+        !inFlight(record.key).containsAll(record.readyRelays);
     return (
       toAttempt: [
         for (final record in _active.values)

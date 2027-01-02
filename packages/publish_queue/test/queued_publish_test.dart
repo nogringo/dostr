@@ -112,6 +112,7 @@ void main() {
             supersededAt: 500,
             cancelledAt: 600,
             deletedBy: 'deletion',
+            heldBackRelays: [_relay('wss://relay.example')],
           );
       final restored = queuedPublishFromMap(original.toMap());
       expect(restored.id, original.id);
@@ -128,6 +129,18 @@ void main() {
       expect(restored.supersededAt, 500);
       expect(restored.cancelledAt, 600);
       expect(restored.deletedBy, 'deletion');
+      expect(restored.heldBackRelays, original.heldBackRelays);
+    });
+
+    test('fromMap holds back the relays that failed of a record stored '
+        'without', () {
+      final map = _record(
+        relays: const ['wss://a', 'wss://b'],
+        lastErrors: const {'wss://a': 'timed out'},
+      ).toMap();
+      expect(queuedPublishFromMap(map).readyRelays, ['wss://a', 'wss://b']);
+      map.remove('heldBackRelays');
+      expect(queuedPublishFromMap(map).readyRelays, ['wss://b']);
     });
 
     test('fromMap dates the resolution of a record stored without', () {

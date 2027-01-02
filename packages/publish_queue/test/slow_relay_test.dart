@@ -154,6 +154,70 @@ void main() {
     });
   });
 
+  group('a relay that failed in an earlier round', () {
+    late String event;
+
+    /// The event is in line again for the slow relay, held by another one.
+    Future<void> failBothThenHoldSlow() async {
+      fake
+        ..refuse(_fast, message: 'rate-limited: slow down')
+        ..refuse(_slow, message: 'rate-limited: slow down')
+        ..slow.clear();
+      event = (await publishAll(1)).single;
+      expect((await record(event)).lastErrors, hasLength(2));
+
+      fake
+        ..ack(_slow)
+        ..slow[_slow] = Completer();
+      await queue.publish(
+        makeEvent(seed: 2),
+        relaySet: const UrlSet.explicit([_slow]),
+      );
+      await settle();
+      clock = (await record(event)).nextAttemptAt;
+      await queue.retryNow();
+      await settle();
+    }
+
+    test('gets the event at once after a restart before its turn came, and no '
+        'other before its backoff', () async {
+      await failBothThenHoldSlow();
+      final failed = await record(event);
+      expect(failed.onlineFailures, 2);
+      expect(failed.nextAttemptAt, greaterThan(clock));
+      await queue.dispose();
+
+      fake.slow.clear();
+      queue = newQueue()..start();
+      final sent = await waitFor(
+        queue,
+        event,
+        (r) => r.ackedRelays.contains(_slow),
+      );
+      await settle();
+      expect(sent.nextAttemptAt, failed.nextAttemptAt);
+      expect(fake.sentTo(_fast).where((id) => id == event), hasLength(2));
+    });
+
+    test(
+      'is not put off by the one that fails once its wait is over',
+      () async {
+        await failBothThenHoldSlow();
+        clock = (await record(event)).nextAttemptAt;
+        fake.refuse(_slow, message: 'rate-limited: slow down');
+        slowAnswers();
+        await settle();
+        expect((await record(event)).nextAttemptAt, greaterThan(clock));
+
+        fake.ack(_fast);
+        await queue.retryNow();
+        await settle();
+        expect((await record(event)).ackedRelays, [_fast]);
+        expect(fake.sentTo(_slow).where((id) => id == event), hasLength(2));
+      },
+    );
+  });
+
   test('the relays that each fail in turn grow the backoff once', () async {
     const relays = ['wss://a', 'wss://b', 'wss://c'];
     for (final relay in relays) {

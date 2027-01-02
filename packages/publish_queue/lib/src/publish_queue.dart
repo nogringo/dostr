@@ -680,7 +680,7 @@ class PublishQueue {
     for (final record in due.toAttempt) {
       if (_disposed) return;
       final isDue = waitOver(record.nextAttemptAt, now, _longestWait);
-      _background(_attempt(record.key, onlyUntried: !isDue));
+      _background(_attempt(record.key, onlyReady: !isDue));
     }
     if (!_connectivity.knownOffline) _probeCutOff(now);
   }
@@ -744,12 +744,12 @@ class PublishQueue {
 
   /// Sends the record at [key] to the relays it is owed and those `republish`
   /// forced, save those in flight. [requested] when a call asked for it, see
-  /// [_request]. Only to those never tried yet with [onlyUntried], unless a
+  /// [_request]. Only to those no backoff holds back with [onlyReady], unless a
   /// call asks for the record meanwhile.
   Future<void> _attempt(
     String key, {
     bool requested = false,
-    bool onlyUntried = false,
+    bool onlyReady = false,
   }) => _exclusively(key, (prepared) async {
     final stored = await _store.get(key);
     if (stored == null ||
@@ -769,8 +769,8 @@ class PublishQueue {
       }
     }
     final inFlight = _inFlight(key);
-    final toSend = onlyUntried && !isRequested
-        ? record.untriedRelays
+    final toSend = onlyReady && !isRequested
+        ? record.readyRelays
         : record.relaysToSend;
     final relays = toSend.difference(inFlight);
     if (relays.isNotEmpty) {

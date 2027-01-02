@@ -160,6 +160,9 @@ class QueuedPublish {
   /// the process.
   final Map<RelayUrl, int> _pushes;
 
+  /// See [QueuedPublishInternals.heldBackRelays].
+  final List<RelayUrl> _heldBackRelays;
+
   QueuedPublish._({
     required this.id,
     required this.account,
@@ -188,6 +191,7 @@ class QueuedPublish {
     required this.cancelledAt,
     required this.deletedBy,
     required Map<RelayUrl, int> pushes,
+    required List<RelayUrl> heldBackRelays,
   }) : relays = _FrozenList.of(relays),
        ackedRelays = _FrozenList.of(ackedRelays),
        lastErrors = _FrozenMap.of(lastErrors),
@@ -197,7 +201,8 @@ class QueuedPublish {
        forcedRelays = forcedRelays == null
            ? null
            : _FrozenList.of(forcedRelays),
-       _pushes = _FrozenMap.of(pushes);
+       _pushes = _FrozenMap.of(pushes),
+       _heldBackRelays = _FrozenList.of(heldBackRelays);
 
   /// The key that identifies this record in its store.
   String get key => keyFor(eventId: id, account: account);
@@ -273,6 +278,7 @@ QueuedPublish newQueuedPublish(
   cancelledAt: null,
   deletedBy: null,
   pushes: const {},
+  heldBackRelays: const [],
 );
 
 /// Inverse of [QueuedPublishInternals.toMap]. Reads the records of
@@ -314,6 +320,10 @@ QueuedPublish queuedPublishFromMap(Map<String, Object?> map) {
     cancelledAt: map['cancelledAt'] as int?,
     deletedBy: map['deletedBy'] as String?,
     pushes: const {},
+    // Up to 0.1.3, each attempt sent the event to every relay owed.
+    heldBackRelays: _relayList(
+      map['heldBackRelays'] ?? (map['lastErrors'] as Map?)?.keys.toList(),
+    ),
   );
 }
 
@@ -332,6 +342,10 @@ extension QueuedPublishInternals on QueuedPublish {
   /// The last push `republish` queued to each relay in this run.
   Map<RelayUrl, int> get pushes => _pushes;
 
+  /// The relays that wait for [QueuedPublish.nextAttemptAt]: those that failed
+  /// since the wait before it was over. Out of date once that date is past.
+  List<RelayUrl> get heldBackRelays => _heldBackRelays;
+
   /// Whether an attempt has relays to send the event to, or a status to
   /// settle. Otherwise the record only has its relay set to resolve.
   bool get toAttempt =>
@@ -346,12 +360,11 @@ extension QueuedPublishInternals on QueuedPublish {
     if (status == QueuedPublishStatus.pending) ...remainingRelays,
   };
 
-  /// Those of [relaysToSend] no attempt has concluded on yet, which no backoff
-  /// holds back.
-  Set<RelayUrl> get untriedRelays => {
+  /// Those of [relaysToSend] that no backoff holds back, even before
+  /// [QueuedPublish.nextAttemptAt].
+  Set<RelayUrl> get readyRelays => {
     ...?forcedRelays,
-    for (final relay in relaysToSend)
-      if (!lastErrors.containsKey(relay)) relay,
+    ...relaysToSend.difference(heldBackRelays.toSet()),
   };
 
   /// Returns a copy of this record with the given fields replaced.
@@ -389,6 +402,7 @@ extension QueuedPublishInternals on QueuedPublish {
     int? cancelledAt,
     String? deletedBy,
     Map<RelayUrl, int>? pushes,
+    List<RelayUrl>? heldBackRelays,
     bool clearDelivered = false,
     bool clearFailed = false,
     bool clearForcedRelays = false,
@@ -437,6 +451,7 @@ extension QueuedPublishInternals on QueuedPublish {
       cancelledAt: clearCancelled ? null : (cancelledAt ?? this.cancelledAt),
       deletedBy: clearCancelled ? null : (deletedBy ?? this.deletedBy),
       pushes: pushes ?? _pushes,
+      heldBackRelays: heldBackRelays ?? _heldBackRelays,
     );
   }
 
@@ -469,6 +484,7 @@ extension QueuedPublishInternals on QueuedPublish {
       'supersededAt': supersededAt,
       'cancelledAt': cancelledAt,
       'deletedBy': deletedBy,
+      'heldBackRelays': heldBackRelays,
     };
   }
 }
