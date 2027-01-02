@@ -168,6 +168,12 @@ QueuedUpload recordAttempt(
     nextAttemptAt = current.nextAttemptAt;
   }
 
+  // One ahead of now means the clock was set back.
+  final lastAttemptAt = switch (current.lastAttemptAt) {
+    final last? when last <= now => max(last, attempt.startedAt),
+    _ => attempt.startedAt,
+  };
+
   final recorded = current.copyWith(
     lastErrors: errors,
     deniedUntil: {
@@ -183,9 +189,9 @@ QueuedUpload recordAttempt(
     failingAttempts: failingAttempts,
     clearFailingSince: failingSince == null,
     firstAttemptAt: tried
-        ? (current.firstAttemptAt ?? attempt.startedAt)
+        ? min(current.firstAttemptAt ?? attempt.startedAt, attempt.startedAt)
         : null,
-    lastAttemptAt: tried ? attempt.startedAt : null,
+    lastAttemptAt: tried ? lastAttemptAt : null,
     nextAttemptAt: nextAttemptAt,
     heldBackServers: {
       if (now < current.nextAttemptAt) ...current.heldBackServers,

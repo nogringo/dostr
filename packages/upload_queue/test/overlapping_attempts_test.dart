@@ -345,6 +345,39 @@ void main() {
     expect((await queue.get(sha))!.failingSince, failing.failingSince);
   });
 
+  test('the one recorded last leaves the dates in order', () async {
+    const start = 1700000000000;
+    const later = start + 3600000;
+    var clock = start;
+    queue = queueWith(now: () => clock);
+    await uploadSlowly();
+    clock = later;
+    await queue.upload(sha, serverSet: _other);
+    final first = await waitFor(queue, sha, (r) => r.attempts == 1);
+    expect(first.firstAttemptAt, later);
+    expect(first.lastAttemptAt, later);
+
+    slow.complete();
+    final both = await waitFor(queue, sha, (r) => r.attempts == 2);
+    expect(both.firstAttemptAt, start);
+    expect(both.lastAttemptAt, later);
+  });
+
+  test('a clock set back does not hold the date of the last one', () async {
+    const start = 1700000000000;
+    const earlier = start - 3600000;
+    var clock = start;
+    queue = queueWith(now: () => clock);
+    await queue.upload(sha, serverSet: _other);
+    await waitFor(queue, sha, (r) => r.attempts == 1);
+
+    clock = earlier;
+    await queue.reupload(sha, server: 'https://other');
+    final again = await waitFor(queue, sha, (r) => r.attempts == 2);
+    expect(again.firstAttemptAt, earlier);
+    expect(again.lastAttemptAt, earlier);
+  });
+
   test('the progress holds the servers of them all', () async {
     final seen = <UploadProgress?>[];
     final watching = queue.watchProgress(sha).listen(seen.add);
