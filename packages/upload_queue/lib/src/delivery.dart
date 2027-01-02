@@ -337,7 +337,8 @@ class Delivery {
   /// `stallTimeout`: at `PUT /<sha256>` when the server takes it, at
   /// `PUT /upload` otherwise, or when the path upload finds it lacking.
   /// Resolves to null when [stops] cancels it. Throws a [MissingBlob] when the
-  /// cache fails to read the blob, which tells nothing of the server.
+  /// cache fails to read the blob, or gives it with another size than its
+  /// descriptor says, which tells nothing of the server.
   Future<blossom.BlossomAnswer?> _upload(
     QueuedUpload record,
     BlossomServerUrl server,
@@ -374,9 +375,10 @@ class Delivery {
       final answer = await blossom.upload(
         _client,
         server,
-        body: body.handleError(
-          (Object error) => throw unreadable = MissingBlob(error),
-        ),
+        body: _whole(
+          body,
+          authorized.size,
+        ).handleError((Object error) => throw unreadable = MissingBlob(error)),
         size: authorized.size,
         sha256: record.sha256,
         contentType: record.contentType,
@@ -691,7 +693,28 @@ class Delivery {
   }
 }
 
-/// The blob of a record is no longer in the cache, or cannot be read from it.
+/// [body], failing when it gives fewer or more bytes than [size].
+Stream<List<int>> _whole(Stream<List<int>> body, int size) {
+  var read = 0;
+  return StreamTransformer<List<int>, List<int>>.fromHandlers(
+    handleData: (chunk, sink) {
+      read += chunk.length;
+      if (read > size) {
+        sink.addError('more than the $size bytes expected');
+      } else {
+        sink.add(chunk);
+      }
+    },
+    handleDone: (sink) {
+      if (read < size) sink.addError('$read bytes instead of $size');
+      sink.close();
+    },
+    // Not `body.transform`, which throws on a `Stream<Uint8List>`.
+  ).bind(body);
+}
+
+/// The blob of a record is no longer in the cache, or cannot be read from it
+/// whole.
 class MissingBlob implements Exception {
   const MissingBlob([this.cause]);
 

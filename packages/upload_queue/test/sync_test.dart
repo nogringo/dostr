@@ -743,15 +743,45 @@ void main() {
       });
     }
 
-    final readFailures = <String, _GetStream>{
-      'whose stream fails': (_) async => Stream.error(StateError('bad disk')),
-      'whose stream fails midway': (bytes) async => () async* {
-        yield bytes.sublist(0, 4);
-        throw StateError('bad disk');
-      }(),
-      'that gives no stream': (_) async => throw StateError('bad disk'),
-    };
-    for (final MapEntry(key: name, value: getStream) in readFailures.entries) {
+    final readFailures = <(String, _GetStream, String)>[
+      (
+        'whose stream fails',
+        (_) async => Stream.error(StateError('bad disk')),
+        'Bad state: bad disk',
+      ),
+      (
+        'whose stream fails midway',
+        (bytes) async => () async* {
+          yield bytes.sublist(0, 4);
+          throw StateError('bad disk');
+        }(),
+        'Bad state: bad disk',
+      ),
+      (
+        'that gives no stream',
+        (_) async => throw StateError('bad disk'),
+        'Bad state: bad disk',
+      ),
+      (
+        'the cache gives truncated',
+        (bytes) async => Stream.value(bytes.sublist(0, 3)),
+        '3 bytes instead of 8',
+      ),
+      (
+        'the cache gives empty',
+        (_) async => const Stream.empty(),
+        '0 bytes instead of 8',
+      ),
+      (
+        'the cache gives too long',
+        (bytes) async => Stream.fromIterable([
+          bytes,
+          [0],
+        ]),
+        'more than the 8 bytes expected',
+      ),
+    ];
+    for (final (name, getStream, error) in readFailures) {
       test('a blob $name is not blamed on the server', () async {
         fake.ackAll(['https://a']);
         cache = _FaultyCache({sha: getStream});
@@ -772,7 +802,7 @@ void main() {
         expect(report.delivered.single.sha256, other);
         final failed = report.failed.single;
         expect(failed.lastErrors, {
-          'https://a': 'blob bytes unreadable in cache: Bad state: bad disk',
+          'https://a': 'blob bytes unreadable in cache: $error',
         });
         expect(failed.attempts, 1);
 
