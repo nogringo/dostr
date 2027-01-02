@@ -27,9 +27,13 @@ class _Unrecorded {
   /// The servers left out while they wait out their backoff.
   final Map<BlossomServerUrl, ServerWait> waiting;
 
+  /// The servers the blob was sent to, once done with.
   final Set<BlossomServerUrl> sent = {};
-  final Map<BlossomServerUrl, blossom.BlossomAnswer> answers = {};
-  final Set<BlossomServerUrl> denied = {};
+
+  /// The answers of the whole attempt, those recorded before and those of
+  /// servers not in [sent] yet included, and the servers that denied the blob.
+  final Map<BlossomServerUrl, blossom.BlossomAnswer> answers;
+  final Set<BlossomServerUrl> denied;
 
   /// The servers found unavailable before anything told whether the device was
   /// online.
@@ -37,7 +41,16 @@ class _Unrecorded {
 
   Object? error;
 
-  _Unrecorded(this.startedAt, this.waiting);
+  final Completer<void> _delayed = Completer();
+  Timer? _timer;
+
+  _Unrecorded(this.startedAt, this.waiting) : answers = {}, denied = {};
+
+  /// What the attempt does once [recorded] is.
+  _Unrecorded.after(_Unrecorded recorded, this.startedAt)
+    : waiting = {},
+      answers = recorded.answers,
+      denied = recorded.denied;
 
   Set<BlossomServerUrl> get servers => {...waiting.keys, ...sent};
 
@@ -50,6 +63,17 @@ class _Unrecorded {
           null => true,
         },
       );
+
+  /// Completes [delay] after the first call, or at [endDelay].
+  Future<void> delayed(Duration delay) {
+    _timer ??= Timer(delay, endDelay);
+    return _delayed.future;
+  }
+
+  void endDelay() {
+    _timer?.cancel();
+    if (!_delayed.isCompleted) _delayed.complete();
+  }
 }
 
 /// What the queue does with a record: sends its blob to the servers it owes
@@ -176,9 +200,12 @@ class AttemptRunner {
   /// the slot given back meanwhile.
   ///
   /// Servers left to try again do not wait for those whose slots are all
-  /// taken: the attempt is recorded for them as soon as it only waits for
-  /// slots, or to sign again, which takes them out of [Sending.targets], then
-  /// [onRecorded] runs.
+  /// taken, nor for those still being sent the blob: the attempt is recorded
+  /// for them as soon as it only waits for slots, or to sign again, and
+  /// `initialBackoff` after the first one failed otherwise, which takes them
+  /// out of [Sending.targets], then [onRecorded] runs. That delay counts the
+  /// servers that fail together as one attempt, and leaves the others time to
+  /// tell that the device is online.
   Future<void> run(
     Sending sending, {
     required void Function() onRecorded,
@@ -226,21 +253,46 @@ class AttemptRunner {
       if (stops.cancelled.isCompleted) return;
     }
     if (signed == null) {
-      return _record(sending, done, network(), unsent: const {});
+      return _record(sending, done, network(), left: const {});
     }
 
     var authorized = signed;
     final unsent = {...targets};
     final underway = <BlossomServerUrl>{};
 
-    Future<void> recordIfOnlyWaiting() async {
-      if (underway.isNotEmpty || unsent.isEmpty || !done.leavesOwed) return;
+    Future<void> recordOwed() async {
+      if (underway.isEmpty && unsent.isEmpty || !done.leavesOwed) return;
       if (stops.cancelled.isCompleted) return;
       final recorded = done;
-      done = _Unrecorded(_now(), {});
-      await _record(sending, recorded, network(), unsent: {...unsent});
+      done = _Unrecorded.after(recorded, _now());
+      await _record(
+        sending,
+        recorded,
+        network(),
+        left: {...unsent, ...underway},
+      );
       targets.removeAll(recorded.servers);
       onRecorded();
+    }
+
+    Future<void> recordIfOnlyWaiting() async {
+      if (underway.isNotEmpty) return;
+      done.endDelay();
+      await recordOwed();
+    }
+
+    Future<void> ended(BlossomServerUrl server, Future<void> sent) async {
+      try {
+        await sent;
+      } catch (error) {
+        done.error ??= error;
+      }
+      if (underway.remove(server)) done.sent.add(server);
+      unsent.remove(server);
+      if (underway.isEmpty) return recordIfOnlyWaiting();
+      if (!done.leavesOwed) return;
+      await done.delayed(_initialBackoff);
+      await recordOwed();
     }
 
     Future<void> save(
@@ -322,23 +374,20 @@ class AttemptRunner {
         unless: [stops.cancelled, unsigned],
         () async {
           if (_unreachableWait(record, server) case final wait?) {
-            done
-              ..sent.remove(server)
-              ..waiting[server] = wait;
+            underway.remove(server);
+            done.waiting[server] = wait;
             return;
           }
           expiring = _delivery.isExpiring(authorized);
           if (expiring) {
             // One that waited to mirror the blob waits for its turn again.
             underway.remove(server);
-            done.sent.remove(server);
             unsent.add(server);
             return;
           }
           watchNetwork();
           underway.add(server);
           unsent.remove(server);
-          done.sent.add(server);
           if (!progressing) {
             progressing = true;
             _progress.start(key, authorized.size, [
@@ -378,30 +427,22 @@ class AttemptRunner {
       await Future.wait([
         if (onlyWaits) recordIfOnlyWaiting(),
         for (final MapEntry(key: server, value: sent) in sends.entries)
-          sent
-              .onError<Object>((error, _) {
-                done.error ??= error;
-              })
-              .then((_) {
-                underway.remove(server);
-                unsent.remove(server);
-                return recordIfOnlyWaiting();
-              }),
+          ended(server, sent),
       ]);
     } finally {
       if (progressing) _progress.end(key);
     }
     if (stops.cancelled.isCompleted) return;
-    await _record(sending, done, network(), unsent: const {});
+    await _record(sending, done, network(), left: const {});
   }
 
-  /// Records what [sending] has [done], while the servers of [unsent] still
-  /// wait for a slot.
+  /// Records what [sending] has [done], while the servers of [left] still wait
+  /// for a slot or are being sent the blob.
   Future<void> _record(
     Sending sending,
     _Unrecorded done,
     Network network, {
-    required Set<BlossomServerUrl> unsent,
+    required Set<BlossomServerUrl> left,
   }) {
     final error = done.error;
     final attempt = Attempt(
@@ -418,24 +459,24 @@ class AttemptRunner {
       online: network.online,
       startedAt: done.startedAt,
     );
-    return _store.update(sending.record.key, (current) {
-      final madeDue = sending.madeDue;
-      sending.madeDue = false;
-      return recordAttempt(
+    return _store.update(
+      sending.record.key,
+      (current) => recordAttempt(
         current,
         attempt,
         now: _now(),
         elsewhere: {
-          ...unsent,
+          ...left,
           for (final other in sending.others) ...other.targets,
         },
-        madeDue: madeDue,
+        madeDue: sending.madeDue,
         initialBackoff: _initialBackoff,
         giveUpAfter: _giveUpAfter,
         backoff: _backoff,
         deniedBackoff: _deniedBackoff,
-      );
-    }, afterStored: _releasePinIfDone);
+      ),
+      afterStored: _releasePinIfDone,
+    );
   }
 
   /// The servers that hold the blob of [record] by now, to mirror it from:

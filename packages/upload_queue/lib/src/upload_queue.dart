@@ -858,9 +858,7 @@ class UploadQueue {
       await _runner.run(
         sending,
         onRecorded: () {
-          if (!sending.askedAgain) return;
-          sending.askedAgain = false;
-          _background(_attempt(key));
+          if (sending.askedAgain) _background(_attempt(key));
         },
       );
     } finally {

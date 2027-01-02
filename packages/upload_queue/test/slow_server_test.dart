@@ -26,6 +26,7 @@ void main() {
     int? mirrorMinSize,
     Stream<bool>? onlineSignal,
     UploadQueueStore? store,
+    Duration initialBackoff = const Duration(seconds: 30),
   }) => newQueue(
     cache: cache,
     store: store ?? MemoryUploadQueueStore(),
@@ -33,6 +34,7 @@ void main() {
     maxConcurrentUploads: maxConcurrentUploads,
     mirrorMinSize: mirrorMinSize,
     onlineSignal: onlineSignal,
+    initialBackoff: initialBackoff,
     now: () => clock,
   );
 
@@ -255,6 +257,85 @@ void main() {
     slow.complete();
     await allDelivered([hashes.first, hashes.last]);
     expect(sentTo(_slow), [hashes.first, hashes.last]);
+  });
+
+  group('while it is being sent the blob', () {
+    setUp(() {
+      queue = queueWith(initialBackoff: const Duration(milliseconds: 50));
+    });
+
+    test('holds back no retry to another', () async {
+      fake.answer(_fast, 503);
+      await uploadAll([sha]);
+      final failed = await waitFor(queue, sha, (r) => r.attempts == 1);
+      expect(failed.lastErrors, {_fast: 'HTTP 503'});
+      expect(failed.nextAttemptAt, greaterThan(clock));
+
+      await queue.retryNow();
+      await settle();
+      expect(sentTo(_fast), [sha], reason: 'it waits its backoff');
+
+      fake.ackAll([_fast]);
+      clock = failed.nextAttemptAt;
+      await queue.retryNow();
+      final sent = await waitFor(queue, sha, (r) => r.ackedServers.isNotEmpty);
+      expect(sent.ackedServers, [_fast]);
+      expect(sent.status, QueuedUploadStatus.pending);
+
+      slow.complete();
+      await allDelivered([sha]);
+      expect(sentTo(_slow), [sha]);
+      expect(sentTo(_fast), [sha, sha]);
+    });
+
+    test('the others that fail count as one attempt', () async {
+      fake
+        ..answer(_fast, 500)
+        ..answer(_dead, 503);
+      await uploadAll([sha], to: const UrlSet.explicit([_slow, _fast, _dead]));
+      final failed = await waitFor(queue, sha, (r) => r.attempts == 1);
+      await settle();
+      expect(await queue.get(sha), failed);
+      expect(failed.lastErrors, {_fast: 'HTTP 500', _dead: 'HTTP 503'});
+      expect(failed.onlineFailures, 1);
+      expect(failed.failingAttempts, 1);
+      expect(failed.denials, {_fast: 1});
+    });
+
+    test('it keeps its own answer', () async {
+      fake
+        ..answer(_fast, 503)
+        ..answer(_slow, 500);
+      await uploadAll([sha]);
+      await waitFor(queue, sha, (r) => r.attempts == 1);
+
+      slow.complete();
+      final both = await waitFor(queue, sha, (r) => r.attempts == 2);
+      expect(both.lastErrors, {_fast: 'HTTP 503', _slow: 'HTTP 500'});
+      expect(both.denials, {_slow: 1});
+    });
+
+    test('a call for both retries each as soon as it failed', () async {
+      fake
+        ..answer(_fast, 401)
+        ..answer(_slow, 401);
+      await uploadAll([sha]);
+      await waitFor(queue, sha, (r) => r.lastErrors.isNotEmpty);
+      await queue.upload(sha, serverSet: _both);
+      await waitFor(queue, sha, (_) => sentTo(_fast).length == 2);
+      expect(sentTo(_slow), [sha]);
+
+      slow.complete();
+      await waitFor(queue, sha, (_) => sentTo(_slow).length == 2);
+    });
+  });
+
+  test('dispose does not wait to record what failed meanwhile', () async {
+    fake.answer(_fast, 503);
+    await uploadAll([sha]);
+    await waitFor(queue, sha, (r) => r.lastErrors.isNotEmpty);
+    await settle();
+    await queue.dispose().timeout(const Duration(seconds: 1));
   });
 
   group('after a restart before its turn came', () {

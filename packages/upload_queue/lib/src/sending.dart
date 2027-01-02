@@ -27,8 +27,8 @@ final class Sending {
 
   final Stops stops = Stops();
 
-  /// Whether `enqueue` or `reupload` made the record due since the attempt was
-  /// last recorded, so that it does not put it off by a backoff.
+  /// Whether `enqueue` or `reupload` made the record due since the attempt
+  /// started, so that none of its servers puts it off by a backoff.
   bool madeDue = false;
 
   /// Whether a call asked for one of [targets] again meanwhile.
