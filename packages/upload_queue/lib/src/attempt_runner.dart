@@ -167,9 +167,13 @@ class AttemptRunner {
   /// upload slot of their server: a signer waiting on its user holds back no
   /// other attempt, nor does a server taking its time.
   ///
+  /// The authorization is signed again when the slot comes too late for it, and
+  /// the slot given back meanwhile.
+  ///
   /// Servers left to try again do not wait for those whose slots are all
   /// taken: the attempt is recorded for them as soon as it only waits for
-  /// slots, which takes them out of [Sending.targets], then [onRecorded] runs.
+  /// slots, or to sign again, which takes them out of [Sending.targets], then
+  /// [onRecorded] runs.
   Future<void> run(
     Sending sending, {
     required void Function() onRecorded,
@@ -199,14 +203,16 @@ class AttemptRunner {
       );
     }
 
-    Authorized? authorized;
+    Future<Authorized?> authorize() => _delivery.authorize(
+      record,
+      targets.toList(growable: false),
+      stops.cancelled,
+    );
+
+    Authorized? signed;
     if (targets.isNotEmpty) {
       try {
-        authorized = await _delivery.authorize(
-          record,
-          targets.toList(growable: false),
-          stops.cancelled,
-        );
+        signed = await authorize();
       } catch (e) {
         done
           ..sent.addAll(targets)
@@ -214,10 +220,11 @@ class AttemptRunner {
       }
       if (stops.cancelled.isCompleted) return;
     }
-    if (authorized == null) {
+    if (signed == null) {
       return _record(sending, done, network(), unsent: const {});
     }
 
+    var authorized = signed;
     final unsent = {...targets};
     final underway = <BlossomServerUrl>{};
 
@@ -269,47 +276,93 @@ class AttemptRunner {
       done.unexplained.clear();
     }
 
+    void watchNetwork() {
+      if (underway.isNotEmpty) return;
+      startedOnline = _connectivity.signal;
+      answersBefore = _connectivity.answers;
+      stops.resume();
+    }
+
+    final unsigned = Completer<void>();
+    Future<void>? signing;
+
+    /// Signs the authorization again for all the servers at once. When that
+    /// fails, those not sent the blob yet fail with it, as they do when the
+    /// first signature does, so that the signer is not asked for each.
+    Future<void> signAgain() => signing ??= () async {
+      watchNetwork();
+      try {
+        authorized = await authorize() ?? authorized;
+      } catch (e) {
+        done
+          ..sent.addAll(unsent)
+          ..error ??= e;
+        unsent.clear();
+        unsigned.complete();
+      } finally {
+        signing = null;
+      }
+    }();
+
     var progressing = false;
     Future<void> inTurn(
       BlossomServerUrl server,
-      Future<void> Function() requests, {
+      Future<void> Function(Authorized authorized) requests, {
       bool resumed = false,
-    }) => _withSlot(server, stops.cancelled, resumed: resumed, () async {
-      if (_unreachableWait(record, server) case final wait?) {
-        done
-          ..sent.remove(server)
-          ..waiting[server] = wait;
-        return;
+    }) async {
+      var expiring = false;
+      await _withSlot(
+        server,
+        resumed: resumed,
+        unless: [stops.cancelled, unsigned],
+        () async {
+          if (_unreachableWait(record, server) case final wait?) {
+            done
+              ..sent.remove(server)
+              ..waiting[server] = wait;
+            return;
+          }
+          expiring = _delivery.isExpiring(authorized);
+          if (expiring) {
+            // One that waited to mirror the blob waits for its turn again.
+            underway.remove(server);
+            done.sent.remove(server);
+            unsent.add(server);
+            return;
+          }
+          watchNetwork();
+          underway.add(server);
+          unsent.remove(server);
+          done.sent.add(server);
+          if (!progressing) {
+            progressing = true;
+            _progress.start(key, authorized.size, [
+              for (final target in targets)
+                if (_unreachableWait(record, target) == null) target,
+            ]);
+          }
+          try {
+            await requests(authorized);
+          } finally {
+            // Before the slot goes to the next record, so that it skips a
+            // server this one found unreachable.
+            observe(server);
+          }
+        },
+      );
+      if (!expiring) return;
+      await recordIfOnlyWaiting();
+      if (!unsigned.isCompleted && _delivery.isExpiring(authorized)) {
+        await signAgain();
       }
-      if (underway.isEmpty) {
-        startedOnline = _connectivity.signal;
-        answersBefore = _connectivity.answers;
-        stops.resume();
-      }
-      underway.add(server);
-      unsent.remove(server);
-      done.sent.add(server);
-      if (!progressing) {
-        progressing = true;
-        _progress.start(key, authorized!.size, [
-          for (final target in targets)
-            if (_unreachableWait(record, target) == null) target,
-        ]);
-      }
-      try {
-        await requests();
-      } finally {
-        // Before the slot goes to the next record, so that it skips a server
-        // this one found unreachable.
-        observe(server);
-      }
-    });
+      return inTurn(server, requests, resumed: true);
+    }
 
     final onlyWaits = !targets.any(_slots.isFree);
     final sends = _delivery.send(
       record,
       targets.toList(growable: false),
-      authorized,
+      authorized.size,
       stops,
       save,
       inTurn: inTurn,
@@ -398,25 +451,25 @@ class AttemptRunner {
       ? null
       : _unreachable.waiting(server, _now());
 
-  /// Runs [work] once an upload slot of [server] is free, unless
-  /// [cancellation] completes first.
+  /// Runs [work] once an upload slot of [server] is free, unless one of
+  /// [unless] completes first.
   Future<void> _withSlot(
     BlossomServerUrl server,
-    Completer<void> cancellation,
     Future<void> Function() work, {
+    required List<Completer<void>> unless,
     required bool resumed,
   }) async {
     final acquiring = _slots.acquire(server, resumed: resumed);
     final release = await Future.any([
       acquiring,
-      cancellation.future.then((_) => null),
+      for (final end in unless) end.future.then((_) => null),
     ]);
     if (release == null) {
       unawaited(acquiring.then((release) => release()));
       return;
     }
     try {
-      if (!cancellation.isCompleted) await work();
+      if (!unless.any((end) => end.isCompleted)) await work();
     } finally {
       release();
     }

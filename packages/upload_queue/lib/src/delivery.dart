@@ -40,17 +40,18 @@ final class Stops {
 }
 
 /// What an attempt needs before it sends anything: the size of the blob, the
-/// header of the kind 24242 event authorizing its upload, and whether that
-/// event covers other blobs too.
-typedef Authorized = ({int size, String header, bool shared});
+/// header of the kind 24242 event authorizing its upload, whether that event
+/// covers other blobs too, and when it was signed.
+typedef Authorized = ({int size, String header, bool shared, int signedAt});
 
-/// Runs [requests] once [server] can take them, unless the attempt is to leave
-/// it out or is cancelled by then. One [resumed] goes before the blobs that
-/// server was not asked about yet.
+/// Runs [requests] once [server] can take them, with an authorization that is
+/// not about to expire, unless the attempt is to leave it out or is cancelled
+/// by then. One [resumed] goes before the blobs that server was not asked about
+/// yet.
 typedef InTurn =
     Future<void> Function(
       BlossomServerUrl server,
-      Future<void> Function() requests, {
+      Future<void> Function(Authorized authorized) requests, {
       bool resumed,
     });
 
@@ -136,8 +137,17 @@ class Delivery {
     final header = await _header(record, targets, cancellation);
     return header == null
         ? null
-        : (size: descriptor.size, header: header.header, shared: header.shared);
+        : (
+            size: descriptor.size,
+            header: header.header,
+            shared: header.shared,
+            signedAt: header.signedAt,
+          );
   }
+
+  /// Whether [authorized] is to be signed again before the blob is sent.
+  bool isExpiring(Authorized authorized) =>
+      Authorizations.isExpiring(authorized.signedAt, _now());
 
   /// Whether a blob of [size] bytes is mirrored between servers rather than
   /// uploaded to each.
@@ -146,7 +156,7 @@ class Delivery {
     null => false,
   };
 
-  /// Sends [record]'s blob to [targets] with [authorized], each [inTurn] and as
+  /// Sends [record]'s blob of [size] bytes to [targets], each [inTurn] and as
   /// soon as it told the endpoints it takes and, when the blob is large or the
   /// server denied it or the last one, answered the check, so that a silent
   /// server holds back none of the others. Gives what completes once each of
@@ -161,7 +171,7 @@ class Delivery {
   Map<BlossomServerUrl, Future<void>> send(
     QueuedUpload record,
     List<BlossomServerUrl> targets,
-    Authorized authorized,
+    int size,
     Stops stops,
     Future<void> Function(
       BlossomServerUrl server,
@@ -173,11 +183,11 @@ class Delivery {
     required List<BlossomServerUrl> Function() sources,
     void Function(BlossomServerUrl server, int sent)? onProgress,
   }) {
-    final size = authorized.size;
     final account = record.account;
 
     Future<void> answered(
       BlossomServerUrl server,
+      Authorized authorized,
       blossom.BlossomAnswer answer, {
       bool uploaded = false,
     }) {
@@ -205,7 +215,7 @@ class Delivery {
         record.denials.containsKey(server);
 
     /// Whether [server] is to get the blob, once it was asked what it takes.
-    Future<bool> ready(BlossomServerUrl server) async {
+    Future<bool> ready(BlossomServerUrl server, Authorized authorized) async {
       final (stopped, _) = await (
         checks(server)
             ? _check(record, server, size, authorized.header, stops)
@@ -214,11 +224,14 @@ class Delivery {
       ).wait;
       if (stops.cancelled.isCompleted) return false;
       if (stopped == null) return true;
-      await answered(server, stopped);
+      await answered(server, authorized, stopped);
       return false;
     }
 
-    Future<blossom.BlossomAnswer?> upload(BlossomServerUrl server) async {
+    Future<blossom.BlossomAnswer?> upload(
+      BlossomServerUrl server,
+      Authorized authorized,
+    ) async {
       final answer = await _upload(
         record,
         server,
@@ -226,15 +239,19 @@ class Delivery {
         stops,
         onProgress == null ? null : (sent) => onProgress(server, sent),
       );
-      if (answer != null) await answered(server, answer, uploaded: true);
+      if (answer != null) {
+        await answered(server, authorized, answer, uploaded: true);
+      }
       return answer;
     }
 
     if (!mirrors(size)) {
       return {
         for (final server in targets)
-          server: inTurn(server, () async {
-            if (await ready(server)) await upload(server);
+          server: inTurn(server, (authorized) async {
+            if (await ready(server, authorized)) {
+              await upload(server, authorized);
+            }
           }),
       };
     }
@@ -245,11 +262,14 @@ class Delivery {
     /// failed.
     List<String>? uploaded;
 
-    Future<void> uploadToMirror(BlossomServerUrl server) async {
+    Future<void> uploadToMirror(
+      BlossomServerUrl server,
+      Authorized authorized,
+    ) async {
       final ended = Completer<void>();
       (_uploading[key] ??= {}).add(ended.future);
       try {
-        final answer = await upload(server);
+        final answer = await upload(server, authorized);
         uploaded ??= [
           if (answer != null && answer.isSuccess)
             answer.url ?? blossom.blobUrl(server, record.sha256),
@@ -263,7 +283,10 @@ class Delivery {
 
     /// Has [server] mirror the blob, or uploads it there, unless uploads in
     /// progress may give where to mirror it from: gives these then.
-    Future<Set<Future<void>>?> sendOrWait(BlossomServerUrl server) async {
+    Future<Set<Future<void>>?> sendOrWait(
+      BlossomServerUrl server,
+      Authorized authorized,
+    ) async {
       var urls = [...?uploaded];
       if (urls.isEmpty) {
         urls = [
@@ -281,26 +304,28 @@ class Delivery {
         );
         if (answer == null) return null;
         if (answer.isSuccess || answer.isRefusal) {
-          await answered(server, answer);
+          await answered(server, authorized, answer);
           return null;
         }
       } else if (uploaded == null) {
         if (_uploading[key] case final uploads?) return {...uploads};
       }
-      await uploadToMirror(server);
+      await uploadToMirror(server, authorized);
       return null;
     }
 
     Future<void> sendInTurns(BlossomServerUrl server) async {
       Set<Future<void>>? uploads;
-      await inTurn(server, () async {
-        if (await ready(server)) uploads = await sendOrWait(server);
+      await inTurn(server, (authorized) async {
+        if (await ready(server, authorized)) {
+          uploads = await sendOrWait(server, authorized);
+        }
       });
       while (uploads != null && !stops.cancelled.isCompleted) {
         await Future.any([...uploads!, stops.cancelled.future]);
         uploads = null;
-        await inTurn(server, resumed: true, () async {
-          uploads = await sendOrWait(server);
+        await inTurn(server, resumed: true, (authorized) async {
+          uploads = await sendOrWait(server, authorized);
         });
       }
     }
@@ -440,13 +465,13 @@ class Delivery {
     return const blossom.BlossomAnswer(error: 'mirroring not supported');
   }
 
-  /// The header of the kind 24242 event every request of this attempt
-  /// carries, and whether it covers other blobs. A record queued under an
+  /// The header of the kind 24242 event the requests of this attempt carry,
+  /// whether it covers other blobs, and when it was signed. A record queued under an
   /// account shares one with the other records of the account that have the
   /// same servers, see [Authorizations]. One queued under none is signed by a
   /// new throwaway key. Returns null when [cancellation] completes before the
   /// signer answers.
-  Future<({String header, bool shared})?> _header(
+  Future<({String header, bool shared, int signedAt})?> _header(
     QueuedUpload record,
     List<BlossomServerUrl> targets,
     Completer<void> cancellation,
@@ -454,11 +479,14 @@ class Delivery {
     final account = record.account;
     if (account == null) {
       final signer = _signerFactory!.createWithNewKeyPair();
+      final signedAt = _now();
       final header = await _orCancelled(
-        _sign(signer, signer.publicKey, [record.sha256], targets, _now()),
+        _sign(signer, signer.publicKey, [record.sha256], targets, signedAt),
         cancellation,
       );
-      return header == null ? null : (header: header, shared: false);
+      return header == null
+          ? null
+          : (header: header, shared: false, signedAt: signedAt);
     }
     final authorization = await _orCancelled(
       _authorizations.cover(
@@ -491,7 +519,11 @@ class Delivery {
     final header = await _orCancelled(authorization.header, cancellation);
     return header == null
         ? null
-        : (header: header, shared: authorization.shared);
+        : (
+            header: header,
+            shared: authorization.shared,
+            signedAt: authorization.signedAt,
+          );
   }
 
   /// The blobs an authorization of [account] may cover besides the one it is

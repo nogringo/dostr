@@ -35,6 +35,10 @@ class FakeBlossom {
   /// answer 401 to the other blobs it covers.
   final Set<String> readingOneTag = {};
 
+  /// The clock the servers check the `expiration` of an authorization with,
+  /// answering 401 once it passed. They check none without it.
+  int Function()? now;
+
   /// `OPTIONS` requests, in order.
   final List<http.Request> options = [];
 
@@ -108,6 +112,7 @@ class FakeBlossom {
     }
     if (request.method == 'POST' || request.url.path == '/mirror') {
       mirrors.add(request);
+      if (_isExpired(request)) return http.Response('', 401);
       final responders = request.method == 'POST'
           ? mirrorResponders
           : legacyMirrorResponders;
@@ -116,7 +121,9 @@ class FakeBlossom {
     if (request.method == 'HEAD') {
       _checks.add(request);
       await beforeCheck?.call(server);
-      if (_readsAnotherTag(server, request)) return http.Response('', 401);
+      if (_isExpired(request) || _readsAnotherTag(server, request)) {
+        return http.Response('', 401);
+      }
       if (checkError != null) throw checkError!;
       return checkResponders[server]?.call() ?? http.Response('', 200);
     }
@@ -124,11 +131,20 @@ class FakeBlossom {
     if (request.url.path != '/upload' && withoutPathUpload.contains(server)) {
       return http.Response('', 405);
     }
+    if (_isExpired(request)) return http.Response('', 401);
     await beforeUpload?.call(server);
     if (_readsAnotherTag(server, request)) return http.Response('', 401);
     final responder = responders[server];
     if (responder == null) throw http.ClientException('unreachable');
     return responder();
+  }
+
+  bool _isExpired(http.Request request) {
+    final now = this.now;
+    if (now == null) return false;
+    final expiration = (decodeAuthorization(request)['tags'] as List)
+        .firstWhere((tag) => (tag as List).first == 'expiration')[1];
+    return int.parse(expiration as String) * 1000 <= now();
   }
 
   bool _readsAnotherTag(String server, http.Request request) =>

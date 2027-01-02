@@ -29,9 +29,19 @@ class Authorizations {
   /// to run.
   static const reuse = Duration(hours: 12);
 
+  /// What an authorization must have left to run when the turn of its blob
+  /// comes. A server behind a proxy that reads the whole upload first only
+  /// checks it then, hours later on a slow link.
+  static const margin = Duration(hours: 3);
+
   /// The most blobs one authorization covers, which keeps its header around
   /// 4 KB.
   static const maxBlobs = 32;
+
+  /// Whether an authorization signed at [signedAt] has less than [margin] left
+  /// to run at [now].
+  static bool isExpiring(int signedAt, int now) =>
+      now - signedAt >= (validity - margin).inMilliseconds;
 
   final Map<String, List<Authorization>> _byAccount = {};
   final Map<String, Future<void>> _planning = {};
@@ -215,11 +225,12 @@ final class Authorization {
   /// The `Authorization` header carrying it, once signed.
   final Future<String> header;
 
+  final int signedAt;
+
   final Set<String> _sha256s;
   final Set<BlossomServerUrl> _targets;
-  final int _signedAt;
 
-  Authorization._(this.header, this._sha256s, this._targets, this._signedAt);
+  Authorization._(this.header, this._sha256s, this._targets, this.signedAt);
 
   /// Whether it covers other blobs than one.
   bool get shared => _sha256s.length > 1;
@@ -227,5 +238,5 @@ final class Authorization {
   bool _covers(Coverage blob) =>
       _sha256s.contains(blob.sha256) && _targets.containsAll(blob.targets);
 
-  bool _reusableAt(int now) => Authorizations._isRecent(_signedAt, now);
+  bool _reusableAt(int now) => Authorizations._isRecent(signedAt, now);
 }

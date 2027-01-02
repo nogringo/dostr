@@ -76,7 +76,8 @@ class _Lookup {
 ///    `mirrorMinSize` BUD-13 `POST /<sha256>` and BUD-04 `PUT /mirror`,
 ///    authorized by a kind 24242 event. One event covers up to 32 blobs of
 ///    an account with the same servers, and the attempts of their records
-///    reuse it for 12 hours.
+///    reuse it for 12 hours. It is signed again when the turn of a blob comes
+///    less than 3 hours before it expires.
 ///  - The signature has no timeout: a remote signer may wait on its user.
 ///    Nor has the upload, since a slow link may take hours: it ends when it
 ///    makes no progress for `stallTimeout`, when the network fails it, when
